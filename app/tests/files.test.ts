@@ -65,6 +65,7 @@ function repositoryAt(path: string): Repository {
     id: "6f0f2f0e-55a5-4c0e-9a55-0f7e35a1c001",
     name: "work",
     path,
+    shownPath: path,
     languages: [],
     state: "present",
     trusted: false,

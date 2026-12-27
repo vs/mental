@@ -17,6 +17,8 @@ const repository = z.strictObject({
   id: z.uuid(),
   name: z.string(),
   path: z.string(),
+  /** With the home folder as `~`, which the page isn't told. */
+  shownPath: z.string(),
   languages: z.array(language),
   state: z.enum(["present", "missing"]),
   /** Only in a trusted repository does the app run Cargo or rust-analyzer. */

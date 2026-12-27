@@ -9,10 +9,11 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
+import { userInfo } from "node:os";
 import { basename, join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import * as fc from "fast-check";
-import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
+import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { desktopHandlers } from "../desktop/handlers.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import type { PageName } from "../host/contract.ts";
@@ -102,12 +103,82 @@ test("F1 remembers added folders", async () => {
     { ...shared, languages: [], state: "missing" },
   ]);
 
-  const located = { ...shared, name: "moved", path: moved, state: "present" };
+  const located = {
+    ...shared,
+    name: "moved",
+    path: moved,
+    shownPath: moved,
+    state: "present",
+  };
   expect(await restarted.locate(shared.id, moved)).toEqual(located);
   expect((await onlyWorkspace(restarted))?.repositories).toEqual([
     live,
     located,
   ]);
+});
+
+/** Adds a new folder at that place, and gives its path as it is shown. */
+async function shownAt(place: string): Promise<string> {
+  const path = join(fixture.root, place);
+  await mkdir(path, { recursive: true });
+  const { id } = await store.create("Work");
+  const added = await store.add(id, path);
+  expect(added.path).toBe(path);
+  expect((await onlyWorkspace())?.repositories).toEqual([added]);
+  return added.shownPath;
+}
+
+async function homeAt(home: string): Promise<void> {
+  await mkdir(join(fixture.root, "users/a"), { recursive: true });
+  vi.stubEnv("HOME", home);
+  onTestFinished(() => void vi.unstubAllEnvs());
+}
+
+describe("the home folder is shown as a tilde", () => {
+  test.each([
+    ["users/a/code/shared", "~/code/shared"],
+    ["users/a", "~"],
+  ])("%s is %s", async (place, shown) => {
+    await homeAt(join(fixture.root, "users/a"));
+    expect(await shownAt(place)).toBe(shown);
+  });
+
+  test("a folder whose name only starts like the home folder's is shown in full", async () => {
+    await homeAt(join(fixture.root, "users/a"));
+    expect(await shownAt("users/ab")).toBe(join(fixture.root, "users/ab"));
+  });
+
+  test("a home folder reached through a symbolic link counts", async () => {
+    const link = join(fixture.root, "me");
+    await homeAt(link);
+    await symlink(join(fixture.root, "users/a"), link);
+    expect(await shownAt("users/a/shared")).toBe("~/shared");
+  });
+
+  test("without HOME, the account's home folder counts", async () => {
+    vi.stubEnv("HOME", undefined);
+    onTestFinished(() => void vi.unstubAllEnvs());
+    const path = join(userInfo().homedir, "no such folder", "shared");
+    await storeFile(
+      WORKSPACE_ID,
+      JSON.stringify({
+        ...validFile,
+        folders: [{ id: FOLDER_ID, path, trusted: false }],
+      }),
+    );
+    expect((await onlyWorkspace())?.repositories).toMatchObject([
+      { path, shownPath: "~/no such folder/shared", state: "missing" },
+    ]);
+  });
+
+  test.each(["", "users/a", "/", "/no such folder"])(
+    "with HOME set to %j, paths are shown in full",
+    async (home) => {
+      await homeAt(home);
+      const path = join(fixture.root, "users/a/shared");
+      expect(await shownAt("users/a/shared")).toBe(path);
+    },
+  );
 });
 
 test("a workspace file from when folders were linked opens, and keeps its format", async () => {
@@ -130,6 +201,7 @@ test("a workspace file from when folders were linked opens, and keeps its format
       id: FOLDER_ID,
       name: "shared",
       path: fixture.shared,
+      shownPath: fixture.shared,
       languages: ["python"],
       state: "present",
       trusted: true,

@@ -74,6 +74,7 @@ beforeEach(async () => {
     id: "6f0f2f0e-55a5-4c0e-9a55-0f7e35a1c001",
     name: basename(fixture.tool),
     path: fixture.tool,
+    shownPath: fixture.tool,
     languages: ["rust"],
     state: "present",
     trusted: true,

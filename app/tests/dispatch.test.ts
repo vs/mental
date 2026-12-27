@@ -132,6 +132,7 @@ test("the workspace requests answer from the store and the picker", async () => 
       ...repository,
       name: "base",
       path: fixture.base,
+      shownPath: fixture.base,
       languages: ["rust"],
     },
   });

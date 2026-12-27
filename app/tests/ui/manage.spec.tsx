@@ -169,10 +169,8 @@ test("only a missing folder is located, and both are removed", async () => {
   showManage([services]);
   await expect.element(button("Locate svc-live")).toBeVisible();
   const [first, second] = folders.getByRole("listitem").elements();
-  expect(first?.textContent).toContain("shared/code/shared");
-  expect(second?.textContent).toContain(
-    "svc-live/code/svc-live can't be found",
-  );
+  expect(first?.textContent).toContain("/code/shared");
+  expect(second?.textContent).toContain("/code/svc-live can't be found");
   await expect
     .element(button("Remove svc-live from the workspace"))
     .toBeVisible();
@@ -180,6 +178,22 @@ test("only a missing folder is located, and both are removed", async () => {
     .element(button("Remove shared from the workspace"))
     .toBeVisible();
   await expect.element(button("Locate shared")).not.toBeInTheDocument();
+});
+
+test("a folder's path is short to see, and full to point at and to hear", async () => {
+  const path = "/Users/a/code/shared";
+  const shownPath = "~/code/shared";
+  showManage([{ ...services, repositories: [{ ...shared, path, shownPath }] }]);
+  const seen = page.getByTitle(path);
+  await expect.element(seen).toHaveTextContent(shownPath);
+  const heard = folders.element().cloneNode(true) as Element;
+  heard.querySelector("[aria-hidden=true][title]")?.remove();
+  expect(heard.textContent).toContain(path);
+  expect(heard.textContent).not.toContain(shownPath);
+  getSelection()?.selectAllChildren(
+    seen.element().closest(".folder-path") as Element,
+  );
+  expect(getSelection()?.toString()).toBe(shownPath);
 });
 
 test("the button that removes a folder says that no file is deleted", async () => {
@@ -634,13 +648,25 @@ test("a hundred workspaces scroll, with the one shown in sight", async () => {
   await expect.element(button("Open workspace")).toBeInViewport({ ratio: 1 });
 });
 
+test("a hundred folders scroll, and the window doesn't", async () => {
+  await page.viewport(820, 540);
+  const repositories = many.map(({ id }) => ({ ...shared, id }));
+  showManage([{ ...services, repositories }]);
+  await expect.element(heading("Services")).toBeVisible();
+  const main = page.getByRole("main").element();
+  expect(main.scrollHeight).toBeGreaterThan(main.clientHeight);
+  expect(document.documentElement.scrollHeight).toBe(540);
+});
+
 test.each([820, 480, 320])(
   "long names and paths stay in a window %i wide",
   async (width) => {
     await page.viewport(width, 540);
     const name = "reports-of-every-quarter".repeat(8);
     const path = `/code/${name}/${name}`;
-    const long = (each: Repository) => ({ ...each, name, path });
+    const long = (each: Repository) => {
+      return { ...each, name, path, shownPath: path };
+    };
     const repositories = services.repositories.map(long);
     showManage([{ ...services, name, repositories }]);
     await expect.element(heading(name)).toBeVisible();
@@ -683,7 +709,8 @@ test.each(["light", "dark"])("text is readable in %s", async (scheme) => {
 });
 
 test("folders of the same name are located and removed by their paths", async () => {
-  const twin = { ...missingSvcLive, name: shared.name, path: "/gone/shared" };
+  const path = "/gone/shared";
+  const twin = { ...missingSvcLive, name: shared.name, path, shownPath: path };
   showManage([{ ...services, repositories: [shared, twin] }]);
   await expect
     .element(button("Remove /code/shared from the workspace"))

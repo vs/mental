@@ -1,5 +1,6 @@
 import { realpath, stat } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { homedir } from "node:os";
+import { basename, isAbsolute, join } from "node:path";
 import type { HostError, Repository } from "../host/contract.ts";
 import { asFailure, errorCode, Failure, isMissing } from "./failure.ts";
 import { answerWithin } from "./limit.ts";
@@ -27,6 +28,7 @@ export class Folders {
         id,
         name: basename(path),
         path,
+        shownPath: await shownPathOf(path),
         languages: present ? await languagesOf(path) : [],
         state: present ? "present" : "missing",
         trusted,
@@ -44,8 +46,9 @@ export class Folders {
       const { category, message } = asFailure(error);
       const name = basename(folder.path);
       const state = this.#silences.has(folder.path) ? "missing" : "present";
+      const shownPath = await shownPathOf(folder.path);
       return {
-        repository: { ...folder, name, languages: [], state },
+        repository: { ...folder, name, shownPath, languages: [], state },
         problems: [{ category, message }],
       };
     }
@@ -72,6 +75,14 @@ export class Folders {
     };
     return answerWithin(this.#limitMs, isSilent, () => answer);
   }
+}
+
+async function shownPathOf(path: string): Promise<string> {
+  const named = homedir();
+  if (!isAbsolute(named)) return path;
+  const home = await realpath(named).catch(() => named);
+  if (path === home) return "~";
+  return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
 }
 
 async function canonicalFolder(folder: string): Promise<string> {

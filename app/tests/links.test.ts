@@ -233,6 +233,7 @@ const repositoryAt = (path: string, id = path): Repository => ({
   id,
   name: basename(path),
   path,
+  shownPath: path,
   languages: ["python"],
   state: "present",
   trusted: false,

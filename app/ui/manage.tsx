@@ -367,7 +367,7 @@ function Folder(props: {
   onFocused: () => void;
 }) {
   const { called, isWanted, onFocused } = props;
-  const { id, name, path, state } = props.repository;
+  const { id, name, path, shownPath, state } = props.repository;
   const isMissing = state === "missing";
   const row = useRef<HTMLLIElement>(null);
   useEffect(() => {
@@ -385,7 +385,10 @@ function Folder(props: {
       <div className="folder-text">
         <span className="folder-name">{name}</span>
         <code className="folder-path">
-          {path}
+          <span title={path} aria-hidden="true">
+            {shownPath}
+          </span>
+          <span className="only-spoken">{path}</span>
           {isMissing && " can't be found"}
         </code>
       </div>

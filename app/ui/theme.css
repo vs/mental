@@ -1079,6 +1079,7 @@ h1 {
 }
 
 .folder-path {
+  position: relative;
   font: 400 11.5px / 1.45 var(--code-font);
 }
 
@@ -1357,6 +1358,7 @@ h1 {
   height: 1px;
   overflow: hidden;
   clip-path: inset(50%);
+  user-select: none;
 }
 
 /* Over the page, so that nothing moves when a server changes. */

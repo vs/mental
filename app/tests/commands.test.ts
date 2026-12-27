@@ -23,6 +23,7 @@ const repository = (name: string, more: Partial<Repository> = {}) => ({
   id: name,
   name,
   path: `/code/${name}`,
+  shownPath: `/code/${name}`,
   languages: ["python" as const],
   state: "present" as const,
   trusted: false,
