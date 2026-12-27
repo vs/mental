@@ -1420,6 +1420,31 @@ test("a uv.lock that is half written closes no library of a member", async () =>
   });
 });
 
+test("a member's own .venv opens its files, though the root's can't be read", async () => {
+  await lockAsMember();
+  const file = join(await outsideEnvironment(), "blib/__init__.py");
+  const config = join(fixture.root, ".venv/pyvenv.cfg");
+  await put(config, "");
+  await chmod(config, 0);
+  const { read } = await opened(folder);
+  expect(await read(file)).toMatchObject({ value: { kind: "text" } });
+  const roots = join(fixture.root, PACKAGES, "blib/__init__.py");
+  expect(await read(roots)).toMatchObject({
+    error: { message: expect.stringContaining(config) },
+  });
+});
+
+test("a workspace of its own takes nothing from one around it with a broken uv.lock", async () => {
+  await insideWorkspace();
+  const lock = join(fixture.root, "uv.lock");
+  const file = join(fixture.root, PACKAGES, "blib/__init__.py");
+  const { read } = await opened(folder);
+  await writeFile(lock, "[[package");
+  expect(await read(file)).toMatchObject({ value: { kind: "text" } });
+  await writeFile(join(folder, "pyproject.toml"), "[tool.uv.workspace]\n");
+  expect(await read(file)).toEqual(unavailable(folder, file));
+});
+
 test.each([
   ["whose environment has all it asks for", '["alib"]', []],
   ["that asks for more", '["alib", "more"]', ["uv sync", "uv lock"]],
