@@ -21,7 +21,7 @@ const place = fc.record({
   repository: fc.uuid(),
   path: fc.oneof(
     fc.string({ unit: "grapheme" }).filter((path) => !path.includes("\0")),
-    fc.constantFrom("caf\udce9.py", "/lib/a b.py", ""),
+    fc.constantFrom("name\udce9.py", "/lib/a b.py", ""),
   ),
   line: count,
   column: count,
