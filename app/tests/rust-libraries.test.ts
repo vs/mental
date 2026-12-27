@@ -908,10 +908,13 @@ test("a folder whose links can't be followed isn't a library", async () => {
   // So it is on macOS for a folder's path by its number, below `/.vol`.
   const { realpath: actual } =
     await vi.importActual<typeof fsPromises>("node:fs/promises");
-  vi.mocked(realpath).mockImplementation(async (path) => {
-    if (!String(path).startsWith(root)) return actual(path);
+  vi.mocked(realpath).mockImplementation((async (
+    path: string,
+    encoding: "buffer",
+  ) => {
+    if (!String(path).startsWith(root)) return actual(path, encoding);
     throw Object.assign(new Error("no such file"), { code: "ENOENT" });
-  });
+  }) as typeof realpath);
   onTestFinished(() => void vi.mocked(realpath).mockReset());
   await cargoLists(toolCrate("one"), { id: "one", at: root });
   const { ask, read } = await trusted();
