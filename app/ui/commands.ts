@@ -275,7 +275,7 @@ function repositoryCommands(
           {
             ...command,
             id: `repository.missing:${id}`,
-            title: `Locate or remove the folder ${name}…`,
+            title: `Locate ${name} or remove it from the workspace…`,
             run: () => onManage(id),
           },
         ]

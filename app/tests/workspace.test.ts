@@ -855,7 +855,7 @@ test("a folder that can't be found is put back, located or removed", async () =>
     store.withRepository(repository, () => {}),
   ).rejects.toMatchObject({
     category: "not-found",
-    message: `The folder ${fixture.shared} can't be found. Put it back if it was moved, or choose Locate or Remove in Manage Workspaces.`,
+    message: `The folder ${fixture.shared} can't be found. Put it back if it was moved, or, in Manage Workspaces, locate it or remove it from the workspace.`,
   });
 });
 
@@ -934,7 +934,7 @@ test("an unknown workspace or repository is not found", async () => {
   );
   const removed = {
     category: "not-found",
-    message: `No workspace that can be read has a repository with the ID ${UNKNOWN_ID}. It may have been removed from its workspace, and its files stay where they are: reload the workspace.`,
+    message: `No workspace that can be read has a repository with the ID ${UNKNOWN_ID}. It may have been removed from its workspace; its files stay where they are. Reload the workspace.`,
   };
   await expect(store.drop(UNKNOWN_ID)).rejects.toMatchObject(removed);
   await expect(store.locate(UNKNOWN_ID, fixture.shared)).rejects.toMatchObject(

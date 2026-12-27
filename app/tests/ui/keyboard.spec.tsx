@@ -543,7 +543,7 @@ test("while a workspace opens, nothing else that would wait for it is offered", 
     "Switch to workspace Tools",
     "Manage workspaces…",
     "Trust shared",
-    "Locate or remove the folder svc-live…",
+    "Locate svc-live or remove it from the workspace…",
   ];
   await expect.element(button("Workspace: Services")).toBeVisible();
   expect(greyed()).not.toEqual(expect.arrayContaining(["Trust shared"]));

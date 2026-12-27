@@ -198,7 +198,7 @@ test("each command of the main window does what its title says", () => {
     ["Switch to workspace Tools", ["open", "tools"]],
     ["Manage workspaces…", ["manage"]],
     ["Trust engine", ["trust", "engine"]],
-    ["Locate or remove the folder gone…", ["manage", "gone"]],
+    ["Locate gone or remove it from the workspace…", ["manage", "gone"]],
     [
       "Restart Rust in engine",
       ["restart", { repository: "engine", language: "rust" }],
@@ -273,7 +273,7 @@ test("what asks for a change of the workspaces waits for the one under way", () 
     "Switch to workspace Tools",
     "Manage workspaces…",
     "Trust engine",
-    "Locate or remove the folder gone…",
+    "Locate gone or remove it from the workspace…",
   ]);
   expect(disabled(manageWindow({ isBusy: true }).commands)).toEqual([
     "Add a folder to Services…",

@@ -1649,6 +1649,9 @@ test("a declaration in a folder that isn't added says which to add", async () =>
   const { shared, svcLive } = fixture;
   const app = await openApp([svcLive]);
   expect(await app.jump(svcLive, "main.py", "Client()")).toEqual(
-    refused("validation", `${join(shared, "src/shared/client.py")} is outside`),
+    refused(
+      "validation",
+      `${join(shared, "src/shared/client.py")} is outside the workspace's repositories and their libraries, so the app doesn't open it. Add the repository that holds it.`,
+    ),
   );
 });

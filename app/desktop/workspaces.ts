@@ -283,7 +283,7 @@ export class WorkspaceStore {
     const reasons =
       problems.length === 0
         ? [
-            "It may have been removed from its workspace, and its files stay where they are: reload the workspace.",
+            "It may have been removed from its workspace; its files stay where they are. Reload the workspace.",
           ]
         : problems.map(({ message }) => message);
     throw new Failure({
@@ -402,6 +402,6 @@ export function requirePresent({
   if (state === "present") return;
   throw new Failure({
     category: "not-found",
-    message: `The folder ${path} can't be found. Put it back if it was moved, or choose Locate or Remove in Manage Workspaces.`,
+    message: `The folder ${path} can't be found. Put it back if it was moved, or, in Manage Workspaces, locate it or remove it from the workspace.`,
   });
 }

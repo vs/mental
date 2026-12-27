@@ -339,7 +339,7 @@ test("a search names a folder that is gone, and one whose links can't be read", 
   expect(problems).toEqual([
     {
       name: "svc-copy",
-      message: `The folder ${fixture.svcCopy} can't be found. Put it back if it was moved, or choose Locate or Remove in Manage Workspaces.`,
+      message: `The folder ${fixture.svcCopy} can't be found. Put it back if it was moved, or, in Manage Workspaces, locate it or remove it from the workspace.`,
       command: null,
     },
     {

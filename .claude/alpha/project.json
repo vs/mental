@@ -327,8 +327,8 @@
       {
         "id": "R10",
         "name": "source-navigation",
-        "text": "A developer links repositories into a workspace and follows declarations and usages across them and into their libraries, without running their code or writing to them.",
-        "acceptance": "Given a repository that uses a linked one, when the user jumps from a use and goes back, then the linked repository's own file opens at the declaration, and back returns to the use.",
+        "text": "A developer adds repositories to a workspace and follows declarations and usages across them and into their libraries, without running their code or writing to them.",
+        "acceptance": "Given a repository that uses another one of the workspace, when the user jumps from a use and goes back, then the other repository's own file opens at the declaration, and back returns to the use.",
         "test": "app/tests/electron.test.ts"
       }
     ],
@@ -373,7 +373,7 @@
       },
       {
         "name": "app",
-        "responsibility": "The desktop app: links repositories into a workspace, navigates their source and runs mentalc on them.",
+        "responsibility": "The desktop app: adds repositories to a workspace, navigates their source and runs mentalc on them.",
         "calls": [
           "mentalc"
         ]
