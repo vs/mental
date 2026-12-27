@@ -304,7 +304,7 @@ Built after Task 17 (app-look) and before Task 7 (repository-links).
 
 ## Rework 1
 
-From the user's answers of 2026-12-27 to Q188 (watches in a process of their own) and Q36 (the app starts where it was left). Later answers of that day are built by R5 (Q143, a menu on a name) R6 (Q186 and Q187, licenses and paths in the package), R7 (Q17 and Q189, adding folders), R8 (Q94, short paths), R9 (Q157, builds without a time limit) and R10 (Q100, Q101, Q130 and Q132, links by path only). They are built in the order R1, R7, R8, R9, R10, R5, R6, R2, R3, R4, so that later code uses the new words. Task R1 stands alone; R3 uses R2's file format and quit path, and R4 fills in the rest of R3's state. The Global constraints hold. No new dependency.
+From the user's answers of 2026-12-27 to Q188 (watches in a process of their own) and Q36 (the app starts where it was left). Later answers of that day are built by R5 (Q143, a menu on a name) R6 (Q186 and Q187, licenses and paths in the package), R7 (Q17 and Q189, adding folders), R8 (Q94, short paths), R9 (Q157, builds without a time limit) and R10 (Q100, Q101, Q130, Q132 and Q195, connections by path only). They are built in the order R1, R7, R8, R9, R10, R5, R6, R2, R3, R4, so that later code uses the new words. Task R1 stands alone; R3 uses R2's file format and quit path, and R4 fills in the rest of R3's state. The Global constraints hold. No new dependency.
 
 ## Task R1 (watch-process): Follow folders in a process of their own
 
@@ -429,10 +429,11 @@ From the user's answers of 2026-12-27 to Q188 (watches in a process of their own
 
 `feat(app): Link repositories only by path`
 
-- Files: change `app/host/contract.ts`, `app/desktop/links.ts`, `app/desktop/repository-links.ts`, `app/desktop/navigation/copies.ts`, `app/desktop/navigation/declaration.ts`, `app/desktop/navigation/usage-facts.ts`, `app/desktop/libraries/python.ts`, `app/desktop/libraries/rust.ts`, `app/ui/links.tsx`, `app/tests/support/fixture.ts`, `CHANGELOG.md`; test `app/tests/links.test.ts`, `app/tests/navigation.test.ts`, `app/tests/declaration.test.ts`, `app/tests/usages.test.ts`, `app/tests/ui/links.spec.tsx`.
-- Interfaces: consumes `LocalPackage.needs` and `InstalledCopy.localPath`; produces `Link` without `by`.
+- Files: change `app/host/contract.ts`, `app/desktop/links.ts`, `app/desktop/repository-links.ts`, `app/desktop/navigation/copies.ts`, `app/desktop/navigation/declaration.ts`, `app/desktop/navigation/usage-facts.ts`, `app/desktop/libraries/python.ts`, `app/desktop/libraries/rust.ts`, `app/desktop/navigation/plan-usages.ts`, `app/desktop/navigation/usages.ts`, `app/ui/links.tsx`, `app/ui/usages.tsx`, `app/ui/source-tabs.tsx`, `app/tests/support/fixture.ts`, `CHANGELOG.md`; test `app/tests/links.test.ts`, `app/tests/navigation.test.ts`, `app/tests/declaration.test.ts`, `app/tests/usages.test.ts`, `app/tests/ui/links.spec.tsx`, `app/tests/ui/usages.spec.tsx`.
+- Interfaces: consumes `LocalPackage.needs` and `InstalledCopy.localPath`; produces `Link` without `by`, and the repositories that weren't searched in the answer to a search for usages.
 - Steps:
-  1. Change the fixture: `svc-copy` depends on `shared` by path without `editable`, as uv locks and installs it (check both against a real `uv sync`), and a new `svc-index` depends on a published `shared`. Extend `F3 derives links`, `F5 jumps to declarations` and `F6 finds usages` by it: no link, the installed copy, no usage. Run them. Expected: fail, since the name connects them.
+  1. Change the fixture: `svc-copy` depends on `shared` by path without `editable`, as uv locks and installs it (check both against a real `uv sync`), and a new `svc-index` depends on a published `shared`. Extend `F3 derives links`, `F5 jumps to declarations` and `F6 finds usages` by it: no link, the installed copy, and no usage but a note that it wasn't searched. Run them. Expected: fail, since the name connects them.
   2. Remove links by name, and the search for a package's folder by its name. A path to a folder outside the workspace gives no link. Remove what nothing reads any more: `by`, "linked by name", the copies of Rust crates if no path leads to one, and the problems that only told of names.
-  3. Keep "matched by name" where a copy installed from a repository's path is matched to its source, and for a library that several repositories have in different versions.
-  4. Run the suite. Expected: passes. Commit by the commit skill.
+  3. Between repositories, "matched by name" becomes "through an installed copy", for a copy installed from a repository's path. It stays for a library that several repositories have in different versions.
+  4. Name the repositories that weren't searched because they depend on a package of the same name without a path to this repository. Test it for Python and Rust, for a direct and an indirect dependency, and for a repository whose dependencies can't be read.
+  5. Run the suite. Expected: passes. Commit by the commit skill.
