@@ -1,12 +1,5 @@
 import { lstat } from "node:fs/promises";
-import {
-  basename,
-  dirname,
-  join,
-  normalize,
-  relative,
-  resolve,
-} from "node:path";
+import { basename, join, normalize, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import {
@@ -21,6 +14,7 @@ import {
   normalized,
   type PythonProject,
   pythonProject,
+  pythonRootOfOpenFile,
 } from "./python-project.ts";
 import {
   canonicalPath,
@@ -93,8 +87,11 @@ export async function pythonLibraries(
   const reader = new Reader();
   const project = await pythonProject(folder, reader);
   const { root, environment } = project;
-  const venv = join(root, ".venv");
-  if (!environment) return { found: [], problems: [await whyNone(venv)] };
+  const lockless = project.lacksLock ? [uvLocks(folder)] : [];
+  if (!environment) {
+    const why = await whyNone(join(root, ".venv"));
+    return { found: [], problems: [why, ...lockless] };
+  }
   const { sitePackages, version, standardLibrary } = environment;
   const unlisted = new Unlisted();
   const installed = await installedIn(sitePackages, reader, unlisted);
@@ -118,7 +115,10 @@ export async function pythonLibraries(
   const mended = uvMends(installed, unlisted, project);
   return {
     found,
-    problems: [...(mended ? [mended] : []), ...unlisted.problems()],
+    problems: [
+      ...(mended ? [mended, ...lockless] : []),
+      ...unlisted.problems(),
+    ],
   };
 }
 
@@ -222,6 +222,13 @@ function uvReinstalls(broken: string): Problem {
   };
 }
 
+function uvLocks(folder: string): Problem {
+  return {
+    message: `No uv.lock has ${folder}: there is none in it, and no uv workspace around it has locked it. Run uv lock there.`,
+    command: "uv lock",
+  };
+}
+
 function shortened(names: string): string {
   return names.length > LONGEST_NAMES
     ? `${names.slice(0, LONGEST_NAMES)}…`
@@ -231,8 +238,7 @@ function shortened(names: string): string {
 /**
  * The canonical path of a file that a library of the repository has, or of one
  * that is gone from its environment; `undefined` for a path that can't be a
- * library's. It asks no more than which `uv.lock` there is and the environment,
- * so an open file stays while `uv.lock` is written.
+ * library's.
  */
 export async function pythonLibraryFile(
   { path: repository, languages }: Repository,
@@ -240,9 +246,11 @@ export async function pythonLibraryFile(
 ): Promise<string | undefined> {
   const reader = new Reader();
   const isPython = languages.includes("python");
-  const around = isPython ? await lockedAround(repository) : undefined;
+  const root = isPython
+    ? await pythonRootOfOpenFile(repository, reader)
+    : repository;
   let isWhole = false;
-  for (const folder of around ? [repository, around] : [repository]) {
+  for (const folder of new Set([repository, root])) {
     const venv = join(folder, ".venv");
     const environment = await environmentIn(venv, repository, reader);
     if (!environment) continue;
@@ -261,18 +269,6 @@ export async function pythonLibraryFile(
     category: "unavailable",
     message: `${path} isn't in a repository of the workspace, and ${repository} has no working Python environment that lists it. Run uv sync there.`,
   });
-}
-
-/**
- * The nearest folder around the repository that has a `uv.lock`: the root, if
- * the repository is a member of a uv workspace, since uv looks no further.
- */
-async function lockedAround(folder: string): Promise<string | undefined> {
-  const around = dirname(folder);
-  if (around === folder) return undefined;
-  const lock = join(around, "uv.lock");
-  const found = await unlessMissing(lock, lstat(lock));
-  return found ? around : lockedAround(around);
 }
 
 /**

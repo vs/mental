@@ -1,6 +1,7 @@
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { filePath } from "../../host/contract.ts";
+import { asFailure, Failure } from "../failure.ts";
 import { type Environment, environmentIn } from "./python-environment.ts";
 import type { Reader } from "./reading.ts";
 
@@ -81,6 +82,8 @@ export interface PythonProject {
   folder: string;
   /** Holds `uv.lock` and `.venv`: the uv workspace's root, or the folder. */
   root: string;
+  /** Whether it is a uv project, or a workspace, that no `uv.lock` has. */
+  lacksLock: boolean;
   /** The names of the libraries the repository needs on every computer. */
   needed: string[];
   /** The names of all the libraries the repository itself asks for. */
@@ -113,6 +116,8 @@ export async function pythonProject(
   return {
     folder,
     root,
+    lacksLock:
+      !lock && Boolean(pyproject?.project ?? pyproject?.tool?.uv?.workspace),
     needed: neededNames(pyproject),
     direct: own.needs,
     packages: [own, ...locked.filter((each) => each !== own)],
@@ -134,6 +139,29 @@ export async function pythonRoot(
 }
 
 /**
+ * The root by the rule of `pythonRoot`, for a library's file that is open. It
+ * stays open while one of the project's files is half written: one that can't
+ * be read doesn't rule out that the repository is a member.
+ */
+export async function pythonRootOfOpenFile(
+  folder: string,
+  reader: Reader,
+): Promise<string> {
+  const pyprojectIn = (each: string) =>
+    readPyproject(each, reader).catch(asFailure);
+  const own = await pyprojectIn(folder);
+  const root = await workspaceAround(
+    folder,
+    own instanceof Failure ? undefined : own,
+    pyprojectIn,
+  );
+  if (root === undefined) return folder;
+  const lock = await readLock(root, reader).catch(asFailure);
+  const canBeMember = lock instanceof Failure || isMember(folder, root, lock);
+  return canBeMember ? root : folder;
+}
+
+/**
  * The nearest folder that has a uv workspace, if its `uv.lock` has the folder
  * as a member. uv locks every member, so the members' patterns aren't needed.
  */
@@ -142,17 +170,33 @@ async function rootOf(
   pyproject: Pyproject | undefined,
   reader: Reader,
 ) {
-  const lockIn = (root: string) => reader.toml(join(root, "uv.lock"), lockFile);
-  const alone = async () => ({ root: folder, lock: await lockIn(folder) });
-  let root = folder;
-  let around = pyproject;
-  while (!around?.tool?.uv?.workspace) {
-    if (root === dirname(root)) return alone();
-    root = dirname(root);
-    around = await readPyproject(root, reader);
+  const root = await workspaceAround(folder, pyproject, (each) =>
+    readPyproject(each, reader),
+  );
+  if (root !== undefined) {
+    const lock = await readLock(root, reader);
+    if (isMember(folder, root, lock)) return { root, lock };
   }
-  const lock = await lockIn(root);
-  return lock && isMember(folder, root, lock) ? { root, lock } : alone();
+  return { root: folder, lock: await readLock(folder, reader) };
+}
+
+/** The nearest folder around that has a uv workspace, or can have one. */
+async function workspaceAround(
+  folder: string,
+  pyproject: Pyproject | undefined,
+  pyprojectIn: (folder: string) => Promise<Pyproject | Failure | undefined>,
+): Promise<string | undefined> {
+  if (pyproject?.tool?.uv?.workspace) return undefined;
+  const around = dirname(folder);
+  if (around === folder) return undefined;
+  const read = await pyprojectIn(around);
+  return read instanceof Failure || read?.tool?.uv?.workspace
+    ? around
+    : workspaceAround(around, read, pyprojectIn);
+}
+
+function readLock(root: string, reader: Reader): Promise<Lock | undefined> {
+  return reader.toml(join(root, "uv.lock"), lockFile);
 }
 
 function readPyproject(
@@ -163,7 +207,12 @@ function readPyproject(
 }
 
 /** What a member depends on is locked with its folder too. */
-function isMember(folder: string, root: string, lock: Lock): boolean {
+function isMember(
+  folder: string,
+  root: string,
+  lock: Lock | undefined,
+): boolean {
+  if (!lock) return false;
   const locked = lock.package.find(
     (each) => localFolder(each, root) === folder,
   );

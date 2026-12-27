@@ -429,8 +429,8 @@ test.each(["editable", "directory", "virtual"])(
   },
 );
 
-/** Makes `svc-live` a member of a uv workspace, with its root around it. */
-async function insideWorkspace(member = "svc-live"): Promise<void> {
+/** Locks `svc-live` as a member of a uv workspace, with its root around it. */
+async function lockAsMember(member = "svc-live"): Promise<void> {
   await put(
     join(fixture.root, "pyproject.toml"),
     '[tool.uv.workspace]\nmembers = ["svc-*"]\n',
@@ -444,6 +444,10 @@ async function insideWorkspace(member = "svc-live"): Promise<void> {
 members = ["other", "svc-live"]
 `,
   );
+}
+
+async function insideWorkspace(member?: string): Promise<void> {
+  await lockAsMember(member);
   await rename(join(folder, ".venv"), join(fixture.root, ".venv"));
 }
 
@@ -467,7 +471,10 @@ test("a folder in a uv workspace that isn't its member stands alone", async () =
   await insideWorkspace("svc-other");
   expect(await libraries()).toMatchObject({
     found: [],
-    problems: [{ message: expect.stringContaining(join(folder, ".venv")) }],
+    problems: [
+      { message: expect.stringContaining(join(folder, ".venv")) },
+      { command: "uv lock" },
+    ],
   });
 });
 
@@ -483,7 +490,10 @@ test.each([
     await writeFile(lock, text.replace(/\[manifest\]\n.*\n/, manifest));
     expect(await libraries()).toMatchObject({
       found: [],
-      problems: [{ message: expect.stringContaining(join(folder, ".venv")) }],
+      problems: [
+        { message: expect.stringContaining(join(folder, ".venv")) },
+        { command: "uv lock" },
+      ],
     });
   },
 );
@@ -1340,12 +1350,103 @@ test("an environment around the repository without a uv.lock isn't its own", asy
     expect(await read(file)).toEqual(unavailable(folder, file));
   }
   const rust = await opened(fixture.tool);
-  await put(join(fixture.root, "uv.lock"), "");
+  await lockAsMember();
   for (const file of files) {
     expect(await rust.read(file)).toEqual(refused);
     expect(await read(file)).toMatchObject({ value: { kind: "text" } });
   }
 });
+
+test("an unrelated project further up lends no library", async () => {
+  await insideWorkspace();
+  const around = join(fixture.root, "pyproject.toml");
+  const lock = join(fixture.root, "uv.lock");
+  const locked = await readFile(lock, "utf8");
+  const files = [
+    join(fixture.root, PACKAGES, "blib/__init__.py"),
+    join(fixture.root, "python/lib/python3.13/os.py"),
+  ];
+  const { read } = await opened(folder);
+  const readsAll = async (expected: (file: string) => unknown) => {
+    for (const file of files) expect(await read(file)).toEqual(expected(file));
+  };
+  const text = { ok: true, value: expect.objectContaining({ kind: "text" }) };
+  const noEnvironment = {
+    message: `There is no Python environment at ${join(folder, ".venv")}. Run uv sync to make it.`,
+    command: "uv sync",
+  };
+  const noLock = {
+    message: `No uv.lock has ${folder}: there is none in it, and no uv workspace around it has locked it. Run uv lock there.`,
+    command: "uv lock",
+  };
+  const alone = {
+    found: [],
+    problems: [noEnvironment, noLock].map((each) =>
+      expect.objectContaining(each),
+    ),
+  };
+  await readsAll(() => text);
+  expect(named(await libraries(), "blib").root).toBe(
+    join(fixture.root, PACKAGES),
+  );
+
+  for (const unrelated of ["", "version = 1\n", locked, "[[package"]) {
+    await writeFile(around, "[project]\nname = 'top'\n");
+    await writeFile(lock, unrelated);
+    await readsAll((file) => unavailable(folder, file));
+    expect(await libraries()).toEqual(alone);
+  }
+
+  await writeFile(around, "[tool.uv.workspace]\nmembers = ['svc-*']\n");
+  await writeFile(lock, locked.replace('members = ["other", "svc-live"]', ""));
+  await readsAll((file) => unavailable(folder, file));
+  expect(await libraries()).toEqual(alone);
+
+  await writeFile(lock, locked);
+  await readsAll(() => text);
+});
+
+test("a uv.lock that is half written closes no library of a member", async () => {
+  await insideWorkspace();
+  const lock = join(fixture.root, "uv.lock");
+  const written = await readFile(lock, "utf8");
+  const file = join(fixture.root, PACKAGES, "blib/__init__.py");
+  const { read } = await opened(folder);
+  await writeFile(lock, written.slice(0, written.indexOf("[[package]]") + 9));
+  expect(await read(file)).toMatchObject({ value: { kind: "text" } });
+  expect(await libraries()).toMatchObject({
+    found: [],
+    problems: [{ message: expect.stringContaining(`${lock} can't be read`) }],
+  });
+});
+
+test.each([
+  ["whose environment has all it asks for", '["alib"]', []],
+  ["that asks for more", '["alib", "more"]', ["uv sync", "uv lock"]],
+])("a project without a uv.lock %s", async (_, dependencies, commands) => {
+  await rm(join(folder, "uv.lock"));
+  await writeFile(
+    join(folder, "pyproject.toml"),
+    `[project]\nname = "svc-live"\ndependencies = ${dependencies}\n`,
+  );
+  const { problems } = await libraries();
+  expect(problems.map(({ command }) => command)).toEqual(commands);
+});
+
+test.each([
+  ["no pyproject.toml", undefined, ["uv sync"]],
+  ["only settings in it", "[tool.ruff]\n", ["uv sync"]],
+  ["a workspace in it", "[tool.uv.workspace]\n", ["uv sync", "uv lock"]],
+])(
+  "uv lock is named where a project can be locked: a folder with %s",
+  async (_, pyproject, commands) => {
+    const bare = join(fixture.root, "bare");
+    await mkdir(bare);
+    if (pyproject) await writeFile(join(bare, "pyproject.toml"), pyproject);
+    const { problems } = await libraries(bare);
+    expect(problems.map(({ command }) => command)).toEqual(commands);
+  },
+);
 
 test("a repository's own environment is read in a folder that is locked too", async () => {
   await put(join(fixture.root, "uv.lock"), "");
@@ -1364,16 +1465,19 @@ test("a file of a Python without the global lock says where to look", async () =
   expect(await read(file)).toEqual(unlisted(folder, file));
 });
 
-test("only the nearest uv.lock around the repository counts", async () => {
-  await insideWorkspace();
+test("only the nearest uv workspace around the repository counts", async () => {
+  await insideWorkspace("inner/svc-live");
   const inner = join(fixture.root, "inner");
-  await put(join(inner, "uv.lock"), "");
-  await rename(folder, join(inner, "svc-live"));
+  await put(join(inner, "pyproject.toml"), "[tool.uv.workspace]\n");
+  const moved = join(inner, "svc-live");
+  await rename(folder, moved);
   const file = join(fixture.root, PACKAGES, "blib/__init__.py");
-  const { read } = await opened(join(inner, "svc-live"));
-  expect(await read(file)).toEqual(unavailable(join(inner, "svc-live"), file));
-  await rm(join(inner, "uv.lock"));
+  const { read } = await opened(moved);
+  expect(await read(file)).toEqual(unavailable(moved, file));
+  expect((await libraries(moved)).found).toEqual([]);
+  await rm(join(inner, "pyproject.toml"));
   expect(await read(file)).toMatchObject({ value: { kind: "text" } });
+  expect((await libraries(moved)).found).not.toEqual([]);
 });
 
 test("a METADATA that its RECORD doesn't name opens", async () => {
