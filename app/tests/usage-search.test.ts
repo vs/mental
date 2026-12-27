@@ -353,15 +353,17 @@ test("a search names a folder that is gone, and one whose links can't be read", 
 
 const inCopyItself = "svc-copy main.py:2:9 client = [Client]()";
 
-test("a search takes no installed file for a copy that is in no package's record", async () => {
-  await rm(
-    join(
-      fixture.svcCopy,
-      ".venv/lib/python3.13/site-packages/shared-1.0.0.dist-info/RECORD",
-    ),
-  );
-  const { usages } = await (await openSearch(three())).whole();
-  expect(usages.sort()).toEqual([inReport, inCopyItself, inLive].sort());
+test("a search takes no installed file for a copy that no package's record has, or that of a library from a registry", async () => {
+  const site = join(fixture.svcCopy, ".venv/lib/python3.13/site-packages");
+  const record = join(site, "shared-1.0.0.dist-info/RECORD");
+  const library = join(site, "other-1.0.0.dist-info");
+  await mkdir(library);
+  await rename(record, join(library, "RECORD"));
+  const search = await openSearch(three());
+  const expected = [inReport, inCopyItself, inLive].sort();
+  expect((await search.whole()).usages.sort()).toEqual(expected);
+  await rm(library, { recursive: true });
+  expect((await search.whole()).usages.sort()).toEqual(expected);
 });
 
 test("a search finds the copy of a folder though the file is in a package within it", async () => {
