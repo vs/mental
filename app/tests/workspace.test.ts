@@ -3,6 +3,7 @@ import {
   mkdir,
   readdir,
   readFile,
+  realpath,
   rename,
   rm,
   stat,
@@ -132,6 +133,7 @@ async function homeAt(home: string): Promise<void> {
   await mkdir(join(fixture.root, "users/a"), { recursive: true });
   vi.stubEnv("HOME", home);
   onTestFinished(() => void vi.unstubAllEnvs());
+  store = new WorkspaceStore(data);
 }
 
 describe("the home folder is shown as a tilde", () => {
@@ -150,14 +152,15 @@ describe("the home folder is shown as a tilde", () => {
 
   test("a home folder reached through a symbolic link counts", async () => {
     const link = join(fixture.root, "me");
-    await homeAt(link);
     await symlink(join(fixture.root, "users/a"), link);
+    await homeAt(link);
     expect(await shownAt("users/a/shared")).toBe("~/shared");
   });
 
   test("without HOME, the account's home folder counts", async () => {
     vi.stubEnv("HOME", undefined);
     onTestFinished(() => void vi.unstubAllEnvs());
+    store = new WorkspaceStore(data);
     const path = join(userInfo().homedir, "no such folder", "shared");
     await storeFile(
       WORKSPACE_ID,
@@ -170,6 +173,16 @@ describe("the home folder is shown as a tilde", () => {
       { path, shownPath: "~/no such folder/shared", state: "missing" },
     ]);
   });
+
+  test.each(["", "."])(
+    "HOME set to %j isn't the folder that the app was started in",
+    async (home) => {
+      await homeAt(home);
+      const path = await realpath(".");
+      const { id } = await store.create("Work");
+      expect((await store.add(id, path)).shownPath).toBe(path);
+    },
+  );
 
   test.each(["", "users/a", "/", "/no such folder"])(
     "with HOME set to %j, paths are shown in full",

@@ -1,8 +1,18 @@
+import { execFileSync } from "node:child_process";
+import { closeSync, constants, openSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from "vitest";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
+import type { Repository } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
 import { silentFolders } from "./support/silent-folders.ts";
@@ -97,6 +107,91 @@ test("a folder that doesn't answer is listed as missing, with the reason", async
     .toMatchObject({ problems: [] });
   const used = await store.withRepository(shared.id, (found) => found);
   expect(used).toMatchObject(shared);
+});
+
+const missing = (folder: Repository, shownPath: string): Repository => ({
+  ...folder,
+  shownPath,
+  languages: [],
+  state: "missing",
+});
+
+function homeAt(home: string): void {
+  vi.stubEnv("HOME", home);
+  onTestFinished(() => void vi.unstubAllEnvs());
+}
+
+/** What the first list after a start gives, or that it took too long. */
+async function firstList(limitMs: number) {
+  const late = pause(SYSTEM_WAIT.timeout, "late", { ref: false });
+  return Promise.race([storeOf(limitMs).list(), late]);
+}
+
+test("a home folder that doesn't answer holds up no list", async () => {
+  const { shared, live } = await filledStore(PATIENT_MS);
+  homeAt(fixture.root);
+  silence(fixture.root);
+  expect(await firstList(BRIEF_MS)).toMatchObject({
+    found: [
+      {
+        repositories: [
+          { ...shared, shownPath: "~/shared" },
+          { ...live, shownPath: "~/svc-live" },
+        ],
+      },
+    ],
+    problems: [],
+  });
+  silence(shared.path);
+  expect(await firstList(BRIEF_MS)).toMatchObject({
+    found: [
+      {
+        repositories: [
+          missing(shared, "~/shared"),
+          { ...live, shownPath: "~/svc-live" },
+        ],
+      },
+    ],
+    problems: [{ category: "unavailable" }],
+  });
+});
+
+/**
+ * Makes each folder hold one of Node's threads, as on a volume that is gone,
+ * until the function that is returned lets them go.
+ */
+function holdThreads(folders: string[]): () => Promise<void> {
+  const pipe = join(fixture.root, "pipe");
+  execFileSync("mkfifo", [pipe], { timeout: 10_000 });
+  const held: Promise<void>[] = [];
+  for (const folder of folders) {
+    silent.set(folder, async () => {
+      const opened = fs.open(pipe).then((reader) => reader.close());
+      held.push(opened);
+      await opened;
+      return folder;
+    });
+  }
+  return async () => {
+    // Opened to read and write, a pipe waits for nobody, and lets readers go.
+    const writer = openSync(pipe, constants.O_RDWR);
+    await Promise.all(held);
+    closeSync(writer);
+  };
+}
+
+test("folders that hold all of Node's threads are listed as missing", async () => {
+  const { store, id, shared, live } = await filledStore(PATIENT_MS);
+  const base = await store.add(id, fixture.base);
+  const tool = await store.add(id, fixture.tool);
+  homeAt(fixture.root);
+  const all = [shared, live, base, tool];
+  const letGo = holdThreads(all.map(({ path }) => path));
+  const listed = await firstList(BRIEF_MS).finally(letGo);
+  const repositories = all.map((each) =>
+    missing(each, `~${each.path.slice(fixture.root.length)}`),
+  );
+  expect(listed).toMatchObject({ found: [{ repositories }] });
 });
 
 test("a folder known not to answer is refused without another wait", async () => {

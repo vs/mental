@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { basename, isAbsolute, join } from "node:path";
 import type { HostError, Repository } from "../host/contract.ts";
 import { asFailure, errorCode, Failure, isMissing } from "./failure.ts";
-import { answerWithin } from "./limit.ts";
+import { answerWithin, diskIsSlow } from "./limit.ts";
 
 type AddedFolder = Pick<Repository, "id" | "path" | "trusted">;
 
@@ -16,24 +16,27 @@ export class Folders {
   readonly #limitMs: number;
   readonly #lastAnswers = new Map<string, Promise<unknown>>();
   readonly #silences = new Map<string, HostError>();
+  /** Asked for before any folder can hold up the answer. */
+  readonly #home: Promise<string>;
 
   constructor(limitMs: number) {
     this.#limitMs = limitMs;
+    this.#home = canonicalHome(limitMs);
   }
 
-  describe({ id, path, trusted }: AddedFolder): Promise<Repository> {
-    return this.#ask(path, async () => {
+  async describe({ id, path, trusted }: AddedFolder): Promise<Repository> {
+    const found = await this.#ask(path, async () => {
       const present = await holdsTrue(path, () => isAtItsCanonicalPath(path));
       return {
         id,
         name: basename(path),
         path,
-        shownPath: await shownPathOf(path),
         languages: present ? await languagesOf(path) : [],
         state: present ? "present" : "missing",
         trusted,
-      };
+      } as const;
     });
+    return { ...found, shownPath: shownPathOf(path, await this.#home) };
   }
 
   /** Says why a folder can't be described. A silent one counts as missing. */
@@ -46,7 +49,7 @@ export class Folders {
       const { category, message } = asFailure(error);
       const name = basename(folder.path);
       const state = this.#silences.has(folder.path) ? "missing" : "present";
-      const shownPath = await shownPathOf(folder.path);
+      const shownPath = shownPathOf(folder.path, await this.#home);
       return {
         repository: { ...folder, name, shownPath, languages: [], state },
         problems: [{ category, message }],
@@ -77,10 +80,16 @@ export class Folders {
   }
 }
 
-async function shownPathOf(path: string): Promise<string> {
+/** As it is named if it leads nowhere or doesn't answer in time. */
+function canonicalHome(limitMs: number): Promise<string> {
   const named = homedir();
-  if (!isAbsolute(named)) return path;
-  const home = await realpath(named).catch(() => named);
+  if (!isAbsolute(named)) return Promise.resolve(named);
+  const canonical = () => realpath(named);
+  return answerWithin(limitMs, diskIsSlow, canonical).catch(() => named);
+}
+
+function shownPathOf(path: string, home: string): string {
+  if (!isAbsolute(home)) return path;
   if (path === home) return "~";
   return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
 }
