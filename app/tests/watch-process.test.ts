@@ -75,14 +75,19 @@ test("each watch is answered once it is at work, and all are waited for once", a
   for (const watch of [1, 2, 3]) {
     ask({ kind: "follow", watch, path: `/${watch}` });
   }
+  const handled = { kind: "handled" };
+  expect(said()).toEqual([handled, handled, handled]);
+  vi.mocked(stop).mockImplementationOnce(() => {
+    expect(said()).toHaveLength(3);
+  });
   ask({ kind: "stop", watch: 2 });
   expect(stop).toHaveBeenCalledOnce();
-  expect(said()).toEqual([{ kind: "stopped", watch: 2 }]);
+  expect(said().slice(3)).toEqual([handled]);
   vi.mocked(awaitWatches).mockImplementationOnce(() => {
     vi.mocked(watchRepository).mock.calls[2]?.[2](gone);
   });
   await nextTurn();
-  expect(said().slice(1)).toEqual([
+  expect(said().slice(4)).toEqual([
     { kind: "ended", watch: 3, error: GONE },
     { kind: "started", watch: 1 },
   ]);
@@ -97,9 +102,20 @@ test("a folder that can't be watched is answered with why", async () => {
   });
   ask({ kind: "follow", watch: 1, path: "/gone" });
   await nextTurn();
-  expect(said()).toEqual([{ kind: "ended", watch: 1, error: GONE }]);
+  expect(said()).toEqual([
+    { kind: "ended", watch: 1, error: GONE },
+    { kind: "handled" },
+  ]);
   ask({ kind: "stop", watch: 1 });
-  expect(said().at(-1)).toEqual({ kind: "stopped", watch: 1 });
+  expect(said().slice(2)).toEqual([{ kind: "handled" }]);
+});
+
+test("a check is only answered", async () => {
+  const { ask } = await started();
+  ask({ kind: "check" });
+  await nextTurn();
+  expect(said()).toEqual([{ kind: "handled" }]);
+  expect(watchRepository).not.toHaveBeenCalled();
 });
 
 test("a command that doesn't fit ends the process", async () => {
@@ -108,7 +124,7 @@ test("a command that doesn't fit ends the process", async () => {
     .oneof(
       fc.jsonValue(),
       fc.record({
-        kind: fc.constantFrom("follow", "stop"),
+        kind: fc.constantFrom("follow", "stop", "check"),
         watch: fc.jsonValue(),
         path: fc.jsonValue(),
       }),

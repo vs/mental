@@ -1,18 +1,23 @@
 import { vi } from "vitest";
+import type { Failure } from "../../desktop/failure.ts";
 import { type Following, follow } from "../../desktop/files/follow.ts";
 
 type Follow = Following["follow"];
 
-/** The folders that the app follows now, and how each tells of its changes. */
-const followed = new Map<string, Parameters<Follow>[1]>();
+/** The folders that the app follows now, and how each tells of its changes and its end. */
+const followed = new Map<
+  string,
+  { change: Parameters<Follow>[1]; end: Parameters<Follow>[2] }
+>();
 
 function followWith(real: Follow): void {
   vi.mocked(follow).mockImplementation((folder, onChange, onEnd) => {
-    const { started, stop } = real(folder, onChange, (failure) => {
+    const end = (failure: Failure) => {
       followed.delete(folder);
       onEnd(failure);
-    });
-    followed.set(folder, onChange);
+    };
+    const { started, stop } = real(folder, onChange, end);
+    followed.set(folder, { change: onChange, end });
     return {
       started,
       stop: () => {
@@ -42,9 +47,18 @@ export async function followFolders(): Promise<void> {
 
 /** Tells the app of a change, for which macOS can take minutes. */
 export function tellChange(folder: string, path: string): void {
-  const tell = followed.get(folder);
-  if (!tell) throw new Error(`The app doesn't follow ${folder}.`);
-  tell([path]);
+  watchOf(folder).change([path]);
+}
+
+/** Ends the watch of a folder, as when the folder is gone. */
+export function endWatch(folder: string, failure: Failure): void {
+  watchOf(folder).end(failure);
+}
+
+function watchOf(folder: string) {
+  const watch = followed.get(folder);
+  if (!watch) throw new Error(`The app doesn't follow ${folder}.`);
+  return watch;
 }
 
 export const foldersFollowed = () => [...followed.keys()].sort();

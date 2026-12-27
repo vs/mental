@@ -26,7 +26,7 @@ import { Failure } from "../desktop/failure.ts";
 import { follow } from "../desktop/files/follow.ts";
 import { readSource } from "../desktop/files/read.ts";
 import { LIST_LIMIT_MS, listFiles } from "../desktop/files/tree.ts";
-import { awaitWatches, reportAllAsChanged } from "../desktop/files/watch.ts";
+import { awaitWatches } from "../desktop/files/watch.ts";
 import { run, userEnvironment } from "../desktop/programs.ts";
 import type { Repository } from "../host/contract.ts";
 import { block } from "./support/block.ts";
@@ -34,6 +34,7 @@ import type { Fixture } from "./support/fixture.ts";
 import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
 import { assertOnDisk } from "./support/on-disk.ts";
 import { standIn } from "./support/stand-in.ts";
+import { foldersFollowed, followNothing } from "./support/told-changes.ts";
 import {
   makeWork,
   type Opened,
@@ -55,6 +56,7 @@ let put: Work["put"];
 let opened: Work["opened"];
 
 beforeEach(async () => {
+  followNothing();
   ({ fixture, folder, put, opened } = await makeWork());
 });
 
@@ -761,14 +763,6 @@ test("a watcher that starts or stops makes the others report everything", () => 
   expect(second.calls).toEqual([]);
 });
 
-test("everything can be reported as changed at any time", () => {
-  reportAllAsChanged();
-  const { calls } = sentByHand();
-  reportAllAsChanged();
-  vi.advanceTimersByTime(100);
-  expect(calls).toEqual([[""]]);
-});
-
 test("watches are waited for once, together", () => {
   const first = sentByHand();
   const second = sentByHand();
@@ -1127,17 +1121,14 @@ async function changedAsListed(
 test("a repository unlinked as its files are listed isn't watched", async () => {
   await put("a.py");
   const app = await opened(folder);
-  const { ask, repository, sent } = app;
+  const { ask, repository } = app;
   const { listed: before } = await changedAsListed(app, () =>
     ask("workspace.unlink", { repository }),
   );
   const after = await ask("files.list", { repository });
   expect(before).toEqual({ ok: true, value: ["a.py"] });
   expect(after).toMatchObject({ ok: false, error: { category: "not-found" } });
-  sent.length = 0;
-  await put("b.py");
-  await pause(300);
-  expect(sent).toEqual([]);
+  expect(foldersFollowed()).toEqual([]);
 });
 
 test("a workspace removed as its files are listed leaves no watch behind", async () => {
@@ -1147,6 +1138,7 @@ test("a workspace removed as its files are listed leaves no watch behind", async
   const [workspace] = (await store.list()).found;
   const beside = await store.link(String(workspace?.id), fixture.shared);
   await ask("files.list", { repository: beside.id });
+  expect(foldersFollowed()).toEqual([fixture.shared]);
   const { listed, changed: removed } = await changedAsListed(app, () =>
     ask("workspace.remove", { workspace: workspace?.id }),
   );
@@ -1162,11 +1154,7 @@ test("a workspace removed as its files are listed leaves no watch behind", async
     event: "workspace.changed",
     payload: { unlinked: [repository, beside.id], located: [] },
   });
-  sent.length = 0;
-  await put("b.py");
-  await writeFile(join(fixture.shared, "b.py"), "");
-  await pause(300);
-  expect(sent).toEqual([]);
+  expect(foldersFollowed()).toEqual([]);
 });
 
 test("each change to a workspace is told to the windows, and no refusal is", async () => {

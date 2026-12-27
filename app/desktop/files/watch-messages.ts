@@ -10,16 +10,19 @@ export const command = z.discriminatedUnion("kind", [
     path: z.string(),
   }),
   z.strictObject({ kind: z.literal("stop"), watch: z.int() }),
+  /** Asks only for a sign that the process isn't stuck. */
+  z.strictObject({ kind: z.literal("check") }),
 ]);
 
 /**
- * What the process tells the app. Every `follow` is answered with `started` or
- * `ended`, and every `stop` with `stopped`. A watch that has started tells what
- * `changed` until it is stopped or has `ended`.
+ * What the process tells the app. It says that it has `handled` each command, in
+ * turn. A `follow` is answered with `started` or `ended` too, unless it is
+ * stopped before. A watch that has started tells what `changed` until it is
+ * stopped or has `ended`.
  */
 export const told = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("handled") }),
   z.strictObject({ kind: z.literal("started"), watch: z.int() }),
-  z.strictObject({ kind: z.literal("stopped"), watch: z.int() }),
   z.strictObject({
     kind: z.literal("changed"),
     watch: z.int(),

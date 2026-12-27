@@ -19,7 +19,8 @@ const starting = new Set<number>();
 process.on("message", (message) => {
   const asked = command.parse(message);
   if (asked.kind === "follow") follow(asked.watch, asked.path);
-  else stop(asked.watch);
+  else if (asked.kind === "stop") stop(asked.watch);
+  tell({ kind: "handled" });
 });
 
 // The app is gone. An exit would close the watchers, for which macOS can take
@@ -44,7 +45,6 @@ function follow(watch: number, path: string): void {
 function stop(watch: number): void {
   watches.get(watch)?.();
   forget(watch);
-  tell({ kind: "stopped", watch });
 }
 
 function tellStarted(): void {

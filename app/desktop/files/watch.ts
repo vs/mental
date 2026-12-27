@@ -64,7 +64,7 @@ export function watchRepository(
     clearInterval(checks);
     if (watches.size === 0) forgetChanges();
     watcher.close();
-    reportAllAsChanged();
+    reportAsChanged([...watches]);
   };
   const end = (failure: Failure) => {
     if (!watches.has(watched)) return;
@@ -97,14 +97,10 @@ export function awaitWatches(): void {
 }
 
 /**
- * Says that any watched file can have changed. Node has one stream of changes
- * for all watched folders. It replaces the stream when a watch starts or stops,
- * and what the old one still held is lost.
+ * Says that any file of these watches can have changed. Node has one stream of
+ * changes for all watched folders. It replaces the stream when a watch starts or
+ * stops, and what the old one still held is lost.
  */
-export function reportAllAsChanged(): void {
-  reportAsChanged([...watches]);
-}
-
 function reportAsChanged(lossy: Watch[]): void {
   for (const { changed } of lossy) changed.add("");
   if (lossy.length > 0) gather();

@@ -1,13 +1,16 @@
+import { fork } from "node:child_process";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { Failure } from "../desktop/failure.ts";
-import { follow } from "../desktop/files/follow.ts";
+import { Following, follow } from "../desktop/files/follow.ts";
 import type { Links } from "../host/contract.ts";
 import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
 import { quietWatch } from "./support/told-changes.ts";
+import { programWatchingWith } from "./support/watch-programs.ts";
 import { makeWork, type Opened, type Work } from "./support/work-folder.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
+vi.mock("node:child_process", { spy: true });
 vi.mock("../desktop/files/follow.ts", { spy: true });
 
 let work: Work;
@@ -174,4 +177,42 @@ test("the names of files are kept only once the watch is at work", async () => {
   start?.resolve();
   await answer;
   expect(await named()).toHaveLength(1);
+});
+
+test("why macOS ends the watch of a folder reaches the page, and a list starts it again", async () => {
+  const real = new Following({
+    script: await programWatchingWith(`(...given) => {
+      const watcher = watch(...given);
+      const failure = new Error("EMFILE: injected");
+      if (given[0] !== "/") {
+        process.once("SIGUSR2", () => watcher.emit("error", failure));
+      }
+      return watcher;
+    }`),
+  });
+  onTestFinished(real.endFollowing);
+  const watches: ReturnType<typeof follow>[] = [];
+  vi.mocked(follow).mockImplementation((...given) => {
+    watches.push(real.follow(...given));
+    return watches.at(-1) as ReturnType<typeof follow>;
+  });
+  const { ask, repository, sent } = app;
+  expect(await ask("files.list", { repository })).toMatchObject({ ok: true });
+  await watches[0]?.started;
+  sent.length = 0;
+  vi.mocked(fork).mock.results[0]?.value.kill("SIGUSR2");
+  const error = {
+    category: "unavailable",
+    message: expect.stringContaining("EMFILE: injected"),
+  };
+  await vi.waitFor(
+    () =>
+      expect(sent).toEqual([
+        { event: "files.unwatched", payload: { repository, error } },
+      ]),
+    SYSTEM_WAIT,
+  );
+  expect(await ask("files.list", { repository })).toMatchObject({ ok: true });
+  await watches[1]?.started;
+  expect(fork).toHaveBeenCalledOnce();
 });

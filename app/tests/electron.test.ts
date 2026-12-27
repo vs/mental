@@ -346,17 +346,27 @@ test("quitting ends the process that watches folders, also while it is held", as
   }
 });
 
-test("the process that watches folders ends after a crash of the app", async () => {
-  const healthy = await launchFollowing();
-  await killApp(healthy.app);
-  await expect.poll(() => isRunning(healthy.watcher), SYSTEM_WAIT).toBe(false);
+/** macOS can hold the process up to a minute before it hears of the crash. */
+const CRASH_WAIT = { timeout: 60_000 };
+const CRASH_TEST_MS = 2 * REAL_SYSTEM_MS;
 
-  const held = await launchFollowing();
-  const letGo = hold(held.watcher);
-  await killApp(held.app);
-  expect(isRunning(held.watcher)).toBe(true);
+test("the process that watches folders ends after a crash of the app", {
+  timeout: CRASH_TEST_MS,
+}, async () => {
+  const { app, watcher } = await launchFollowing();
+  await killApp(app);
+  await expect.poll(() => isRunning(watcher), CRASH_WAIT).toBe(false);
+});
+
+test("a process held at a crash of the app ends once it is let go", {
+  timeout: CRASH_TEST_MS,
+}, async () => {
+  const { app, watcher } = await launchFollowing();
+  const letGo = hold(watcher);
+  await killApp(app);
+  expect(isRunning(watcher)).toBe(true);
   letGo();
-  await expect.poll(() => isRunning(held.watcher), SYSTEM_WAIT).toBe(false);
+  await expect.poll(() => isRunning(watcher), CRASH_WAIT).toBe(false);
 });
 
 const serversOf = (app: ElectronApplication) => programsOf(app, "/ty server$");

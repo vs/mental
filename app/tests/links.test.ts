@@ -41,6 +41,7 @@ import { standIn } from "./support/stand-in.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
 import { stayingLinked } from "./support/staying-linked.ts";
 import {
+  endWatch,
   foldersFollowed,
   followFolders,
   followNothing,
@@ -554,7 +555,6 @@ test.each([
 );
 
 test("a repository never opened that is moved away tells only of a change", async () => {
-  await followFolders();
   const { shared, svcLive } = fixture;
   const { idOf, links, send } = await linked([svcLive, shared]);
   await links();
@@ -563,14 +563,9 @@ test("a repository never opened that is moved away tells only of a change", asyn
   expectTold(send, repository, "new.py");
   send.mockClear();
   await rename(shared, `${shared}-moved`);
-  await vi.waitFor(
-    () =>
-      expect(send).toHaveBeenCalledWith("files.changed", {
-        repository,
-        paths: [""],
-      }),
-    { timeout: 10_000 },
-  );
+  const gone = { category: "not-found", message: "It was moved." } as const;
+  endWatch(shared, new Failure(gone));
+  expectTold(send, repository, "");
   await links();
   await rename(`${shared}-moved`, shared);
   await links();

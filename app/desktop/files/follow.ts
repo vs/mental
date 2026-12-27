@@ -10,7 +10,7 @@ const RESTART_MS = 60_000;
 /** What a test sets to its own. */
 interface Settable {
   script?: string;
-  /** How long the process may take to answer. */
+  /** How long the process may give no sign while it has something to do. */
   answerLimitMs?: number;
   /** An end this soon after another one isn't mended by a new process. */
   restartMs?: number;
@@ -33,6 +33,7 @@ export class Following {
   readonly #watches = new Map<number, Watch>();
   #lastWatch = 0;
   #process: WatchProcess | undefined;
+  /** When the process ended in whose place this one was started. */
   #lastEnd: number | undefined;
   #hasEnded = false;
 
@@ -72,9 +73,14 @@ export class Following {
     return { started: started.promise, stop };
   };
 
-  /** Says that any file followed can have changed, without the process. */
+  /**
+   * Says that any file followed can have changed, without the process. That is
+   * asked for a sign, since one that is stuck while it has nothing to do would
+   * tell of no change and never be missed.
+   */
   readonly reportAllAsChanged = (): void => {
     for (const { onChange } of this.#watches.values()) onChange([""]);
+    if (this.#process) this.#ask({ kind: "check" });
   };
 
   /** Ends the process at once and for good, also while macOS holds it. */
@@ -88,12 +94,12 @@ export class Following {
     this.#process ??= new WatchProcess(
       this.#settings,
       (message) => this.#hear(message),
-      (reason, hasAnswered) => this.#startAnew(reason, hasAnswered),
+      (reason, wasDone) => this.#startAnew(reason, wasDone),
     );
     this.#process.ask(command);
   }
 
-  #hear(message: Told): void {
+  #hear(message: ToldOfWatch): void {
     const watch = this.#watches.get(message.watch);
     if (!watch) return;
     if (message.kind === "changed") {
@@ -107,14 +113,15 @@ export class Following {
     }
   }
 
-  #startAnew(reason: string, hasAnswered: boolean): void {
+  #startAnew(reason: string, wasDone: boolean): void {
     if (this.#hasEnded) return;
     this.#process = undefined;
-    const before = this.#lastEnd;
-    this.#lastEnd = performance.now();
+    const now = performance.now();
     const isAgain =
-      before !== undefined &&
-      (!hasAnswered || this.#lastEnd - before < this.#settings.restartMs);
+      this.#lastEnd !== undefined &&
+      (!wasDone || now - this.#lastEnd < this.#settings.restartMs);
+    const isReplaced = !isAgain && this.#watches.size > 0;
+    this.#lastEnd = isReplaced ? now : undefined;
     for (const [id, watch] of [...this.#watches]) {
       const { path } = watch;
       if (isAgain) this.#end(id, watch, givenUp(path, reason));
@@ -132,38 +139,44 @@ export class Following {
 
 export const { follow, reportAllAsChanged, endFollowing } = new Following();
 
+type ToldOfWatch = Exclude<Told, { kind: "handled" }>;
+
 /**
- * A process that watches folders. One that keeps an answer longer than the
- * limit, or says what doesn't fit, is ended. `onEnd` hears once why it ended,
- * and whether it had answered anything.
+ * A process that watches folders. One that has something to do and gives no sign
+ * for longer than the limit, or says what doesn't fit, is ended. `onEnd` hears
+ * once why it ended, and whether it ever had done all it was asked.
  */
 class WatchProcess {
-  /** What was last asked about a watch. */
-  readonly #unanswered = new Map<number, Command["kind"]>();
+  /** How many commands it hasn't handled. */
+  #unhandled = 0;
+  /** The watches that it has neither started nor ended. */
+  readonly #starting = new Set<number>();
   readonly #ended = Promise.withResolvers<string>();
   readonly #answerLimitMs: number;
-  readonly #hear: (message: Told) => void;
+  readonly #hear: (message: ToldOfWatch) => void;
   readonly #child: ChildProcess | undefined;
-  #hasAnswered = false;
+  #wasDone = false;
   #limit: Limit | undefined;
 
   constructor(
     { script, answerLimitMs }: Required<Settable>,
-    hear: (message: Told) => void,
-    onEnd: (reason: string, hasAnswered: boolean) => void,
+    hear: (message: ToldOfWatch) => void,
+    onEnd: (reason: string, wasDone: boolean) => void,
   ) {
     this.#answerLimitMs = answerLimitMs;
     this.#hear = hear;
     this.#child = this.#start(script);
     void this.#ended.promise.then((reason) => {
       this.#limit?.stop();
-      onEnd(reason, this.#hasAnswered);
+      onEnd(reason, this.#wasDone);
     });
   }
 
   ask(command: Command): void {
-    this.#unanswered.set(command.watch, command.kind);
-    if (!this.#limit) this.#awaitAnswer();
+    this.#unhandled += 1;
+    if (command.kind === "follow") this.#starting.add(command.watch);
+    if (command.kind === "stop") this.#starting.delete(command.watch);
+    if (!this.#limit) this.#awaitSign();
     // One that ended says so by itself, and one that never started has no
     // channel.
     if (this.#child?.connected) this.#child.send(command, () => {});
@@ -199,20 +212,25 @@ class WatchProcess {
       this.#fail(`it sent a broken message: ${error.message}`);
       return;
     }
-    const answered = data.kind === "stopped" ? "stop" : "follow";
-    const isAnswer =
-      data.kind !== "changed" && this.#unanswered.get(data.watch) === answered;
-    if (isAnswer) {
-      this.#hasAnswered = true;
-      this.#unanswered.delete(data.watch);
-      this.#limit?.stop();
-      this.#limit = undefined;
-      if (this.#unanswered.size > 0) this.#awaitAnswer();
+    if (data.kind === "handled") {
+      this.#unhandled -= 1;
+      this.#renewLimit();
+      return;
+    }
+    if (data.kind !== "changed" && this.#starting.delete(data.watch)) {
+      this.#renewLimit();
     }
     this.#hear(data);
   };
 
-  #awaitAnswer(): void {
+  #renewLimit(): void {
+    this.#limit?.stop();
+    this.#limit = undefined;
+    if (this.#unhandled > 0 || this.#starting.size > 0) this.#awaitSign();
+    else this.#wasDone = true;
+  }
+
+  #awaitSign(): void {
     const seconds = this.#answerLimitMs / 1_000;
     this.#limit = startLimit(this.#answerLimitMs, () =>
       this.#fail(`it didn't answer for ${seconds} s`),
@@ -230,6 +248,6 @@ class WatchProcess {
 function givenUp(path: string, reason: string): Failure {
   return new Failure({
     category: "unavailable",
-    message: `The app no longer follows the changes in ${path}: the process that watches folders ended again soon after it was started anew, since ${reason}. Open the repository again to try once more; if that doesn't help, restart the app.`,
+    message: `The app no longer follows the changes in ${path}: the process that watches folders failed, and so did the one started in its place, since ${reason}. Open the repository again to try once more; if that doesn't help, restart the app.`,
   });
 }
