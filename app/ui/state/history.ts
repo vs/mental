@@ -1,8 +1,12 @@
 import type { Place } from "../../host/contract.ts";
 
+export type Point = Pick<Place, "line" | "column">;
+
 /** A place, and how the view shows it. */
 export interface Spot {
   place: Place;
+  /** Where the selection starts that ends at the place, if there is one. */
+  anchor?: Point | undefined;
   /** Without it, the view puts the place's line in its middle. */
   scrollTop?: number | undefined;
   /**

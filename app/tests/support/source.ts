@@ -77,3 +77,14 @@ export const mouse = (
     buttons,
     clickCount: type === "mouseMoved" ? 0 : 1,
   } as never);
+
+/** Of the editor, which has it also while the focus is elsewhere. */
+export function selection() {
+  const { state } = EditorView.findFromDOM(scroller()) as EditorView;
+  const { main } = state.selection;
+  const { from, to } = main;
+  return {
+    text: state.sliceDoc(from, to),
+    endsAtStart: main.head < main.anchor,
+  };
+}

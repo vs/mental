@@ -33,9 +33,11 @@ import {
   firstVisibleLine,
   focusSource,
   LINE_HEIGHT,
+  lineOf,
   lines,
   scroller,
   scrollToLine,
+  selection,
 } from "../support/source.ts";
 import { switchable, workspaceList } from "../support/workspace-list.ts";
 
@@ -1414,4 +1416,32 @@ test("the list closes when one of its repositories is removed", async () => {
   await expect.element(source("a.py")).toHaveFocus();
   await pressName(5);
   await expect.poll(() => items.elements().length).toBe(2);
+});
+
+test("a selection is as it was left, in another tab and after Back", async () => {
+  await showFiles(fourFiles());
+  await row("a.py").dblClick();
+  await expect.element(source("a.py")).toBeVisible();
+  await lineOf(3).click({ scroll: "none" });
+  await userEvent.keyboard("{Shift>}{ArrowUp}{/Shift}");
+  const left = selection();
+  expect(left).toEqual({
+    text: expect.stringContaining("\n"),
+    endsAtStart: true,
+  });
+  await open("b.py");
+  expect(selection().text).toBe("");
+  await tab("a.py").click();
+  await expect.element(source("a.py")).toBeVisible();
+  expect(selection()).toEqual(left);
+
+  await open("b.py");
+  await goBack.click();
+  await expect.element(source("a.py")).toBeVisible();
+  expect(selection()).toEqual(left);
+  await lineOf(5).click({ scroll: "none" });
+  await open("b.py");
+  await goBack.click();
+  await expect.element(source("a.py")).toBeVisible();
+  expect(selection().text).toBe("");
 });

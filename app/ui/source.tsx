@@ -15,7 +15,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { FileContent, Place } from "../host/contract.ts";
+import type { FileContent } from "../host/contract.ts";
 import type { Reader } from "./commands.ts";
 import { highlighting } from "./highlight.ts";
 import { type SignatureActions, signatures } from "./hover.ts";
@@ -30,7 +30,7 @@ import {
   type NameActions,
   type PressedName,
 } from "./names.ts";
-import type { Spot } from "./state/history.ts";
+import type { Point, Spot } from "./state/history.ts";
 import { fileName } from "./state/tabs.ts";
 import { positionAfter, smallestChange } from "./state/text-change.ts";
 
@@ -50,7 +50,8 @@ export interface SourceActions
   extends SignatureActions,
     NameActions,
     NameLinkActions {
-  onCursor: (line: number, column: number) => void;
+  /** `anchor` is the other end of the selection, if anything is selected. */
+  onCursor: (head: Point, anchor: Point | undefined) => void;
   onScroll: (scrollTop: number) => void;
   /** The user put the cursor elsewhere. */
   onMove: () => void;
@@ -183,11 +184,11 @@ function openEditor(
   }
 
   /** Finds the place in the text it was left in, then in the text now. */
-  function moveTo({ place, scrollTop, content }: Spot, now: TextContent): void {
+  function moveTo(spot: Spot, now: TextContent): void {
+    const { scrollTop, content } = spot;
     if (content) replaceText(view, content.text);
-    const anchor = positionOf(place, view.state.doc);
-    view.dispatch({ selection: { anchor } });
-    scrollTo(view, scrollTop ?? middleTop(view, anchor));
+    const head = selectAt(view, spot);
+    scrollTo(view, scrollTop ?? middleTop(view, head));
     show(now);
   }
 
@@ -236,6 +237,14 @@ function replaceText(view: EditorView, text: string): void {
   scrollTo(view, top + scrollTop - first.top);
 }
 
+/** Gives where the cursor is then. */
+function selectAt(view: EditorView, { place, anchor = place }: Spot): number {
+  const { doc } = view.state;
+  const head = positionOf(place, doc);
+  view.dispatch({ selection: { anchor: positionOf(anchor, doc), head } });
+  return head;
+}
+
 function scrollTo(view: EditorView, top: number): void {
   measureNow(view);
   view.scrollDOM.scrollTop = top;
@@ -248,7 +257,7 @@ function middleTop(view: EditorView, position: number): number {
   return top - (view.scrollDOM.clientHeight - height) / 2;
 }
 
-function positionOf({ line, column }: Place, doc: Text): number {
+function positionOf({ line, column }: Point, doc: Text): number {
   const { from, to } = doc.line(Math.min(line + 1, doc.lines));
   return Math.min(from + column, to);
 }
@@ -267,9 +276,12 @@ const reportCursor = (actions: () => SourceActions): Extension =>
   EditorView.updateListener.of((update) => {
     const { docChanged, selectionSet, state, transactions } = update;
     if (!docChanged && !selectionSet) return;
-    const { head } = state.selection.main;
-    const { number, from } = state.doc.lineAt(head);
-    actions().onCursor(number - 1, head - from);
+    const { head, anchor, empty } = state.selection.main;
+    const pointAt = (position: number) => {
+      const { number, from } = state.doc.lineAt(position);
+      return { line: number - 1, column: position - from };
+    };
+    actions().onCursor(pointAt(head), empty ? undefined : pointAt(anchor));
     if (transactions.some((each) => each.isUserEvent("select"))) {
       actions().onMove();
     }

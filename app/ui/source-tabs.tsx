@@ -196,10 +196,11 @@ function actionsIn(
   });
   const spot = () => spotOf({ repository, path });
   return {
-    onCursor: (line, column) =>
+    onCursor: (head, anchor) =>
       setSpot({
         ...spot(),
-        place: placeAt({ line, column }),
+        place: placeAt(head),
+        anchor,
         content: keptContent,
       }),
     onScroll: (scrollTop) =>
