@@ -265,7 +265,9 @@ export async function rustPackages(
       if (path === null) return [];
       return [{ name, path, needs: deps.map(({ pkg }) => packageOf(pkg)) }];
     }),
-    uses: [...neededIn(repository, metadata).needed].map(packageOf),
+    uses: [...neededIn(repository, metadata).needed]
+      .map(packageOf)
+      .map((need) => ({ ...need, askedPath: need.path })),
     problems: [],
   };
 }

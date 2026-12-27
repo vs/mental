@@ -35,6 +35,12 @@ export interface Need {
   path: string | null;
 }
 
+/** A package that a repository has installed, or would have. */
+interface Use extends Need {
+  /** Its folder by the project's files, from which another can be installed. */
+  askedPath: string | null;
+}
+
 /** A library's file where one repository has it installed. */
 export interface InstalledFile {
   /** Absolute. */
@@ -58,7 +64,7 @@ export interface InstalledCopy {
 export interface LanguagePackages {
   packages: LocalPackage[];
   /** All that the repository's own packages need, also through others. */
-  uses: Need[];
+  uses: Use[];
   problems: Problem[];
 }
 

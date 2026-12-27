@@ -10,7 +10,7 @@ import {
   rustInstalled,
   rustSource,
 } from "../libraries/rust.ts";
-import { dependentsOf } from "../links.ts";
+import { closestRepository, dependentsOf } from "../links.ts";
 import { lastLinksOf, packagesOf } from "../repository-links.ts";
 import { stubsIn } from "../servers/launch.ts";
 import { type WorkspaceRepository, requireTrust } from "../trust.ts";
@@ -91,6 +91,10 @@ async function factsOfRepository(
   const unlinked = await withoutPathTo(
     holder,
     able.filter((each) => each.id !== id && !unknown.has(each.id)),
+    (path) => {
+      const holds = path === null ? null : closestRepository(path, around);
+      return holds !== null && holds.id !== id;
+    },
     language,
   );
   const unasked = new Set([...unknown, ...idsOf(unlinked)]);
@@ -193,11 +197,13 @@ async function packageAround(
 
 /**
  * Those that use a package of the same name from elsewhere, which can be the
- * same code. Only a path to the repository would say so.
+ * same code. Only a path to the repository would say so, and only one to
+ * another added repository says that it isn't.
  */
 async function withoutPathTo(
   holder: Holder | null,
   repositories: WorkspaceRepository[],
+  isInAnother: (path: string | null) => boolean,
   language: Language,
 ): Promise<Problems> {
   if (!holder?.name) return [];
@@ -207,10 +213,11 @@ async function withoutPathTo(
       const listed = await packagesOf(each, language).catch(asFailure);
       if (listed instanceof Failure) return [];
       const named = listed.uses.filter((use) => use.name === name);
+      if (named.some((use) => use.askedPath === path && use.path !== path)) {
+        return [outOfStep(name, path, each)];
+      }
       const isKnown = named.some(
-        (use) =>
-          use.path !== null &&
-          (use.path === path || isInside(each.path, use.path)),
+        (use) => use.path === path || isInAnother(use.path),
       );
       return named.length === 0 || isKnown
         ? []
@@ -228,6 +235,16 @@ const unlinkedTo = (
   repository: repository.id,
   message: `${repository.name} depends on a package named ${name}, but not by a path to ${path}, so its usages aren't searched. To include them, have it depend on that folder by path, then search again.`,
   command: null,
+});
+
+const outOfStep = (
+  name: string,
+  path: string,
+  repository: WorkspaceRepository,
+): Problems[number] => ({
+  repository: repository.id,
+  message: `${repository.name} asks for ${name} from ${path}, but its installed copy is from elsewhere, so its usages aren't searched. Run uv sync there, then search again.`,
+  command: "uv sync",
 });
 
 /** Where uv has installed a copy of the package from its folder. */

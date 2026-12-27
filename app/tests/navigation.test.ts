@@ -331,6 +331,13 @@ const notSearched = (name: string, needed: string, folder: string) => ({
   command: null,
 });
 
+/** Says that a repository asks for this folder but has another installed. */
+const outOfStep = (name: string, needed: string, folder: string) => ({
+  name,
+  message: `${name} asks for ${needed} from ${folder}, but its installed copy is from elsewhere, so its usages aren't searched. Run uv sync there, then search again.`,
+  command: "uv sync",
+});
+
 /** Every repository is added, with no file open and no server running. */
 async function openAll() {
   const { shared, svcLive, svcCopy, svcIndex, base, tool } = fixture;
@@ -1573,7 +1580,7 @@ test("the repository of an installed copy is only the one that the installer nam
   ]);
   expect(
     await usages(app, shared, "src/shared/client.py", "Client:"),
-  ).toMatchObject({ skipped: [notSearched("svc-copy", "shared", shared)] });
+  ).toMatchObject({ skipped: [outOfStep("svc-copy", "shared", shared)] });
   await app.store.drop(app.idOf(twin));
   expect(await links()).toMatchObject({ value: { found: [] } });
   // Another workspace's repository isn't one to open from here.
@@ -1616,7 +1623,10 @@ test.each([
     ]);
     expect(
       await usages(app, shared, "src/shared/client.py", "Client:"),
-    ).toMatchObject({ searching: ["shared"], skipped: [{ name: "svc-copy" }] });
+    ).toEqual({
+      searching: ["shared"],
+      skipped: [outOfStep("svc-copy", "shared", shared)],
+    });
   },
 );
 
@@ -1644,6 +1654,53 @@ test("the repository of an installed copy is linked and searched though the proj
     [...usagesInShared, ...usagesInCopy].sort(),
   );
   expect(declared.skipped).toEqual([]);
+});
+
+test.each([
+  [
+    "the lock file",
+    (folder: string) =>
+      writeFile(
+        join(folder, "pyproject.toml"),
+        '[project]\nname = "svc-copy"\nversion = "1"\ndependencies = ["shared"]\n',
+      ),
+  ],
+  ["pyproject.toml", (folder: string) => rm(join(folder, "uv.lock"))],
+])(
+  "a repository that by %s has a package by path, but a copy from another folder installed, is named with what mends it",
+  async (_, leave) => {
+    const { root, shared, svcCopy } = fixture;
+    await leave(svcCopy);
+    await installedFrom(join(root, "moved"));
+    const app = await openApp([shared, svcCopy]);
+    expect(
+      await usages(app, shared, "src/shared/client.py", "Client:"),
+    ).toEqual({
+      searching: ["shared"],
+      skipped: [outOfStep("svc-copy", "shared", shared)],
+    });
+  },
+);
+
+test("a repository whose path for a package of the name is another added repository isn't named", async () => {
+  const { root, shared, svcCopy } = fixture;
+  const twin = join(root, "twin");
+  await cp(shared, twin, { recursive: true });
+  await installedFrom(twin);
+  for (const file of ["pyproject.toml", "uv.lock"]) {
+    const path = join(svcCopy, file);
+    const text = await readFile(path, "utf8");
+    await writeFile(path, text.replace("../shared", "../twin"));
+  }
+  const app = await openApp([shared, twin, svcCopy]);
+  const ask = () => usages(app, shared, "src/shared/client.py", "Client:");
+  expect(await ask()).toEqual({ searching: ["shared"], skipped: [] });
+  // Once its folder isn't added, nothing here says which code that is.
+  await app.store.drop(app.idOf(twin));
+  expect(await ask()).toEqual({
+    searching: ["shared"],
+    skipped: [notSearched("svc-copy", "shared", shared)],
+  });
 });
 
 test("the repository of an installed copy is found in the folder it was located in, before the links are", async () => {

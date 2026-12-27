@@ -173,7 +173,10 @@ export async function pythonPackages({
       }),
     ),
     uses: await Promise.all(
-      [...new Set([...used, ...fromFolders])].map(placed),
+      [...new Set([...used, ...fromFolders])].map(async (name) => ({
+        ...(await placed(name)),
+        askedPath: await standingOrNull(localPaths.get(name)),
+      })),
     ),
     problems: [...unread].flatMap(([name, why]) =>
       used.has(name) ? [why] : [],
