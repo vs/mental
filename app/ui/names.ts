@@ -86,40 +86,41 @@ export const isFollowing = ({
 }: Pick<MouseEvent, "metaKey" | "ctrlKey">) =>
   isMac() ? metaKey && !ctrlKey : ctrlKey;
 
-/** What is known already of where a name is declared. */
-type FoundOf = (view: EditorView, name: Name) => Found[] | undefined;
+/** Where the name of a link is declared, unless that is to be asked again. */
+export interface KnownLink {
+  found?: Found[];
+}
+
+type LinkAt = (view: EditorView, name: Name) => KnownLink | undefined;
 
 export const jumpOnPress = (
   actions: () => NameActions,
-  foundOf: FoundOf,
+  linkAt: LinkAt,
 ): Extension => {
-  const foundUnder = (event: MouseEvent, view: EditorView) => {
-    const at = isFollowing(event) && nameUnder(view, event);
-    return at ? foundOf(view, at.name) : undefined;
-  };
+  /** The name that the button went down on. */
+  let pressed: Name | undefined;
+  const nameFollowed = (event: MouseEvent, view: EditorView) =>
+    isFollowing(event) ? nameUnder(view, event) : undefined;
   return EditorView.domEventHandlers({
     // Keeps the editor from selecting, which counts as the user's own move.
     mousedown(event, view) {
       const { metaKey, ctrlKey } = event;
+      pressed = nameFollowed(event, view)?.name;
       const isKept = isMac()
         ? metaKey || ctrlKey
-        : foundUnder(event, view) !== undefined;
+        : pressed !== undefined && linkAt(view, pressed) !== undefined;
       if (isKept) view.focus();
       return isKept;
     },
     click(event, view) {
-      const at = isFollowing(event) && nameUnder(view, event);
-      const found = foundUnder(event, view);
-      if (!at || (!found && hasDragged(view))) return;
+      const at = nameFollowed(event, view);
+      if (!at || at.name.from !== pressed?.from) return;
+      const found = linkAt(view, at.name)?.found;
       view.dispatch({ selection: { anchor: at.position } });
       actions().onJump(at.name, cornerOf(view, at.position), found);
     },
   });
 };
-
-/** Where the press isn't kept from the editor, a drag with it selects. */
-const hasDragged = ({ state }: EditorView) =>
-  !isMac() && !state.selection.main.empty;
 
 /** On macOS, a click with Control held asks for a menu too. */
 export const menuOnPress = (actions: () => MenuActions): Extension =>

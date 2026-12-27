@@ -1,6 +1,6 @@
 import { EditorView } from "@codemirror/view";
 import { expect } from "vitest";
-import { page } from "vitest/browser";
+import { cdp, page } from "vitest/browser";
 
 export const LINE_HEIGHT = 20.8;
 export const ABOVE_FIRST_LINE = 10;
@@ -51,3 +51,29 @@ export const lineOf = (at: number) =>
 /** Puts the pointer on the line, in its name unless told where. */
 export const rest = (at: number, x = 20) =>
   lineOf(at).hover({ position: { x, y: 10 }, scroll: "none" });
+
+/** On the screen, where the browser has the page in a frame. */
+export function middleOf(element: Element) {
+  const box = element.getBoundingClientRect();
+  const { left, top } = (
+    window.frameElement as HTMLElement
+  ).getBoundingClientRect();
+  return {
+    x: left + box.left + box.width / 2,
+    y: top + box.top + box.height / 2,
+  };
+}
+
+/** Moves and presses the browser's own mouse, so that it makes the click. */
+export const mouse = (
+  type: "mousePressed" | "mouseMoved" | "mouseReleased",
+  at: { x: number; y: number },
+  buttons = 1,
+) =>
+  cdp().send("Input.dispatchMouseEvent", {
+    type,
+    ...at,
+    button: type === "mouseMoved" && buttons === 0 ? "none" : "left",
+    buttons,
+    clickCount: type === "mouseMoved" ? 0 : 1,
+  } as never);

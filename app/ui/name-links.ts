@@ -11,10 +11,10 @@ import { isMenuOpen, whenMenuOpens } from "./menu.tsx";
 import {
   isFollowing,
   jumpOnPress,
+  type KnownLink,
   type Name,
   type NameActions,
   nameUnder,
-  type Point,
 } from "./names.ts";
 import { oneAtATime } from "./state/one-at-a-time.ts";
 
@@ -31,9 +31,8 @@ export interface NameLinkActions {
 }
 
 /** The name that the pointer is on, and where it is declared, once known. */
-interface Pointed {
+interface Pointed extends KnownLink {
   name: Name;
-  found?: Found[];
 }
 
 /**
@@ -53,50 +52,47 @@ export function nameLinks(
   });
   return [
     links,
-    jumpOnPress(actions, (view, name) => view.plugin(links)?.foundOf(name)),
+    jumpOnPress(actions, (view, name) => view.plugin(links)?.linkAt(name)),
   ];
 }
 
 function linksIn(view: EditorView, actions: () => NameLinkActions) {
-  let pointer: Point | undefined;
-  let isHeld = false;
   let linked: Name | undefined;
-  const pointed = pointedName(actions, () => isHeld, draw);
+  const pointer = pointerIn(view);
+  const pointed = pointedName(actions, pointer.isFollowing, draw);
 
+  /** The browser makes no click of a press whose text was drawn anew. */
   function draw(): void {
-    const next = isHeld ? pointed.declared()?.name : undefined;
+    if (pointer.isDown()) return;
+    const at = pointer.isFollowing() ? pointed.current() : undefined;
+    const next = at?.found ? at.name : undefined;
     if (next === linked) return;
     linked = next;
     view.dispatch({});
   }
 
-  function drop(): void {
-    pointed.forget();
-    draw();
-  }
-
   const stop = listen(view, actions().onOutdated, {
     hold(event) {
-      isHeld = isFollowing(event) && document.hasFocus() && !isMenuOpen();
-      // Looking for the name takes long on a very long line.
-      if (isHeld) pointed.moveTo(pointer && nameUnder(view, pointer)?.name);
+      pointer.hold(event);
+      if (pointer.isFollowing()) pointed.moveTo(pointer.name());
       draw();
     },
     letGo() {
-      isHeld = false;
+      pointer.letGo();
       draw();
     },
-    point(to) {
-      pointer = to;
+    point: pointer.point,
+    drop() {
+      pointed.forget();
+      draw();
     },
-    drop,
   });
 
   return {
     linked: () => linked,
-    foundOf({ from }: Name): Found[] | undefined {
-      const declared = pointed.declared();
-      return declared?.name.from === from ? declared.found : undefined;
+    linkAt({ from }: Name): KnownLink | undefined {
+      const at = pointed.current();
+      return at?.found && at.name.from === from ? at : undefined;
     },
     update({ docChanged, selectionSet }: ViewUpdate): void {
       if (!docChanged && !selectionSet) return;
@@ -110,11 +106,37 @@ function linksIn(view: EditorView, actions: () => NameLinkActions) {
   };
 }
 
+/** The pointer in the source, and whether the key that follows a name is held. */
+function pointerIn(view: EditorView) {
+  let last: MouseEvent | undefined;
+  let isHeld = false;
+  return {
+    /** With its last event in the source, or none once it left. */
+    point(event: MouseEvent | undefined): void {
+      last = event;
+    },
+    hold(event: MouseEvent | KeyboardEvent): void {
+      isHeld =
+        isFollowing(event) &&
+        last?.buttons === 0 &&
+        document.hasFocus() &&
+        !isMenuOpen();
+    },
+    letGo(): void {
+      isHeld = false;
+    },
+    isFollowing: () => isHeld,
+    isDown: () => last?.buttons === 1,
+    /** Looking for it takes long on a very long line. */
+    name: () => (isHeld && last ? nameUnder(view, last)?.name : undefined),
+  };
+}
+
 /** Asks where a name is declared, once for as long as the pointer is on it. */
 function pointedName(
   actions: () => NameLinkActions,
   isHeld: () => boolean,
-  onFound: () => void,
+  onAnswer: () => void,
 ) {
   const inTurn = oneAtATime();
   let pointed: Pointed | undefined;
@@ -125,22 +147,20 @@ function pointedName(
 
   async function ask(asked: Pointed): Promise<void> {
     if (pointed !== asked) return;
-    if (!isHeld()) {
-      forget();
-      return;
-    }
-    const reply = await actions().declarationOf(asked.name);
-    if (!reply.ok || reply.value.length === 0) return;
-    asked.found = reply.value;
-    onFound();
+    if (isHeld() && actions().isServerReady()) {
+      const reply = await actions().declarationOf(asked.name);
+      if (reply.ok && reply.value.length > 0) asked.found = reply.value;
+      onAnswer();
+    } else forget();
   }
 
   return {
     forget,
-    declared: () => (pointed?.found ? pointed : undefined),
+    current: () => pointed,
     moveTo(name: Name | undefined): void {
-      if (name?.from !== pointed?.name.from) forget();
-      if (!name || pointed || !isHeld() || !actions().isServerReady()) return;
+      if (name?.from === pointed?.name.from) return;
+      forget();
+      if (!name) return;
       const asked: Pointed = { name };
       pointed = asked;
       setTimeout(() => inTurn("newest", () => ask(asked)), WAIT_MS);
@@ -152,7 +172,7 @@ interface Hearing {
   /** With an event that says which keys are held. */
   hold: (event: MouseEvent | KeyboardEvent) => void;
   letGo: () => void;
-  point: (to: Point | undefined) => void;
+  point: (to: MouseEvent | undefined) => void;
   drop: () => void;
 }
 
@@ -166,11 +186,22 @@ function listen(
   const { signal } = listening;
   const everywhere = { signal, capture: true };
   const { contentDOM, scrollDOM } = view;
+  for (const type of ["mousemove", "mousedown"] as const) {
+    contentDOM.addEventListener(
+      type,
+      (event) => {
+        point(event);
+        hold(event);
+      },
+      { signal },
+    );
+  }
   contentDOM.addEventListener(
-    "mousemove",
+    "mouseup",
     (event) => {
       point(event);
-      hold(event);
+      // The browser's click comes first.
+      setTimeout(() => signal.aborted || hold(event));
     },
     { signal },
   );

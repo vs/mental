@@ -21,6 +21,8 @@ import {
   fileOf,
   lineOf,
   lines,
+  middleOf,
+  mouse,
   rest,
   scrollToLine,
   scroller,
@@ -314,19 +316,10 @@ test("the text of a signature can be selected and copied", async () => {
   await rest(5);
   await expectTipInSource();
   const { x, y } = middleOf(tip.element());
-  const drag = (type: string, at: number) =>
-    cdp().send("Input.dispatchMouseEvent", {
-      type,
-      x: at,
-      y,
-      button: "left",
-      buttons: 1,
-      clickCount: 1,
-    } as never);
-  await drag("mousePressed", x - 20);
-  await drag("mouseMoved", x + 10);
-  await drag("mouseMoved", x + 20);
-  await drag("mouseReleased", x + 20);
+  await mouse("mousePressed", { x: x - 20, y });
+  await mouse("mouseMoved", { x: x + 10, y });
+  await mouse("mouseMoved", { x: x + 20, y });
+  await mouse("mouseReleased", { x: x + 20, y });
   expect("line_5: int").toContain(String(getSelection()));
   expect(String(getSelection())).not.toBe("");
   for (const key of ["Shift", "Control", "Alt", "Meta", "CapsLock"]) {
@@ -383,17 +376,6 @@ async function expectTipInSource() {
     expect(box.right).toBeLessThanOrEqual(around.right);
     expect(box.bottom).toBeLessThanOrEqual(around.bottom);
   });
-}
-
-function middleOf(element: Element) {
-  const box = element.getBoundingClientRect();
-  const { left, top } = (
-    window.frameElement as HTMLElement
-  ).getBoundingClientRect();
-  return {
-    x: left + box.left + box.width / 2,
-    y: top + box.top + box.height / 2,
-  };
 }
 
 test.each([

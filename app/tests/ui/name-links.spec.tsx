@@ -1,4 +1,5 @@
 import { EditorView } from "@codemirror/view";
+import { flushSync } from "react-dom";
 import { afterEach, expect, onTestFinished, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import type {
@@ -24,6 +25,8 @@ import {
   focusSource,
   lineOf,
   lines,
+  middleOf,
+  mouse,
   rest,
   scroller,
 } from "../support/source.ts";
@@ -98,7 +101,12 @@ const press = (at: number, x = 20) =>
   lineOf(at).click({ position: { x, y: 10 }, scroll: "none" });
 
 const linkElement = () => document.querySelector(".cm-name-link");
-const linked = () => linkElement()?.textContent;
+/** The text that looks like a link. */
+function linked() {
+  const link = linkElement();
+  if (!link || getComputedStyle(link).textDecorationLine === "none") return;
+  return link.textContent;
+}
 const expectLink = (text: string | undefined) => expect.poll(linked).toBe(text);
 
 /** The link would have been asked for, and shown, by then. */
@@ -116,17 +124,16 @@ function later() {
  * Returns when it was there.
  */
 function passOver(at: number, held: MouseEventInit = {}): number {
-  const element = lineOf(at).element();
-  const { left, top } = element.getBoundingClientRect();
-  const move = new MouseEvent("mousemove", {
-    clientX: left + 20,
-    clientY: top + 10,
-    bubbles: true,
-    ...held,
-  });
+  const move = new MouseEvent("mousemove", { ...inLine(at), ...held });
   const time = performance.now();
-  element.dispatchEvent(move);
+  lineOf(at).element().dispatchEvent(move);
   return time;
+}
+
+/** For an event of a pointer that is in the name of the line. */
+function inLine(at: number): MouseEventInit {
+  const { left, top } = lineOf(at).element().getBoundingClientRect();
+  return { clientX: left + 20, clientY: top + 10, bubbles: true };
 }
 const command = { metaKey: isMac, ctrlKey: !isMac };
 
@@ -660,6 +667,16 @@ test("a closed source asks nothing more", async () => {
   expect(asked()).toEqual([]);
 });
 
+test("a source that closes at the release of a button asks nothing", async () => {
+  const { asked } = await showNames({});
+  const release = new MouseEvent("mouseup", { ...inLine(5), ...command });
+  lineOf(5).element().dispatchEvent(release);
+  flushSync(() => (row("b.py").element() as HTMLElement).click());
+  await expect.element(shownTab).toHaveAccessibleName("b.py");
+  await settle();
+  expect(asked()).toEqual([]);
+});
+
 test("a closed source stops listening for what drops a link", async () => {
   const { host } = await showNames({});
   const { on } = host;
@@ -688,17 +705,120 @@ test("a click beside the link asks for its own name", async () => {
   await hold();
   await rest(5);
   await expectLink("line_5");
-  const { left, top } = lineOf(9).element().getBoundingClientRect();
-  lineOf(9)
-    .element()
-    .dispatchEvent(
-      new MouseEvent("click", {
-        clientX: left + 20,
-        clientY: top + 10,
-        bubbles: true,
-        ...command,
-      }),
-    );
+  for (const type of ["mousedown", "click"]) {
+    const event = new MouseEvent(type, { ...inLine(9), ...command });
+    lineOf(9).element().dispatchEvent(event);
+  }
   await expect.element(shownTab).toHaveAccessibleName("b.py");
   expect(asked()).toEqual([5, 9]);
 });
+
+const systems = [
+  ["Command on macOS", "MacIntel"],
+  ["Control elsewhere", "Linux x86_64"],
+] as const;
+
+/** Shows the names on a system, for the browser's own mouse. */
+async function showForMouse(
+  system: string,
+  answers: Parameters<typeof showNames>[0] = {},
+) {
+  const platform = vi.spyOn(navigator, "platform", "get");
+  onTestFinished(() => platform.mockRestore());
+  platform.mockReturnValue(system);
+  // The browser of a Mac makes no click of a press with Control.
+  const key = system === "MacIntel" ? "metaKey" : "ctrlKey";
+  const isHeld = vi.spyOn(MouseEvent.prototype, key, "get");
+  onTestFinished(() => isHeld.mockRestore());
+  const known = await showNames({
+    5: found(direct("b.py", 100)),
+    9: found(direct("b.py", 200)),
+    ...answers,
+  });
+  isHeld.mockReturnValue(true);
+  const send = (
+    type: Parameters<typeof mouse>[0],
+    at: number,
+    { x = 20, buttons = 1 } = {},
+  ) => {
+    const line = lineOf(at).element();
+    const middle = middleOf(line);
+    const start = middle.x - line.getBoundingClientRect().width / 2;
+    return mouse(type, { x: start + x, y: middle.y }, buttons);
+  };
+  return { ...known, send };
+}
+
+test.each(systems)(
+  "a drag with %s shows no link and never jumps",
+  async (_, system) => {
+    const { asked, send } = await showForMouse(system);
+    for (const [from, x] of [
+      [9, 20],
+      [7, 300],
+    ] as const) {
+      await send("mouseMoved", from, { x, buttons: 0 });
+      await settle();
+      const before = asked().length;
+      await send("mousePressed", from, { x });
+      await send("mouseMoved", 5, { x: 30 });
+      await send("mouseMoved", 5);
+      await settle();
+      await expectLink(undefined);
+      expect(asked()).toHaveLength(before);
+      await send("mouseReleased", 5, { buttons: 0 });
+      await settle();
+      await expect.element(shownTab).toHaveAccessibleName("a.py");
+      await expectLink("line_5");
+    }
+  },
+);
+
+test.each(systems)(
+  "a press with %s whose pointer trembles on the name jumps",
+  async (_, system) => {
+    const { asked, send } = await showForMouse(system);
+    await send("mouseMoved", 5, { buttons: 0 });
+    await expectLink("line_5");
+    await send("mousePressed", 5);
+    await send("mouseMoved", 5, { x: 24 });
+    await send("mouseMoved", 5, { x: 32 });
+    await expectLink(undefined);
+    await send("mouseReleased", 5, { x: 32, buttons: 0 });
+    await expect.element(shownTab).toHaveAccessibleName("b.py");
+    expect(asked()).toEqual([5]);
+  },
+);
+
+test.each(systems)(
+  "a press with %s jumps, also when its answer comes before the release",
+  async (_, system) => {
+    const answer = later();
+    const { asked, send } = await showForMouse(system, { 5: answer.answer });
+    await send("mouseMoved", 5, { buttons: 0 });
+    await expect.poll(asked).toEqual([5]);
+    await send("mousePressed", 5);
+    answer.give(found(direct("b.py", 100)));
+    await settle();
+    expect(linkElement()).toBeNull();
+    await send("mouseMoved", 5, { x: 32 });
+    await send("mouseReleased", 5, { x: 32, buttons: 0 });
+    await expect.element(shownTab).toHaveAccessibleName("b.py");
+  },
+);
+
+test.each(systems)(
+  "a drag that comes back to its name with %s jumps",
+  async (_, system) => {
+    const { send } = await showForMouse(system);
+    await send("mouseMoved", 5, { buttons: 0 });
+    await expectLink("line_5");
+    await send("mousePressed", 5);
+    await send("mouseMoved", 9);
+    await settle();
+    await expectLink(undefined);
+    await send("mouseMoved", 5);
+    await send("mouseReleased", 5, { buttons: 0 });
+    await expect.element(shownTab).toHaveAccessibleName("b.py");
+  },
+);

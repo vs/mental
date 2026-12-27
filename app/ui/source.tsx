@@ -304,11 +304,12 @@ const looks = EditorView.theme({
     background: "color-mix(in srgb, var(--text) 3%, transparent)",
   },
   // The colors of the syntax are on the parts within.
-  ".cm-name-link, .cm-name-link *": {
-    color: "var(--accent-text)",
-    cursor: "pointer",
-  },
-  ".cm-name-link": { textDecoration: "underline" },
+  ".cm-content:not(:active) .cm-name-link, .cm-content:not(:active) .cm-name-link *":
+    {
+      color: "var(--accent-text)",
+      cursor: "pointer",
+    },
+  ".cm-content:not(:active) .cm-name-link": { textDecoration: "underline" },
   "&.cm-editor .cm-tooltip": {
     display: "flex",
     flexDirection: "column",
