@@ -304,7 +304,7 @@ Built after Task 17 (app-look) and before Task 7 (repository-links).
 
 ## Rework 1
 
-From the user's answers of 2026-12-27 to Q188 (watches in a process of their own) and Q36 (the app starts where it was left). Task R1 stands alone; R3 uses R2's file format and quit path, and R4 fills in the rest of R3's state. The Global constraints hold. No new dependency.
+From the user's answers of 2026-12-27 to Q188 (watches in a process of their own) and Q36 (the app starts where it was left). Later answers of that day are built by R5 (Q143, a menu on a name) and R6 (Q186 and Q187, licenses and paths in the package). Task R1 stands alone; R3 uses R2's file format and quit path, and R4 fills in the rest of R3's state. The Global constraints hold. No new dependency.
 
 ## Task R1 (watch-process): Follow folders in a process of their own
 
@@ -362,3 +362,30 @@ From the user's answers of 2026-12-27 to Q188 (watches in a process of their own
   3. Extend `F18 starts where the user left` by the hidden sidebar and an open folder.
   4. By hand, windowless with the packaged app: quit and start with this repository linked, and record the time to the first window and to the active tab's text, each with and without a saved state. Expected: the window isn't later than without one.
   5. Run the suite. Expected: passes. Commit by the commit skill.
+
+## Task R5 (name-menu): Offer a name's actions in a menu
+
+`feat(app): Offer a name's actions on right-click`
+
+- Files: create `app/ui/name-menu.tsx`, `app/tests/ui/name-menu.spec.tsx`; change `app/ui/source.tsx`, `app/ui/app.tsx`, `app/ui/theme.css`, `docs/alpha/design-language.md`, `CHANGELOG.md`; test `app/tests/ui/usages.spec.tsx`.
+- Interfaces: consumes the actions behind F12, Shift-F12 and the signature shortcut, and the palette's shortcut labels; produces `NameMenu`.
+- Steps:
+  1. Read how the page decides that a name is under the pointer for a jump, and which popups and lists it has. Reuse them. Record which part of the page can hold the menu.
+  2. Write `F20 offers a name's actions` in `app/tests/ui/name-menu.spec.tsx`: a right-click on a name, and a click with Control, show the three actions with their shortcuts; each acts on the name under the pointer, not on the one at the cursor; no menu in a comment, a string or empty space. Run `pnpm vitest run --project ui name-menu`. Expected: fails, since no menu opens.
+  3. Build the menu. Tests: arrow keys, Enter, Escape, a click elsewhere and a scroll; the focus goes back to the source; it stays inside a small window; a language without a server, or a repository that isn't trusted, says why, as the shortcut does; a tab that closes meanwhile closes it.
+  4. Check it for accessibility and in light and dark, in the ways the other popups are checked.
+  5. Update the documents, run the suite. Expected: passes. Commit by the commit skill.
+
+## Task R6 (package-for-others): Make the package fit to give away
+
+`feat(app): Package every license and no local path`
+
+- Files: create `app/scripts/crate-notices.ts`, `app/tests/crate-notices.test.ts`; change `app/scripts/mac-package.ts`, `CHANGELOG.md`, `CONTRIBUTING.md`, `docs/alpha/dependencies.md`; test `app/tests/mac-package.test.ts`.
+- Interfaces: consumes `cargo metadata --locked --offline` and `cargo build --release`; produces `crateNotices(): Promise<Notice[]>`, in the form the npm packages' notices have.
+- Steps:
+  1. Spike: list the crates that are in the release build of `mentalc` (normal dependencies for the host's platform, no build or test ones), and which have no license file in their package. Record how rustc's `--remap-path-prefix` is passed without changing any other build's flags or cache, and which paths are left in the binary after it (unverified).
+  2. Write tests of `crateNotices`: a crate with several license files, one with none, one whose text is in its repository's root only, one with a license expression and no text, and the workspace's own crates. A crate without a text fails with its name and what to do. Run them. Expected: fail, since the module doesn't exist.
+  3. Collect the texts, without a new tool or a download. For a crate that ships no text, use the standard text of a license its expression names, if another crate in the package has it, and say so beside it.
+  4. Replace the builder's paths with neutral ones, for the home folder, Cargo's folder, the toolchain and the checkout. Packaging fails when any file of the finished app holds the home folder's path, and names the file. Test with a file that holds it, in UTF-8 and UTF-16.
+  5. Write `F21 packages for others` in `app/tests/mac-package.test.ts` against stand-in parts, and check a real `pnpm package` by hand: the count of crates, no path of this Mac, and a `mentalc` that starts.
+  6. Update the documents, run the suite. Expected: passes. Commit by the commit skill.

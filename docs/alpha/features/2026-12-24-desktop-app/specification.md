@@ -34,6 +34,8 @@ Paths are under `app/`, the new component. "Fixture" means the small linked repo
 | F17 | The app opens the workspace used last, and another one is a switch away in the same window. | Given two workspaces, when the second is chosen in the switcher and the app restarts, then the second opens; given the last one was removed, or there is none, then Manage Workspaces opens. | `tests/workspace.test.ts::F17 opens the last workspace` (integration) |
 | F18 | The app starts where the user left it: the window, the tabs, the active tab with its cursor, the history and the sidebar. | Given two workspaces with open tabs, a selection and a scrolled view in the active one, and a hidden sidebar, when the app is quit, or its process killed two seconds after the last change, and started again, then all of it is as it was and no search, build or untrusted repository's program has run; given one file was shortened and another deleted meanwhile, then the cursor is at the nearest place left and the deleted file is left out with a message; given a state file that is damaged, then the app starts without that state, says why, and the workspaces are all there. | `tests/restore.test.ts::F18 starts where the user left` (integration) |
 | F19 | Following changes on disk never freezes the app, and never stops without a word. | Given the process that follows the folders is held still, when a repository is linked and opened, then its files are listed and every other request is answered; given that process is killed, then it is started again and what changed meanwhile is shown; given it can't be kept running, then the app says that changes aren't followed. | `tests/notices/watch-process.test.ts::F19 follows changes apart` (integration) |
+| F20 | A name's actions are found without knowing their shortcuts. | Given a source file, when the user right-clicks a name, then a menu offers Go to declaration, Find usages and Show signature, each with its shortcut, and each does what the shortcut does at that name; given a click where no name is, then the menu isn't shown. | `tests/ui/name-menu.spec.tsx::F20 offers a name's actions` (browser) |
+| F21 | The packaged app can be given to someone else. | Given the packaged app, then its notices hold the license texts of every Rust crate built into `mentalc`, and none of its files holds a path of the home folder of the user who packaged it; given a crate whose license text can't be found, then packaging fails and names it. | `tests/mac-package.test.ts::F21 packages for others` (integration), by hand on a Mac |
 
 ## Design
 
@@ -97,8 +99,8 @@ One new TypeScript component, `app/`, with three parts:
 
 - One separate process watches the folders of all open repositories, because starting or ending a watch can block a process for many seconds while macOS is busy. The app itself never waits for the system there, so a change can be shown late but the app stays usable.
 - A list waits at most a second for its watch. If the watch starts later, the repository is read again then, so that no change in between is missed.
-- If that process ends unexpectedly, or doesn't answer for two minutes, the app starts it again and reads the followed repositories anew. If it ends again within a minute, the app says for each open repository that its changes aren't followed; listing it again tries once more.
-- It ends with the app, also when the app crashes.
+- If that process ends unexpectedly, or doesn't answer for two minutes, the app starts it again and reads the followed repositories anew. If it ends again within a minute, or the new one never answers, the app says for each open repository that its changes aren't followed; listing it again tries once more.
+- It ends with the app, also when the app crashes. If macOS holds it at a crash, it ends as soon as macOS lets it go on.
 
 ### Navigation
 
@@ -110,6 +112,7 @@ One new TypeScript component, `app/`, with three parts:
 - **Jump:** the server's answer is a file and a position. If that file is an installed copy of a linked repository, the app looks for the same module and qualified name in the linked repository and opens it there, marked "matched by name", with the installed copy one click away. If it isn't there, the installed copy opens.
 - **Usages:** the app asks the repository that declares the symbol, then each repository that depends on it, directly or through others, or that overlaps it. If the first server can't find the declaration, up to two other repositories that use the file look for it. The declaration itself isn't listed. The panel lists 10,000 usages and counts the rest. If the dependent uses the declaring file itself, the app opens that file in the dependent's server and asks there. If it uses a copy, the app asks at the matching name in the copy. Results found through a copy are marked "matched by name". Results inside the copy itself are dropped, because the declaring repository already gave them. Results appear as they arrive and are merged by place.
 - **Usages of a library's symbol** are asked of every linked repository that has the library, at the same file inside the package. Where the version differs, the symbol is found by name and the results are marked "matched by name".
+- **Menu of a name:** a right-click on a name in the source, or a click with Control held, opens a menu with the three actions on it. It works by keyboard once it is open, and closes on Escape, on a click elsewhere and when the source scrolls.
 - Usages inside libraries aren't searched, and the panel says so. A whole module and a file of Python's own library can't be searched from, and the message says what to do instead. A name declared in a function is searched only in its own repository and the one searched from, and for a Python parameter the panel says when uses elsewhere can be missing.
 - Several declarations for one name are shown as a list. No answer is shown as no answer.
 - A jump, hover or search has 10 seconds after its server is ready, and usages have 60 seconds per repository. A server has 120 seconds to become ready. While it loads, the app says so.
@@ -139,7 +142,7 @@ One new TypeScript component, `app/`, with three parts:
 | Server slow, or one repository fails during usages | The other results, with the unfinished repository named |
 | Build fails or is canceled | `mentalc`'s message or "canceled", and the "may be incomplete" mark |
 | Open file deleted | The tab stays, marked as deleted |
-| The process that follows changes ends | It is started again and the repositories are read anew; if it ends again, a problem on each open repository says that its changes aren't followed |
+| The process that follows changes ends | It is started again and the repositories are read anew; if it ends again within a minute or never answers, a problem on each open repository says that its changes aren't followed |
 | Saved state damaged, or can't be written | The app starts without that state and says why; when it can't be written, one message, and another try at the next change |
 | Message that doesn't fit the contract | An error naming the request; the app keeps running |
 
@@ -183,6 +186,11 @@ Chosen by the user:
 - **Builds start only on request,** because they use the user's Claude Code allowance.
 - **The app starts where it was left.** Everything that can sensibly be restored is, and it is saved safely before the app exits (approved by the user on 2026-12-27).
 - **Folders are watched by a process of their own,** so that a slow macOS delays changes but never freezes the app (approved by the user on 2026-12-27).
+- **The tree and the searches leave out `.mental`,** because a build writes files there by the thousand (approved by the user on 2026-12-27).
+- **More inputs make a model out of date:** stub files, a remade environment, a package installed again, and a package installed in place from another folder (approved by the user on 2026-12-27).
+- **mise is told to install nothing** where it stands in for Git, Cargo or `rust-analyzer`, so that listing or trusting a repository downloads nothing (approved by the user on 2026-12-27).
+- **A menu on a name** offers its actions, since a shortcut alone isn't found (approved by the user on 2026-12-27).
+- **The package holds every license and none of the builder's paths,** so that it can be given to others (approved by the user on 2026-12-27).
 
 Settled while writing, as proposals the user can change:
 
@@ -199,10 +207,7 @@ Changed while building, waiting for the user's yes:
 
 - **Line numbers darker than in the approved picture,** so that they stay readable: a contrast of about 4.6 in light and 5.1 in dark.
 - **Manage Workspaces shows a folder's path in full,** where the picture shortens the home folder.
-- **The tree and the searches leave out `.mental`,** because a build writes files there by the thousand.
-- **More inputs make a model out of date:** stub files, a remade environment, a package installed again, and a package installed in place from another folder.
 - **The palette leaves out what can't be done at the moment,** and shows a shortcut only for the actions that have one.
-- **mise is told to install nothing** where it stands in for Git, Cargo or `rust-analyzer`, so that listing or trusting a repository downloads nothing.
 
 ## Depends on
 
