@@ -225,6 +225,13 @@ async function openTabs(...paths: string[]) {
 test.each<[string, () => Promise<unknown>]>([
   ["from the sidebar", () => row("b.py").click()],
   ["from the sidebar, for good", () => row("b.py").dblClick()],
+  [
+    "from the sidebar, by Enter",
+    async () => {
+      (row("c.py").element() as HTMLElement).focus();
+      await userEvent.keyboard("{ArrowUp}{Enter}");
+    },
+  ],
   ["by its tab", () => tab("b.py").click()],
   ["by its tab, for good", () => tab("b.py").dblClick()],
   [
@@ -234,20 +241,24 @@ test.each<[string, () => Promise<unknown>]>([
       await userEvent.keyboard("{ArrowLeft}");
     },
   ],
-])("a file opened %s is one step", async (_, openIt) => {
-  await showJumps({});
-  await openTabs("b.py", "a.py");
-  await scrollToLine(200);
-  await clickInPlace("line_205 = 205");
-  const { scrollTop } = scroller();
-  await openIt();
-  await expect.element(shownTab).toHaveAccessibleName("b.py");
-  await isEnabled(goForward, false);
-  await go(goBack, "a.py", bothWays);
-  expect(scroller().scrollTop).toBe(scrollTop);
-  await expectCursorAt(205);
-  await go(goBack, "b.py", onlyForward);
-});
+])(
+  "a file opened %s is one step, and forgets what was forward",
+  async (_, openIt) => {
+    await showJumps({});
+    await openTabs("b.py", "a.py", "c.py");
+    await go(goBack, "a.py", bothWays);
+    await scrollToLine(200);
+    await clickInPlace("line_205 = 205");
+    const { scrollTop } = scroller();
+    await openIt();
+    await expect.element(shownTab).toHaveAccessibleName("b.py");
+    await isEnabled(goForward, false);
+    await go(goBack, "a.py", bothWays);
+    expect(scroller().scrollTop).toBe(scrollTop);
+    await expectCursorAt(205);
+    await go(goBack, "b.py", onlyForward);
+  },
+);
 
 test("two files visited in turn are a step each time", async () => {
   await showJumps({});
