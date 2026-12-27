@@ -8,7 +8,7 @@ import {
   type Payload,
 } from "../../host/contract.ts";
 import { answerWithin, diskIsSlow } from "../limit.ts";
-import type { LinkedRepository } from "../trust.ts";
+import type { WorkspaceRepository } from "../trust.ts";
 import { requirePresent } from "../workspaces.ts";
 import { DISK_MS, type Navigation } from "./asked.ts";
 import { type FileNames, ownFiles } from "./file-names.ts";
@@ -87,7 +87,7 @@ export class NameSearches {
 
   #searchFiles(
     { search, query }: Params<"names.search">,
-    around: LinkedRepository[],
+    around: WorkspaceRepository[],
     signal: AbortSignal,
   ): void {
     const rank = (files: NamedPlace[]) =>
@@ -99,7 +99,7 @@ export class NameSearches {
     this.#found = found;
     const { diskMs = DISK_MS } = this.#app;
     const look = async (
-      repository: LinkedRepository,
+      repository: WorkspaceRepository,
     ): Promise<Names<NamedPlace>> => {
       requirePresent(repository);
       const list = this.#files.of(repository);
@@ -129,7 +129,7 @@ export class NameSearches {
 
   #searchSymbols(
     { search, query }: Params<"names.search">,
-    around: LinkedRepository[],
+    around: WorkspaceRepository[],
     signal: AbortSignal,
   ): void {
     const letters = query.replaceAll(NOT_IN_NAMES, "");
@@ -140,18 +140,18 @@ export class NameSearches {
       signal,
     );
     this.#found = found;
-    const refused = new Set<LinkedRepository>();
+    const refused = new Set<WorkspaceRepository>();
     for (const repository of around) {
       const refusal = refusalOf(repository, "rust");
       if (!refusal) continue;
       refused.add(repository);
       found.fail(repository, refusal, repository.state === "present");
     }
-    const ask = async (language: Language, asked: LinkedRepository[]) => {
+    const ask = async (language: Language, asked: WorkspaceRepository[]) => {
       const { servers } = this.#app;
       const { answerMs, pauseMs } = this.#limits;
       const paused = pause(pauseMs, undefined, { signal }).catch(() => {});
-      const askEach = (some: LinkedRepository[]) =>
+      const askEach = (some: WorkspaceRepository[]) =>
         workThrough(some, AT_ONCE[language], signal, (repository) =>
           found.take(repository, () =>
             askIn(
@@ -219,12 +219,12 @@ class FoundNames<Name extends NamedPlace> {
   }
 
   /** A repository with two languages is waited for twice. */
-  waitFor(repositories: LinkedRepository[]): void {
+  waitFor(repositories: WorkspaceRepository[]): void {
     this.#waiting.push(...repositories.map(({ id }) => id));
   }
 
   fail(
-    { id }: Pick<LinkedRepository, "id">,
+    { id }: Pick<WorkspaceRepository, "id">,
     error: unknown,
     asksTrust = false,
   ): void {
@@ -232,7 +232,7 @@ class FoundNames<Name extends NamedPlace> {
   }
 
   async take(
-    repository: LinkedRepository,
+    repository: WorkspaceRepository,
     look: () => Promise<Names<Name>>,
   ): Promise<void> {
     try {

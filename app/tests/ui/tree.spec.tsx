@@ -252,7 +252,9 @@ test("a repository whose folder moved away is marked as missing", async () => {
   found[0] = { ...services, repositories: [{ ...shared, state: "missing" }] };
   host.tell("files.unwatched", { repository: shared.id, error: refused });
   await expect
-    .element(button("shared is missing: locate or unlink it"))
+    .element(
+      button("shared is missing: locate it or remove it from the workspace"),
+    )
     .toBeVisible();
   await new Promise((resolve) => setTimeout(resolve, 50));
   expect(asked).toEqual({ workspaces: 3, files: 1 });
@@ -311,26 +313,26 @@ test("a repository opened again after it was no longer followed is read again", 
   await expect.element(page.getByText("# newer")).toBeVisible();
 });
 
-/** Unlinks `shared`, and links it again under the same ID. */
-function linkedAgain() {
+/** Removes `shared`, and adds it again under the same ID. */
+function addedAgain() {
   const found = [services];
   return {
     answers: { "workspace.list": () => workspaceList(found) },
-    unlink(host: RecordedHost): void {
+    remove(host: RecordedHost): void {
       found[0] = { ...services, repositories: [] };
-      host.tell("workspace.changed", { unlinked: [shared.id], located: [] });
+      host.tell("workspace.changed", { dropped: [shared.id], located: [] });
     },
-    link(host: RecordedHost): void {
+    add(host: RecordedHost): void {
       found[0] = services;
-      host.tell("workspace.changed", { unlinked: [], located: [] });
+      host.tell("workspace.changed", { dropped: [], located: [] });
     },
   };
 }
 
-test("no list is kept of a repository that was unlinked", async () => {
+test("no list is kept of a repository that was removed", async () => {
   const lists = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
   let asked = 0;
-  const { answers, unlink, link } = linkedAgain();
+  const { answers, remove, add } = addedAgain();
   const host = await showFiles(smallDisk(), {
     ...answers,
     "files.list": async () => {
@@ -338,10 +340,10 @@ test("no list is kept of a repository that was unlinked", async () => {
       return { ok: true, value: ["a.py"] };
     },
   });
-  unlink(host);
+  remove(host);
   await expect.element(button("shared")).not.toBeInTheDocument();
   lists[0]?.resolve();
-  link(host);
+  add(host);
   await expect
     .element(button("shared"))
     .toHaveAttribute("aria-expanded", "false");
@@ -352,14 +354,14 @@ test("no list is kept of a repository that was unlinked", async () => {
   await expect.element(row("a.py")).toBeVisible();
 });
 
-test("no text is kept of a repository that was unlinked", async () => {
-  const { answers, unlink, link } = linkedAgain();
+test("no text is kept of a repository that was removed", async () => {
+  const { answers, remove, add } = addedAgain();
   const host = await showFiles({ "a.py": "# old" }, answers);
   await row("a.py").click();
   await expect.element(page.getByText("# old")).toBeVisible();
-  unlink(host);
+  remove(host);
   await expect.element(button("shared")).not.toBeInTheDocument();
-  link(host);
+  add(host);
   await expect.element(button("shared")).toBeVisible();
   await expect.element(page.getByText("# old")).not.toBeInTheDocument();
 });
@@ -407,13 +409,13 @@ test("a repository that is located again is listed again", async () => {
   const locate = () => {
     const present = { ...missingSvcLive, state: "present" as const };
     found[0] = { ...services, repositories: [present] };
-    host.tell("workspace.changed", { unlinked: [], located });
+    host.tell("workspace.changed", { dropped: [], located });
   };
   locate();
   await button("svc-live").click();
   await expect.element(row("old.py")).toBeVisible();
   found[0] = { ...services, repositories: [missingSvcLive] };
-  host.tell("workspace.changed", { unlinked: [], located: [] });
+  host.tell("workspace.changed", { dropped: [], located: [] });
   await expect.element(tree).not.toBeInTheDocument();
   disk["new.py"] = "";
   locate();

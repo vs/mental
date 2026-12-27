@@ -26,7 +26,7 @@ export interface Work {
   folder: string;
   /** Writes files that each hold their own path. */
   put(...paths: string[]): Promise<void>;
-  /** The desktop part with one linked repository, as the page reaches it. */
+  /** The desktop part with one added repository, as the page reaches it. */
   opened(path: string, limitMs?: number): Promise<Opened>;
 }
 
@@ -64,7 +64,7 @@ async function openedIn(
 ): Promise<Opened> {
   const store = new WorkspaceStore(data);
   const { id: workspace } = await store.create("Work");
-  const linked = await store.link(workspace, path);
+  const added = await store.add(workspace, path);
   let picked: string | null = path;
   const sent: Opened["sent"] = [];
   const { handlers, stop } = desktopHandlers(
@@ -82,7 +82,7 @@ async function openedIn(
   return {
     store,
     workspace,
-    repository: linked.id,
+    repository: added.id,
     sent,
     ask: (name, params) => dispatch(handlers, name, params),
     pick: (next) => {

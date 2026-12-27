@@ -24,6 +24,6 @@ export async function leaveBuild(
   });
 }
 
-/** The records of an app whose store `linkFolders` made below `root`. */
+/** The records of an app whose store `addFolders` made below `root`. */
 export const recordsBelow = (root: string) =>
   new BuildRecords(join(root, "data"));

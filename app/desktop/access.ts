@@ -13,14 +13,18 @@ import { Failure, isMissing } from "./failure.ts";
 export class Access {
   readonly #roots = new Set<string>();
 
-  /** `root` is a canonical path: a link put in its place later doesn't pass. */
+  /**
+   * `root` is a canonical path: a symbolic link put in its place later doesn't
+   * pass.
+   */
   allow(root: string): void {
     this.#roots.add(root);
   }
 
   /**
    * Gives the canonical path, also of a file that's missing. A `..` takes back
-   * the part before it, even a link, and a link that leads nowhere is refused.
+   * the part before it, even a symbolic link, and one that leads nowhere is
+   * refused.
    */
   async check(path: string): Promise<string> {
     if (isAbsolute(path)) {
@@ -31,7 +35,7 @@ export class Access {
     }
     throw new Failure({
       category: "validation",
-      message: `${path} is outside the linked repositories and their libraries, so the app doesn't open it. Link the repository that holds it.`,
+      message: `${path} is outside the workspace's repositories and their libraries, so the app doesn't open it. Add the repository that holds it.`,
     });
   }
 }
@@ -42,16 +46,16 @@ async function canonicalPath(path: string): Promise<string> {
   } catch (error) {
     if (!isMissing(error)) throw unopened(path, error);
   }
-  if (await isLink(path)) {
+  if (await isSymbolicLink(path)) {
     throw new Failure({
       category: "not-found",
-      message: `${path} is a link to something that doesn't exist, so there is nothing to open. Put back what it leads to, or correct the link.`,
+      message: `${path} is a symbolic link to something that doesn't exist, so there is nothing to open. Put back what it leads to, or correct the symbolic link.`,
     });
   }
   return join(await canonicalPath(dirname(path)), basename(path));
 }
 
-async function isLink(path: string): Promise<boolean> {
+async function isSymbolicLink(path: string): Promise<boolean> {
   try {
     return (await lstat(path)).isSymbolicLink();
   } catch (error) {
@@ -63,7 +67,7 @@ async function isLink(path: string): Promise<boolean> {
 function unopened(path: string, error: unknown): Failure {
   return new Failure({
     category: "unavailable",
-    message: `${path} can't be opened: ${error}. Make every folder and link on its way one you can open, then try again.`,
+    message: `${path} can't be opened: ${error}. Make every folder and symbolic link on its way one you can open, then try again.`,
   });
 }
 

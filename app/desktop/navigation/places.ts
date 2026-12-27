@@ -9,7 +9,7 @@ import { closestRepository } from "../links.ts";
 import { readableFile } from "../readable.ts";
 import type { Document } from "../servers/documents.ts";
 import type { Position } from "../servers/messages.ts";
-import type { LinkedRepository } from "../trust.ts";
+import type { WorkspaceRepository } from "../trust.ts";
 
 /** A file as `files.read` takes it, and as a server reads it from the app. */
 export interface OpenedFile extends Pick<Place, "repository" | "path"> {
@@ -61,9 +61,9 @@ export async function documentAt(
 
 /** What a server may name, for a repository that it was asked for. */
 export interface Surroundings {
-  repository: LinkedRepository;
+  repository: WorkspaceRepository;
   /** The repositories of its workspace, itself included. */
-  around: LinkedRepository[];
+  around: WorkspaceRepository[];
   caches: string;
 }
 

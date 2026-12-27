@@ -50,7 +50,7 @@ async function opened(given: Partial<Windows> = {}) {
   const store = new WorkspaceStore(data);
   const one = await store.create("One");
   const two = await store.create("Two");
-  const shared = await store.link(one.id, fixture.shared);
+  const shared = await store.add(one.id, fixture.shared);
   await store.open(one.id);
   const windows = {
     pickFolder: vi.fn(async () => fixture.base),
@@ -145,12 +145,12 @@ test.each<
     (listed, { two }) => expect(listed.open).toBe(two.id),
   ],
   [
-    "workspace.link",
+    "workspace.add",
     ({ two }) => ({ workspace: two.id }),
     (listed) => expect(folders(listed)).toHaveLength(2),
   ],
   [
-    "workspace.unlink",
+    "workspace.drop",
     ({ shared }) => ({ repository: shared.id }),
     (listed) => expect(folders(listed)).toEqual([]),
   ],
@@ -200,14 +200,14 @@ test("the open workspace removed late still gives way to Manage Workspaces", asy
   expect(windows.show).toHaveBeenCalledExactlyOnceWith("manage");
 });
 
-test.each(["workspace.link", "workspace.locate"])(
+test.each(["workspace.add", "workspace.locate"])(
   "the time the user takes to pick a folder for %s doesn't count",
   async (request) => {
     const picked = Promise.withResolvers<string>();
     const { ask, two, shared } = await opened({
       pickFolder: vi.fn(() => picked.promise),
     });
-    const params = request.endsWith("link")
+    const params = request.endsWith("add")
       ? { workspace: two.id }
       : { repository: shared.id };
     const asked = ask(request, params);

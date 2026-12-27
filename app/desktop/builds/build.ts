@@ -100,12 +100,12 @@ export class Builds {
   }
 
   /**
-   * For a repository that was unlinked or located at `folder`. The located one
+   * For a repository that was removed or located at `folder`. The located one
    * still says why its build was ended, unless a build runs there.
    */
   forget(repository: string, folder?: string): void {
     const message =
-      "The app ended the build, since its repository was unlinked or located somewhere else. Build the model again.";
+      "The app ended the build, since its repository was removed from the workspace or located somewhere else. Build the model again.";
     const end: BuildEnd = { kind: "failed", message, command: null };
     for (const started of [...this.#newest.values()]) {
       const { build } = started;

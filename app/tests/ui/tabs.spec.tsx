@@ -170,7 +170,7 @@ test("the tab shown is in sight, with the button that closes it", async () => {
 const present = { ...missingSvcLive, state: "present" as const };
 const both = { ...services, repositories: [shared, present] };
 
-test("a path in two repositories opens twice, until one is unlinked", async () => {
+test("a path in two repositories opens twice, until one is removed", async () => {
   const found = [both];
   const host = await showFiles(disk, {
     "workspace.list": () => workspaceList(found),
@@ -188,7 +188,7 @@ test("a path in two repositories opens twice, until one is unlinked", async () =
   await tabs.first().click();
   await expect.element(panel).toMatchTextContent(`in ${shared.id}`);
   found[0] = { ...both, repositories: [present] };
-  host.tell("workspace.changed", { unlinked: [shared.id], located: [] });
+  host.tell("workspace.changed", { dropped: [shared.id], located: [] });
   await expect.poll(names).toEqual(["a.py"]);
   await expect.element(panel).toMatchTextContent(`in ${present.id}`);
 });
@@ -309,7 +309,7 @@ test("a source and a tree that are closed leave nothing listening", async () => 
   expect(stopped.mock.calls.map(([event]) => event)).toEqual(["scroll"]);
 });
 
-test("files stay open when another folder is unlinked", async () => {
+test("files stay open when another folder is removed", async () => {
   const found = [services];
   const host = await showFiles(
     { "a.py": "one\n" },
@@ -319,7 +319,7 @@ test("files stay open when another folder is unlinked", async () => {
   await expect.element(tab("a.py")).toBeVisible();
   found[0] = { ...services, repositories: [shared] };
   host.tell("workspace.changed", {
-    unlinked: [missingSvcLive.id],
+    dropped: [missingSvcLive.id],
     located: [],
   });
   await expect.element(page.getByText("svc-live")).not.toBeInTheDocument();

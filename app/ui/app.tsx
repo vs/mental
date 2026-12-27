@@ -380,7 +380,7 @@ function OpenPage(
       title="No file is open"
       button={<TextCommandButton id="workspace.manage" />}
     >
-      Link a folder in Manage Workspaces to browse its files.
+      Add a folder in Manage Workspaces to browse its files.
     </EmptyPage>
   );
 }

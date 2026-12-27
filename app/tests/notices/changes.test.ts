@@ -117,7 +117,7 @@ test("new, replaced and deleted files are reported by their paths", async () => 
   expect(ended).not.toHaveBeenCalled();
 });
 
-test("a linked repository stays allowed after a restart, and none after its unlink", async () => {
+test("an added repository stays allowed after a restart, and none after its removal", async () => {
   await work.put("a.py");
   const { ask, repository, sent, stop, store } = await work.opened(work.folder);
   stop();
@@ -137,7 +137,7 @@ test("a linked repository stays allowed after a restart, and none after its unli
   }
   await untilTold(() => work.put("b.py"), hears(sent, repository, "b.py"));
 
-  await dispatch(restarted.handlers, "workspace.unlink", { repository });
+  await dispatch(restarted.handlers, "workspace.drop", { repository });
   expect((await store.list()).found[0]?.repositories).toEqual([]);
   for (const [name, params] of [asked, read]) {
     expect(await ask(name, params)).toMatchObject({
@@ -197,7 +197,9 @@ test("the page hears why a repository is no longer followed, and can ask again",
           repository,
           error: {
             category: "not-found",
-            message: expect.stringContaining("it was moved or deleted"),
+            message: expect.stringContaining(
+              "it was moved or deleted. Open the repository again, locate it, or remove it from the workspace.",
+            ),
           },
         },
       }),

@@ -18,7 +18,7 @@ import {
   locations,
   type Position,
 } from "../servers/messages.ts";
-import type { LinkedRepository } from "../trust.ts";
+import type { WorkspaceRepository } from "../trust.ts";
 import { DISK_MS, type Navigation, symbolsOf, uriOf } from "./asked.ts";
 import { originalsOf } from "./copies.ts";
 import {
@@ -45,7 +45,7 @@ import { factsAbout } from "./usage-facts.ts";
 /** What to ask of whom, for one search. */
 export interface UsagePlan {
   language: Language;
-  around: LinkedRepository[];
+  around: WorkspaceRepository[];
   /** Where F12 goes to: these aren't usages. */
   declarations: Place[];
   /** By repository, in the order to ask them. */
@@ -138,7 +138,7 @@ async function questionsAbout(
   };
 }
 
-/** Whether a linked repository has the source of an installed file. */
+/** Whether an added repository has the source of an installed file. */
 async function hasOriginal(
   file: OpenedFile,
   surroundings: Surroundings,
@@ -361,7 +361,7 @@ export class RepositorySearch {
 
   /** What a file has that the search didn't know, if it searches there. */
   async #newIn(uri: string, located: Location[], isByName: boolean) {
-    const at = await this.#linkedFile(uri);
+    const at = await this.#repositoryFile(uri);
     if (!at) return null;
     const { repository, path, file, asNamed } = at;
     const found = located
@@ -382,7 +382,7 @@ export class RepositorySearch {
   }
 
   /** `null` for what is in a library, and for what is in no repository. */
-  async #linkedFile(
+  async #repositoryFile(
     uri: string,
   ): Promise<
     | (Pick<Place, "repository" | "path"> & { file: string; asNamed: string })

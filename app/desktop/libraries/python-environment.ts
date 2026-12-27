@@ -9,7 +9,7 @@ import {
 } from "./reading.ts";
 
 export interface Environment {
-  /** `.venv`, without links, as the paths below are. */
+  /** `.venv`, without symbolic links, as the paths below are. */
   folder: string;
   sitePackages: string;
   /** The interpreter's, such as `3.13.7`. */
@@ -54,7 +54,10 @@ export async function environmentIn(
   };
 }
 
-/** Links can lead anywhere: a folder around the repository isn't a library's. */
+/**
+ * Symbolic links can lead anywhere: a folder around the repository isn't a
+ * library's.
+ */
 async function libraryFolder(
   path: string,
   repository: string,
@@ -75,8 +78,8 @@ function setting(config: string, names: string): string {
 }
 
 /**
- * The interpreter, without links: Homebrew's `home` holds a link to it, and
- * beside that a `lib` without the standard library.
+ * The interpreter, without symbolic links: Homebrew's `home` holds one to it,
+ * and beside that a `lib` without the standard library.
  */
 async function programIn(
   home: string,

@@ -149,7 +149,11 @@ test.each<[string, () => Promise<unknown>]>([
     async () => {
       await showFiles({});
       await expect
-        .element(button("svc-live is missing: locate or unlink it"))
+        .element(
+          button(
+            "svc-live is missing: locate it or remove it from the workspace",
+          ),
+        )
         .toBeVisible();
     },
   ],

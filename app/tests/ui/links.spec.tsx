@@ -124,14 +124,14 @@ test("links are found again when a dependency file changes, and not else", async
   expect(asked()).toBe(before);
 });
 
-test("links are found again when a repository is linked, trusted or opened", async () => {
+test("links are found again when a repository is added, trusted or opened", async () => {
   let repositories = [shared];
   const { host, asked } = await showLinks(() => found(both), {
     "workspace.list": () => workspaceList([{ ...services, repositories }]),
   });
   await expect.element(links).not.toBeInTheDocument();
   const workspaceChanged = () =>
-    host.tell("workspace.changed", { unlinked: [], located: [] });
+    host.tell("workspace.changed", { dropped: [], located: [] });
 
   repositories = [shared, copy];
   let before = asked();
@@ -215,10 +215,10 @@ test("no links are asked for once no workspace is open", async () => {
   await expect.element(links).toBeVisible();
   const before = asked();
   listed = [];
-  host.tell("workspace.changed", { unlinked: [], located: [] });
+  host.tell("workspace.changed", { dropped: [], located: [] });
   await expect.element(page.getByText("No workspace is open")).toBeVisible();
   listed = [workspace];
-  host.tell("workspace.changed", { unlinked: [], located: [] });
+  host.tell("workspace.changed", { dropped: [], located: [] });
   await expect.element(links).toBeVisible();
   await expect.poll(asked).toBeGreaterThan(before);
   expect(asked()).toBe(before + 1);
@@ -277,7 +277,7 @@ test("an open Rust repository says that its links wait for trust", async () => {
   );
   const becomes = (change: Partial<Repository>) => {
     repository = { ...repository, ...change };
-    host.tell("workspace.changed", { unlinked: [], located: [] });
+    host.tell("workspace.changed", { dropped: [], located: [] });
   };
   await expect.element(note).toBeVisible();
   await button("shared").click();

@@ -4,10 +4,10 @@ import type { HostError, Repository } from "../host/contract.ts";
 import { asFailure, errorCode, Failure, isMissing } from "./failure.ts";
 import { answerWithin } from "./limit.ts";
 
-type LinkedFolder = Pick<Repository, "id" | "path" | "trusted">;
+type AddedFolder = Pick<Repository, "id" | "path" | "trusted">;
 
 /**
- * Asks the disk about linked folders, each folder one question at a time. One
+ * Asks the disk about added folders, each folder one question at a time. One
  * that didn't answer in time isn't asked again until it does: an open question
  * holds one of Node's four threads for all disks.
  */
@@ -20,7 +20,7 @@ export class Folders {
     this.#limitMs = limitMs;
   }
 
-  describe({ id, path, trusted }: LinkedFolder): Promise<Repository> {
+  describe({ id, path, trusted }: AddedFolder): Promise<Repository> {
     return this.#ask(path, async () => {
       const present = await holdsTrue(path, () => isAtItsCanonicalPath(path));
       return {
@@ -36,7 +36,7 @@ export class Folders {
 
   /** Says why a folder can't be described. A silent one counts as missing. */
   async describeAnyway(
-    folder: LinkedFolder,
+    folder: AddedFolder,
   ): Promise<{ repository: Repository; problems: HostError[] }> {
     try {
       return { repository: await this.describe(folder), problems: [] };
@@ -117,7 +117,7 @@ function holdsTrue(
   });
 }
 
-/** Links that lead round in a circle lead nowhere either. */
+/** Symbolic links that lead round in a circle lead nowhere either. */
 function leadsNowhere(error: unknown): boolean {
   return isMissing(error) || errorCode(error) === "ELOOP";
 }

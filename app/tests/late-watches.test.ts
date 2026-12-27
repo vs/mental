@@ -81,8 +81,8 @@ test.each([
 
 test("a search for links waits a second for all its watches together", async () => {
   const { store, workspace } = app;
-  await store.link(workspace, work.fixture.shared);
-  await store.link(workspace, work.fixture.base);
+  await store.add(workspace, work.fixture.shared);
+  await store.add(workspace, work.fixture.base);
   const [first, second, third] = startsLater(3);
   const { answer } = await askWaiting("links.list", { workspace }, 3);
   await vi.advanceTimersByTimeAsync(500);
@@ -134,7 +134,7 @@ test("a late failure in a repository never opened is a problem of its links", as
   ]);
 });
 
-test("two requests at once wait for one watch, which an unlink ends", async () => {
+test("two requests at once wait for one watch, which a removal ends", async () => {
   const { repository, workspace } = app;
   const [start] = startsLater();
   const { answer, settled } = await askWaiting("files.list", { repository });
@@ -146,7 +146,7 @@ test("two requests at once wait for one watch, which an unlink ends", async () =
   await Promise.all([answer, links]);
   expect(follow).toHaveBeenCalledOnce();
 
-  await app.ask("workspace.unlink", { repository });
+  await app.ask("workspace.drop", { repository });
   const watch = vi.mocked(follow).mock.results[0]?.value;
   expect(watch.stop).toHaveBeenCalledOnce();
   start?.resolve();

@@ -23,7 +23,7 @@ import type { WorkspaceStore } from "../desktop/workspaces.ts";
 import type { Place } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { heardUsages, shortly } from "./support/heard-usages.ts";
-import { linkFolders } from "./support/linked-folders.ts";
+import { addFolders } from "./support/added-folders.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import type { ServerPlan } from "./support/servers.ts";
 import { standInPool } from "./support/stand-in-pool.ts";
@@ -127,7 +127,7 @@ async function openSearch(
   }: SearchLimits & { folders?: string[]; diskMs?: number } = {},
 ) {
   const { root } = fixture;
-  const { store, workspace, nameOf, idOf } = await linkFolders(root, folders);
+  const { store, workspace, nameOf, idOf } = await addFolders(root, folders);
   const { pool, caches, got, received, starts } = await standInPool(
     root,
     plans,
@@ -339,7 +339,7 @@ test("a search names a folder that is gone, and one whose links can't be read", 
   expect(problems).toEqual([
     {
       name: "svc-copy",
-      message: `The folder ${fixture.svcCopy} can't be found. Put it back if it was moved, or choose Locate or Unlink in Manage Workspaces.`,
+      message: `The folder ${fixture.svcCopy} can't be found. Put it back if it was moved, or choose Locate or Remove in Manage Workspaces.`,
       command: null,
     },
     {
@@ -831,9 +831,9 @@ test.each([
   },
 );
 
-test("the declaration whose repository was unlinked meanwhile fails the search", async () => {
+test("the declaration whose repository was removed meanwhile fails the search", async () => {
   const { find, store, idOf } = await openSearch(three());
-  beforePlanned(store, () => store.unlink(idOf("shared")));
+  beforePlanned(store, () => store.drop(idOf("shared")));
   const place = {
     repository: idOf("svc-live"),
     path: "main.py",
@@ -841,7 +841,7 @@ test("the declaration whose repository was unlinked meanwhile fails the search",
     column: 9,
   };
   await expect(find(randomUUID(), place)).rejects.toThrow(
-    "The repository was unlinked while its declaration was found. Search again from another one.",
+    "The repository was removed from the workspace while its declaration was found. Search again from another one.",
   );
 });
 

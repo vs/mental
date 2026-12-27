@@ -5,10 +5,10 @@ import { type RunResult, run, userEnvironment } from "./programs.ts";
 const LARGEST_OUTPUT_BYTES = 50_000_000;
 
 /** A repository as it was described, though it can change at any time after. */
-export interface LinkedRepository extends Repository {
+export interface WorkspaceRepository extends Repository {
   /**
    * Calls `start` between two changes of the workspaces, and only if the
-   * repository is still linked, at this path, and trusted. What `start` gives
+   * repository is still in its workspace, at this path, and trusted. What `start` gives
    * isn't awaited while changes wait, so a promise has to be inside an object.
    */
   whileTrusted<T extends object>(start: () => T): Promise<T>;
@@ -48,7 +48,7 @@ export async function trustedEnvironment(): Promise<NodeJS.ProcessEnv> {
  * rustup starts there by the name of `rustc`.
  */
 export async function runTrusted(
-  repository: LinkedRepository,
+  repository: WorkspaceRepository,
   program: string,
   args: string[],
   timeoutMs: number,

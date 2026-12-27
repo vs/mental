@@ -33,18 +33,18 @@ const tells = (
     expect(paths.some((each) => each === "" || each === path)).toBe(true);
   }, limit);
 
-/** Links a folder that holds only `b.py`, and lists and opens it. */
-async function linkAndRead(
+/** Adds a folder that holds only `b.py`, and lists and opens it. */
+async function addAndRead(
   { ask, pick, store, workspace }: Opened,
   folder: string,
 ): Promise<string> {
   pick(folder);
-  const link = await ask("workspace.link", { workspace });
-  expect(link).toMatchObject({ ok: true });
-  const linked = (await store.repositoriesOf(workspace)).find(
+  const reply = await ask("workspace.add", { workspace });
+  expect(reply).toMatchObject({ ok: true });
+  const added = (await store.repositoriesOf(workspace)).find(
     ({ path }) => path === folder,
   );
-  const repository = linked?.id as string;
+  const repository = added?.id as string;
   expect(await ask("files.list", { repository })).toEqual({
     ok: true,
     value: ["b.py"],
@@ -67,18 +67,18 @@ test("F19 follows changes apart", async () => {
   const held = watchProcess();
   held.kill("SIGSTOP");
   sent.length = 0;
-  const linked = await linkAndRead(opened, other);
+  const added = await addAndRead(opened, other);
   await work.put("late.py");
   await writeFile(join(other, "late.py"), "");
   held.kill("SIGCONT");
   await tells(sent, repository, "late.py");
-  await tells(sent, linked, "late.py");
+  await tells(sent, added, "late.py");
 
   sent.length = 0;
   held.kill("SIGKILL");
   await work.put("meanwhile.py");
   await tells(sent, repository, "meanwhile.py");
-  await tells(sent, linked, "meanwhile.py");
+  await tells(sent, added, "meanwhile.py");
   expect(watchProcess().pid).not.toBe(held.pid);
 
   watchProcess().kill("SIGKILL");
@@ -90,7 +90,7 @@ test("F19 follows changes apart", async () => {
     };
     expect(told.map(({ payload }) => payload)).toEqual([
       { repository, error },
-      { repository: linked, error },
+      { repository: added, error },
     ]);
   }, SYSTEM_WAIT);
   expect(await ask("files.list", { repository })).toMatchObject({ ok: true });
@@ -108,14 +108,14 @@ test("many repositories are followed at once", async () => {
   const folders = Array.from({ length: 30 }, (_, at) =>
     join(work.fixture.root, `many-${at}`),
   );
-  const linked = await Promise.all(
+  const added = await Promise.all(
     folders.map(async (folder) => {
       await mkdir(folder);
-      return { folder, id: (await store.link(workspace, folder)).id };
+      return { folder, id: (await store.add(workspace, folder)).id };
     }),
   );
   vi.mocked(fork).mockClear();
-  const lists = linked.map(({ id }) => ask("files.list", { repository: id }));
+  const lists = added.map(({ id }) => ask("files.list", { repository: id }));
   for (const list of await Promise.all(lists)) {
     expect(list).toEqual({ ok: true, value: [] });
   }
@@ -123,7 +123,7 @@ test("many repositories are followed at once", async () => {
   expect(vi.mocked(fork).mock.calls.length).toBeLessThanOrEqual(1);
   sent.length = 0;
   await Promise.all(
-    linked.map(({ folder, id }) =>
+    added.map(({ folder, id }) =>
       untilTold(
         () => writeFile(join(folder, "new.py"), String(Math.random())),
         (limit) => tells(sent, id, "new.py", limit),

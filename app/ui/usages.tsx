@@ -151,11 +151,11 @@ export function UsagesPanel(
   );
 }
 
-/** How a search is getting on, in the repositories that are still linked. */
+/** How a search is getting on, in the repositories that are still in the workspace. */
 function saidOf({ reply, ...heard }: Heard, labels: Labels) {
-  const isLinked = ({ repository }: { repository: string }) =>
+  const isAdded = ({ repository }: { repository: string }) =>
     labels.has(repository);
-  const finished = heard.finished.filter(isLinked);
+  const finished = heard.finished.filter(isAdded);
   const { searching, problems, omitsUses } = reply?.ok
     ? reply.value
     : { searching: [], problems: [], omitsUses: false };
@@ -175,7 +175,7 @@ function saidOf({ reply, ...heard }: Heard, labels: Labels) {
     isBusy,
     isFinding: !reply,
     isOver: !isBusy && !refusal,
-    problems: [...problems.filter(isLinked), ...failed],
+    problems: [...problems.filter(isAdded), ...failed],
     omitted: finished.reduce((sum, each) => sum + each.omitted, 0),
   };
 }

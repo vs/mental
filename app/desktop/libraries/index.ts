@@ -1,6 +1,6 @@
 import type { Libraries, Library } from "../../host/contract.ts";
 import { asFailure } from "../failure.ts";
-import type { LinkedRepository } from "../trust.ts";
+import type { WorkspaceRepository } from "../trust.ts";
 import { pythonLibraries, pythonLibraryFile } from "./python.ts";
 import { normalized } from "./python-project.ts";
 import type { LanguageLibraries } from "./reading.ts";
@@ -8,7 +8,7 @@ import { rustLibraries, rustLibraryFile } from "./rust.ts";
 
 /** What can't be read in the repository is a problem, never an error. */
 export async function librariesOf(
-  repository: LinkedRepository,
+  repository: WorkspaceRepository,
   signal: AbortSignal,
 ): Promise<Libraries> {
   const { languages, path, trusted } = repository;
@@ -41,7 +41,7 @@ export async function librariesOf(
  * is gone; `undefined` for a path that can't be a library's.
  */
 export async function libraryFile(
-  repository: LinkedRepository,
+  repository: WorkspaceRepository,
   path: string,
 ): Promise<string | undefined> {
   const refusals: unknown[] = [];

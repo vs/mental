@@ -41,7 +41,7 @@ export interface Windows {
   pickProgram(): Promise<string | null>;
   onMainClosed(listener: () => void): void;
   send<E extends EventName>(event: E, payload: Payload<E>): void;
-  /** Opens the page's window or brings it to the front, at a linked folder. */
+  /** Opens the page's window or brings it to the front, at an added folder. */
   show(page: PageName, repository?: string): Promise<void>;
   isOpen(page: PageName): boolean;
   close(page: PageName): void;
@@ -148,8 +148,8 @@ function fileHandlers(
   caches: string,
   limitMs: number,
 ): Pick<Handlers, "files.list" | "files.read" | "libraries.list"> {
-  const linked = (repository: string) =>
-    store.withRepository(repository, (found) => found);
+  const repositoryWith = (repository: string) =>
+    store.withRepository(repository, (each) => each);
 
   async function list(repository: string): Promise<string[]> {
     const { found, watch } = await store.withRepository(
@@ -168,11 +168,13 @@ function fileHandlers(
       answerWithin(limitMs, diskIsSlow, () => list(repository)),
     "files.read": ({ repository, path }) =>
       answerWithin(limitMs, diskIsSlow, async () =>
-        readSource(await readableFile(await linked(repository), path, caches)),
+        readSource(
+          await readableFile(await repositoryWith(repository), path, caches),
+        ),
       ),
     "libraries.list": ({ repository }) =>
       answerWithin(limitMs, librariesAreSlow, async (signal) =>
-        librariesOf(await linked(repository), signal),
+        librariesOf(await repositoryWith(repository), signal),
       ),
   };
 }
@@ -305,7 +307,7 @@ interface Building {
   marks: ModelMarks;
 }
 
-/** What goes on for a repository until it is unlinked or located. */
+/** What goes on for a repository until it is removed or located. */
 interface Running {
   followed: Followed;
   servers: ServerPool;
@@ -322,23 +324,23 @@ function changeTeller(
   { followed, servers, searches, builds }: Running,
 ) {
   function changed({
-    unlinked = [],
+    dropped = [],
     located = [],
   }: {
-    unlinked?: string[];
+    dropped?: string[];
     located?: Pick<Repository, "id" | "path">[];
   } = {}): void {
     const moved = located.map(({ id }) => id);
-    const gone = [...unlinked, ...moved];
+    const gone = [...dropped, ...moved];
     if (gone.length > 0) searches.stop();
     for (const repository of gone) {
       followed.stop(repository);
       servers.forget(repository);
       endProgramsOf(repository);
     }
-    for (const repository of unlinked) builds.forget(repository);
+    for (const repository of dropped) builds.forget(repository);
     for (const { id, path } of located) builds.forget(id, path);
-    windows.send("workspace.changed", { unlinked, located: moved });
+    windows.send("workspace.changed", { dropped, located: moved });
   }
 
   async function changedBy<T>(change: Promise<T>): Promise<T> {
@@ -382,7 +384,7 @@ function workspaceHandlers(
       change(() => changedBy(store.rename(workspace, name))),
     "workspace.remove": ({ workspace }) =>
       change(async () => {
-        changed({ unlinked: await store.remove(workspace) });
+        changed({ dropped: await store.remove(workspace) });
         if (!store.isOpen(workspace)) return;
         await windows.show("manage");
         windows.close("main");
@@ -401,12 +403,12 @@ function workspaceHandlers(
       answerWithin(limitMs, manageIsSlow, () =>
         windows.show("manage", repository),
       ),
-    "workspace.link": ({ workspace }) =>
-      changeToPicked((folder) => changedBy(store.link(workspace, folder))),
-    "workspace.unlink": ({ repository }) =>
+    "workspace.add": ({ workspace }) =>
+      changeToPicked((folder) => changedBy(store.add(workspace, folder))),
+    "workspace.drop": ({ repository }) =>
       change(async () => {
-        await store.unlink(repository);
-        changed({ unlinked: [repository] });
+        await store.drop(repository);
+        changed({ dropped: [repository] });
       }),
     "workspace.locate": ({ repository }) =>
       changeToPicked((folder) =>
@@ -420,7 +422,7 @@ function workspaceHandlers(
   };
 }
 
-/** A server starts between two changes, so that an unlink ends it. */
+/** A server starts between two changes, so that a removal ends it. */
 function serverHandlers(
   store: WorkspaceStore,
   windows: Windows,
@@ -459,7 +461,7 @@ function serverHandlers(
   };
 }
 
-/** A build starts between two changes, so that an unlink ends it. */
+/** A build starts between two changes, so that a removal ends it. */
 function buildHandlers(
   store: WorkspaceStore,
   { builds, marks }: Building,
@@ -528,7 +530,7 @@ interface Watch {
 }
 
 /**
- * Follows an opened repository until it is unlinked or located, and any other
+ * Follows an opened repository until it is removed or located, and any other
  * until the links of another workspace are asked for.
  */
 class Followed {

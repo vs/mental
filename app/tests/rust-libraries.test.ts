@@ -41,7 +41,7 @@ import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import { assertOnDisk } from "./support/on-disk.ts";
 import { standIn } from "./support/stand-in.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
-import { stayingLinked } from "./support/staying-linked.ts";
+import { unchangingRepository } from "./support/unchanging-repository.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
@@ -157,9 +157,9 @@ const runs = async () =>
   (await readFile(join(fixture.root, "runs"), "utf8")).length / 2;
 
 const metadata = (limitMs?: number) =>
-  cargoMetadata(stayingLinked(repository), limitMs);
+  cargoMetadata(unchangingRepository(repository), limitMs);
 const libraries = () =>
-  librariesOf(stayingLinked(repository), new AbortController().signal);
+  librariesOf(unchangingRepository(repository), new AbortController().signal);
 const describe = ({ found }: Libraries) =>
   found.map(({ name, version, direct }) =>
     [name, version, ...(direct ? ["direct"] : [])].join(" "),
@@ -168,7 +168,7 @@ const describe = ({ found }: Libraries) =>
 async function trusted() {
   const store = new WorkspaceStore(join(fixture.root, "data"));
   const { id } = await store.create("Tools");
-  const { id: repository } = await store.link(id, fixture.tool);
+  const { id: repository } = await store.add(id, fixture.tool);
   await store.trust(repository, fixture.tool);
   const { handlers, stop } = desktopHandlers(
     store,
@@ -619,7 +619,7 @@ test("a crate from a registry links to a repository of exactly its name", async 
       { id: "base_x@2", at: base, source: null },
       { id: "vendored", at: join(base, "vendor/vendored") },
     );
-    return linksOf([repository, other].map(stayingLinked));
+    return linksOf([repository, other].map(unchangingRepository));
   };
   expect(await linksWhenNeeded("base_x@1")).toEqual({
     found: [{ from: repository.id, to: other.id, by: "name" }],
@@ -657,7 +657,8 @@ test("only a crate that Cargo keeps is a copy, named as its package", async () =
     { id: "base", at: fixture.base, source: null },
   );
   await libraries();
-  const copyOf = (path: string) => rustCopy(stayingLinked(repository), path);
+  const copyOf = (path: string) =>
+    rustCopy(unchangingRepository(repository), path);
   expect(copyOf(join(registry("rand-1"), "src/lib.rs"))).toEqual({
     version: "1.0.0",
     name: "rand",
@@ -679,7 +680,7 @@ test("a file is of the innermost crate around it, in whatever order Cargo names 
     await cargoLists(toolCrate("shared", "macros", "beside"), ...listed);
     await libraries();
     const holderOf = (path: string) =>
-      rustSource(stayingLinked(repository), path);
+      rustSource(unchangingRepository(repository), path);
     for (const [path, name, file] of [
       ["shared-1/src/lib.rs", "shared", "src/lib.rs"],
       ["shared-1/macros/src/lib.rs", "macros", "src/lib.rs"],
@@ -696,13 +697,13 @@ test("a file whose crate left the libraries while its usages were looked for say
   await libraries();
   await cargoLists(toolCrate("two"), { id: "two", at: registry("two") });
   await libraries();
-  const linked = stayingLinked(repository);
+  const unchanging = unchangingRepository(repository);
   const path = join(registry("one"), "src/lib.rs");
   const document = { path, language: "rust", text: "" } as const;
   await expect(
     factsAbout(
-      { repository: linked.id, path, document },
-      { repository: linked, around: [linked], caches: fixture.root },
+      { repository: unchanging.id, path, document },
+      { repository: unchanging, around: [unchanging], caches: fixture.root },
     ),
   ).rejects.toEqual(
     new Failure({
@@ -726,7 +727,7 @@ test("a library's file is in each version that has it", async () => {
   await mkdir(at("2"), { recursive: true });
   const wanted = { name: "rand", standard: false, local: false };
   expect(
-    await rustInstalled(stayingLinked(repository), {
+    await rustInstalled(unchangingRepository(repository), {
       ...wanted,
       file: "src/new.rs",
     }),
@@ -764,15 +765,15 @@ test.each<[string, () => Crate[]]>([
   await cargoLists(toolCrate(...crates().map(({ id }) => id)), ...crates());
   if (name !== "the standard library") await rustcSays("nowhere");
   const ended = AbortSignal.abort(new Error("It has ended."));
-  await expect(librariesOf(stayingLinked(repository), ended)).rejects.toThrow(
-    "It has ended.",
-  );
+  await expect(
+    librariesOf(unchangingRepository(repository), ended),
+  ).rejects.toThrow("It has ended.");
 });
 
 const outside = {
   ok: false,
   error: {
-    message: expect.stringContaining("outside the linked repositories"),
+    message: expect.stringContaining("outside the workspace's repositories"),
   },
 };
 
@@ -919,7 +920,7 @@ test("a folder whose links can't be followed isn't a library", async () => {
       found: [{ name: "Rust" }],
       problems: [
         {
-          message: `one 1.0.0 isn't listed: ${root} has no path without links, so the app can't tell what its files lead to. Name the library by the usual path of its folder.`,
+          message: `one 1.0.0 isn't listed: ${root} has no path without symbolic links, so the app can't tell what its files lead to. Name the library by the usual path of its folder.`,
         },
       ],
     },

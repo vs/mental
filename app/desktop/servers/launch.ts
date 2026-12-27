@@ -6,7 +6,7 @@ import { cargoMetadata } from "../libraries/rust.ts";
 import { Failure } from "../failure.ts";
 import { type LastingProgram, startLasting } from "../programs.ts";
 import {
-  type LinkedRepository,
+  type WorkspaceRepository,
   runTrusted,
   trustedEnvironment,
 } from "../trust.ts";
@@ -41,7 +41,7 @@ export function stubsIn(caches: string): string {
 export async function launchTy(
   program: string,
   caches: string,
-  repository: LinkedRepository,
+  repository: WorkspaceRepository,
   signal: AbortSignal,
 ): Promise<Launched> {
   const root = await pythonRoot(repository.path, new Reader());
@@ -83,7 +83,7 @@ export const MOST_SYMBOLS = 10_000;
 /** Cargo has to know the repository first: its words name what is missing. */
 export async function launchRustAnalyzer(
   picked: string | null,
-  repository: LinkedRepository,
+  repository: WorkspaceRepository,
   versionLimitMs: number,
   signal: AbortSignal,
 ): Promise<Launched> {
@@ -124,7 +124,7 @@ const INSTALL = "rustup component add rust-analyzer";
 /** rustup has a program of that name also where rust-analyzer is missing. */
 async function requireWorking(
   picked: string | null,
-  repository: LinkedRepository,
+  repository: WorkspaceRepository,
   limitMs: number,
 ): Promise<void> {
   const { path } = repository;

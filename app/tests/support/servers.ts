@@ -3,10 +3,10 @@ import { basename, join } from "node:path";
 import { asFailure } from "../../desktop/failure.ts";
 import type { Question } from "../../desktop/servers/messages.ts";
 import type { ServerPool } from "../../desktop/servers/pool.ts";
-import type { LinkedRepository } from "../../desktop/trust.ts";
+import type { WorkspaceRepository } from "../../desktop/trust.ts";
 import type { Language, Reply } from "../../host/contract.ts";
 import { standIn } from "./stand-in.ts";
-import { stayingLinked } from "./staying-linked.ts";
+import { unchangingRepository } from "./unchanging-repository.ts";
 
 /** What a stand-in server does from one start to its end. */
 export interface ServerPlan {
@@ -53,9 +53,12 @@ const lines = async (path: string) => {
   return text.split("\n").filter((line) => line !== "");
 };
 
-/** A linked repository as the workspaces give it, without them. */
-export const linkedAt = (path: string, trusted = false): LinkedRepository =>
-  stayingLinked({
+/** An added repository as the workspaces give it, without them. */
+export const repositoryAt = (
+  path: string,
+  trusted = false,
+): WorkspaceRepository =>
+  unchangingRepository({
     id: "6f0f2f0e-55a5-4c0e-9a55-0f7e35a1c001",
     name: basename(path),
     path,
@@ -87,7 +90,7 @@ export async function standInServer(
 /** Asks one question, and gives what a page would be told. */
 export async function answerOf<T>(
   pool: ServerPool,
-  repository: LinkedRepository,
+  repository: WorkspaceRepository,
   language: Language,
   question: Question<T>,
 ): Promise<Reply<T>> {

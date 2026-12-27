@@ -259,7 +259,7 @@ export async function pythonLibraryFile(
   }
   throw new Failure({
     category: "unavailable",
-    message: `${path} isn't in a linked repository, and ${repository} has no working Python environment that lists it. Run uv sync there.`,
+    message: `${path} isn't in a repository of the workspace, and ${repository} has no working Python environment that lists it. Run uv sync there.`,
   });
 }
 
@@ -276,8 +276,8 @@ async function lockedAround(folder: string): Promise<string | undefined> {
 }
 
 /**
- * The environment's own text says what is listed, so a link leads no further
- * than the folder of the library or uv's cache of packages.
+ * The environment's own text says what is listed, so a symbolic link leads no
+ * further than the folder of the library or uv's cache of packages.
  */
 async function fileIn(
   { folder, sitePackages, standardLibrary }: Environment,

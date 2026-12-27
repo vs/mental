@@ -190,7 +190,7 @@ test("a submodule can hold more files than a call takes arguments", async () => 
   expect(await list()).toHaveLength(150_000);
 });
 
-test("a linked folder that the repository around it ignores is walked", async () => {
+test("an added folder that the repository around it ignores is walked", async () => {
   git(folder, ["init", "-q"]);
   await put("part/a.py", "part/node_modules/x.js");
   await writeFile(join(folder, ".gitignore"), "part/\n");
@@ -440,7 +440,9 @@ test("the limit is one for all repositories in a list", async () => {
   );
   await expect(listFiles(repositoryAt(folder), 300)).rejects.toMatchObject({
     category: "unavailable",
-    message: expect.stringMatching(/files of .*work took longer than 0\.3 s/),
+    message: expect.stringMatching(
+      /files of .*work took longer than 0\.3 s.* or add a smaller folder instead\.$/,
+    ),
   });
 });
 
@@ -989,7 +991,7 @@ test.each(["dangling", "dangling/below"])(
     access.allow(folder);
     await expect(access.check(join(folder, path))).rejects.toMatchObject({
       category: "not-found",
-      message: expect.stringContaining(join(folder, "dangling")),
+      message: `${join(folder, "dangling")} is a symbolic link to something that doesn't exist, so there is nothing to open. Put back what it leads to, or correct the symbolic link.`,
     });
   },
 );
@@ -1000,7 +1002,9 @@ test("an error in looking for a link isn't taken for none", async () => {
   vi.mocked(lstat).mockRejectedValueOnce(systemError("EIO"));
   await expect(access.check(join(folder, "gone"))).rejects.toMatchObject({
     category: "unavailable",
-    message: expect.stringContaining("EIO"),
+    message: expect.stringMatching(
+      /EIO.* Make every folder and symbolic link on its way one you can open/,
+    ),
   });
 });
 
@@ -1118,12 +1122,12 @@ async function changedAsListed(
   return { listed, changed: await changed.promise };
 }
 
-test("a repository unlinked as its files are listed isn't watched", async () => {
+test("a repository removed as its files are listed isn't watched", async () => {
   await put("a.py");
   const app = await opened(folder);
   const { ask, repository } = app;
   const { listed: before } = await changedAsListed(app, () =>
-    ask("workspace.unlink", { repository }),
+    ask("workspace.drop", { repository }),
   );
   const after = await ask("files.list", { repository });
   expect(before).toEqual({ ok: true, value: ["a.py"] });
@@ -1136,7 +1140,7 @@ test("a workspace removed as its files are listed leaves no watch behind", async
   const app = await opened(folder);
   const { ask, repository, sent, store } = app;
   const [workspace] = (await store.list()).found;
-  const beside = await store.link(String(workspace?.id), fixture.shared);
+  const beside = await store.add(String(workspace?.id), fixture.shared);
   await ask("files.list", { repository: beside.id });
   expect(foldersFollowed()).toEqual([fixture.shared]);
   const { listed, changed: removed } = await changedAsListed(app, () =>
@@ -1152,7 +1156,7 @@ test("a workspace removed as its files are listed leaves no watch behind", async
   expect([late, libraries]).toMatchObject([gone, gone]);
   expect(sent).toContainEqual({
     event: "workspace.changed",
-    payload: { unlinked: [repository, beside.id], located: [] },
+    payload: { dropped: [repository, beside.id], located: [] },
   });
   expect(foldersFollowed()).toEqual([]);
 });
@@ -1168,7 +1172,7 @@ test("each change to a workspace is told to the windows, and no refusal is", asy
   const changed = (what: object = {}) => [
     {
       event: "workspace.changed",
-      payload: { unlinked: [], located: [], ...what },
+      payload: { dropped: [], located: [], ...what },
     },
   ];
   expect(await told("workspace.create", { name: "Two" })).toEqual(changed());
@@ -1183,16 +1187,16 @@ test("each change to a workspace is told to the windows, and no refusal is", asy
   expect(await told("workspace.locate", { repository })).toEqual(
     changed({ located: [repository] }),
   );
-  expect(await told("workspace.link", { workspace })).toEqual([]);
+  expect(await told("workspace.add", { workspace })).toEqual([]);
   pick(null);
   expect(await told("workspace.locate", { repository })).toEqual([]);
-  expect(await told("workspace.link", { workspace })).toEqual([]);
+  expect(await told("workspace.add", { workspace })).toEqual([]);
   pick(fixture.shared);
-  expect(await told("workspace.link", { workspace })).toEqual(changed());
-  expect(await told("workspace.unlink", { repository })).toEqual(
-    changed({ unlinked: [repository] }),
+  expect(await told("workspace.add", { workspace })).toEqual(changed());
+  expect(await told("workspace.drop", { repository })).toEqual(
+    changed({ dropped: [repository] }),
   );
-  expect(await told("workspace.unlink", { repository })).toEqual([]);
+  expect(await told("workspace.drop", { repository })).toEqual([]);
   const gone = { workspace: repository, name: "Gone" };
   expect(await told("workspace.rename", gone)).toEqual([]);
   expect(await told("workspace.open", { workspace: repository })).toEqual([]);

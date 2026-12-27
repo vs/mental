@@ -28,7 +28,7 @@ export interface UsageQuestion {
 }
 
 /**
- * Asks the declaring repository first. A linked repository's name can be used in
+ * Asks the declaring repository first. An added repository's name can be used in
  * what depends on it: at the declaring file itself, unless a copy is installed
  * there. A library's can be used in each repository that has the library.
  */

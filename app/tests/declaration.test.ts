@@ -62,8 +62,8 @@ async function openStandIn(
   const server = await standInServer(join(root, "server"), plans);
   const store = new WorkspaceStore(join(root, "data"), folderMs);
   const { id: workspace } = await store.create("Tools");
-  const { id: linked } = await store.link(workspace, shared);
-  const { id: repository } = await store.link(workspace, svcCopy);
+  const { id: added } = await store.add(workspace, shared);
+  const { id: repository } = await store.add(workspace, svcCopy);
   const caches = join(root, "caches");
   const servers = new ServerPool(
     {
@@ -79,7 +79,7 @@ async function openStandIn(
     server,
     servers,
     store,
-    linked,
+    added,
     repository,
     ask: () => declarationsAt({ store, servers, caches, ...limits }, place),
     hover: () => signatureAt({ store, servers, caches, ...limits }, place),
@@ -118,8 +118,8 @@ describe("a server's answer", () => {
   test("opens a link in a repository as the file it leads to", async () => {
     const link = join(fixture.svcCopy, "link.py");
     await symlink(join(fixture.shared, "src/shared/client.py"), link);
-    const { ask, linked } = await openStandIn(answers([location(link)]));
-    expect(await ask()).toEqual([own(linked, "src/shared/client.py")]);
+    const { ask, added } = await openStandIn(answers([location(link)]));
+    expect(await ask()).toEqual([own(added, "src/shared/client.py")]);
   });
 
   test.each([
@@ -275,7 +275,7 @@ describe("a file that is gone but that the server still names", () => {
 
 test("a file that was gone is where it is declared once it is back", async () => {
   const path = join(fixture.shared, "back.py");
-  const { ask, server, linked } = await openStandIn(answers([location(path)]));
+  const { ask, server, added } = await openStandIn(answers([location(path)]));
   const bringBack = async () => {
     await expect
       .poll(async () => (await asksOf(server)).length, SYSTEM_WAIT)
@@ -283,7 +283,7 @@ test("a file that was gone is where it is declared once it is back", async () =>
     await writeFile(path, "class Client: ...\n");
   };
   const [found] = await Promise.all([ask(), bringBack()]);
-  expect(found).toEqual([own(linked, "back.py")]);
+  expect(found).toEqual([own(added, "back.py")]);
   const received = await server.received();
   const opened = received.findIndex(
     ({ method, params }) =>
@@ -322,7 +322,11 @@ test("a file that is gone is asked for again after the app was blocked", async (
 describe("a copy that can't be matched in time or at all", () => {
   test.each([
     ["fails", { errors: { [SYMBOLS]: "no symbols" } }, "no symbols"],
-    ["is slow", { neverAnswers: SYMBOLS }, "within 0.5 s"],
+    [
+      "is slow",
+      { neverAnswers: SYMBOLS },
+      "The source in the workspace wasn't found within 0.5 s, so this is the installed copy.",
+    ],
   ])("opens itself and says why when the server %s", async (_, plan, why) => {
     const { ask, repository } = await openStandIn(
       [{ ...plan, answers: { [DEFINITION]: [location(copy)] } }],
@@ -359,11 +363,13 @@ test("a definition that doesn't come is an error once the time is over", async (
   await expect(ask()).rejects.toThrow("0.3 s");
 });
 
-test("a repository that is unlinked while a jump waits ends it", async () => {
+test("a repository that is removed while a jump waits ends it", async () => {
   const { ask, store, servers, server, repository } = await openStandIn([
     { neverAnswers: DEFINITION },
   ]);
-  const waiting = expect(ask()).rejects.toThrow("unlinked or located");
+  const waiting = expect(ask()).rejects.toThrow(
+    "removed from the workspace or located",
+  );
   await vi.waitFor(
     async () =>
       expect(
@@ -371,7 +377,7 @@ test("a repository that is unlinked while a jump waits ends it", async () => {
       ).toBe(true),
     SYSTEM_WAIT,
   );
-  await store.unlink(repository);
+  await store.drop(repository);
   servers.forget(repository);
   await waiting;
 });

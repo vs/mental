@@ -160,7 +160,7 @@ function searchNames(
   };
 }
 
-/** The query, and what is known of it in the repositories still linked. */
+/** The query, and what is known of it in the repositories still in the workspace. */
 function useNames(host: Host, what: What, workspace: Workspace | undefined) {
   const [query, setQuery] = useState("");
   const [again, setAgain] = useState(0);
@@ -294,10 +294,10 @@ function whyNotAsked(workspace: Workspace | undefined): string {
   if (!workspace) return "No workspace is open, so there is nothing to search.";
   return workspace.repositories.length > 0
     ? "Type a part of a symbol's name."
-    : "No folder is linked, so there is nothing to search.";
+    : "The workspace has no folder, so there is nothing to search.";
 }
 
-type Missing = Heard["problems"][number] & { linked: Repository };
+type Missing = Heard["problems"][number] & { holder: Repository };
 
 /** What the user did about a problem, and the newest of it that was refused. */
 function useSolving(props: {
@@ -321,7 +321,7 @@ function useSolving(props: {
 
   return {
     refused,
-    trust: (problem: Missing) => solve(problem, onTrust(problem.linked)),
+    trust: (problem: Missing) => solve(problem, onTrust(problem.holder)),
     /** The new search waits for the server that starts. */
     restart(problem: Missing, { repository, language }: ServerStatus) {
       const server = { repository, language };
@@ -346,10 +346,10 @@ function Missed(props: {
   const { refusal, problems } = heard;
   const { refused, trust, restart } = useSolving({ host, onTrust, onAgain });
   // In the order of the repositories.
-  const missing = repositories.flatMap((linked) =>
+  const missing = repositories.flatMap((holder) =>
     problems
-      .filter(({ repository }) => repository === linked.id)
-      .map((problem) => ({ ...problem, linked })),
+      .filter(({ repository }) => repository === holder.id)
+      .map((problem) => ({ ...problem, holder })),
   );
   const isUnsolved = missing.some(
     ({ repository }) => repository === refused?.repository,

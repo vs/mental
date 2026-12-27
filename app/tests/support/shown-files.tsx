@@ -64,6 +64,6 @@ export async function listAgainWithProblem(
 ) {
   const message = "A folder is silent.";
   problems.push({ category: "unavailable", message });
-  host.tell("workspace.changed", { unlinked: [], located: [] });
+  host.tell("workspace.changed", { dropped: [], located: [] });
   await expect.element(page.getByText(message)).toBeVisible();
 }

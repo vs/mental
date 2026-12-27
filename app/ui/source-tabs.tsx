@@ -96,7 +96,7 @@ function pathFrom(repository: Repository, { path }: OpenFile): string {
   return inside ? path.slice(repository.path.length + 1) : path;
 }
 
-/** A tab is closed when its repository is unlinked, so there is always one. */
+/** A tab is closed when its repository is removed, so there is always one. */
 function repositoryOf(file: OpenFile, repositories: Repository[]): Repository {
   return repositories.find(({ id }) => id === file.repository) as Repository;
 }

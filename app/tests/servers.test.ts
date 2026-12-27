@@ -25,13 +25,13 @@ import { launchRustAnalyzer, launchTy } from "../desktop/servers/launch.ts";
 import type { Question } from "../desktop/servers/messages.ts";
 import { ServerPool } from "../desktop/servers/pool.ts";
 import { toolPath } from "../desktop/tools.ts";
-import type { LinkedRepository } from "../desktop/trust.ts";
+import type { WorkspaceRepository } from "../desktop/trust.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import type { Payload, ServerState, ServerStatus } from "../host/contract.ts";
 import { tools } from "../scripts/tools.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
-import { answerOf, linkedAt, standInServer } from "./support/servers.ts";
+import { answerOf, repositoryAt, standInServer } from "./support/servers.ts";
 import { expectEnded, standIn } from "./support/stand-in.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
 
@@ -62,10 +62,10 @@ async function everyFile(folder: string): Promise<string[]> {
 }
 
 /** Asks about the repository, and about its workspace where that's asked for. */
-async function linked(path: string, windows: Partial<Windows> = {}) {
+async function added(path: string, windows: Partial<Windows> = {}) {
   const store = new WorkspaceStore(join(fixture.root, "data"));
   const { id: workspace } = await store.create("Tools");
-  const { id: repository } = await store.link(workspace, path);
+  const { id: repository } = await store.add(workspace, path);
   const { handlers, stop } = desktopHandlers(store, standInWindows(windows));
   onTestFinished(stop);
   return (name: string, params = {}) =>
@@ -189,7 +189,7 @@ async function askServer(repository: string) {
   const { pool, problem } = realServers();
   const reply = await answerOf(
     pool,
-    linkedAt(repository, true),
+    repositoryAt(repository, true),
     "rust",
     greeting,
   );
@@ -213,7 +213,7 @@ test("F15 runs no repository code", async () => {
   // Cargo keeps what it learns of the compiler in a `target` that is there.
   await mkdir(join(tool, "target"));
   const before = await everyFile(tool);
-  const ask = await linked(tool);
+  const ask = await added(tool);
 
   expect(await ask("files.list")).toMatchObject({
     value: expect.arrayContaining(["src/main.rs"]),
@@ -318,7 +318,7 @@ test("ty runs nothing of a repository that isn't trusted", async () => {
   const before = await everyFile(svcLive);
   const { pool } = realServers();
   expect(
-    await answerOf(pool, linkedAt(svcLive), "python", symbols),
+    await answerOf(pool, repositoryAt(svcLive), "python", symbols),
   ).toMatchObject({
     ok: true,
   });
@@ -364,9 +364,9 @@ test("ty finds what a member of a uv workspace uses, whatever environment is act
     );
     const main = join(member, "main.py");
     await writeFile(main, "from alib import Alpha\n");
-    const linkedMember = { ...linkedAt(member), id: name };
+    const memberRepository = { ...repositoryAt(member), id: name };
     expect(
-      await answerOf(pool, linkedMember, "python", {
+      await answerOf(pool, memberRepository, "python", {
         method: "textDocument/definition",
         params: {
           textDocument: { uri: pathToFileURL(main).href },
@@ -390,7 +390,7 @@ test("no server is kept once the main window closes", async () => {
   const closed: (() => void)[] = [];
   const keep = vi.spyOn(ServerPool.prototype, "keep");
   onTestFinished(() => keep.mockRestore());
-  const ask = await linked(fixture.shared, {
+  const ask = await added(fixture.shared, {
     onMainClosed: (listener) => closed.push(listener),
   });
   await ask("servers.keep", { servers: [] });
@@ -400,7 +400,7 @@ test("no server is kept once the main window closes", async () => {
 });
 
 /** Has ty end once, then twice, and gives a pool where it has failed. */
-async function endsTwice(live: LinkedRepository) {
+async function endsTwice(live: WorkspaceRepository) {
   const exits = { exitsOn: symbols.method, stderr: "It broke.\n" };
   const answers = { answers: { [symbols.method]: ["found"] } };
   const ty = await standInServer(join(fixture.root, "ty"), [
@@ -412,7 +412,7 @@ async function endsTwice(live: LinkedRepository) {
   ]);
   const told = teller();
   const launchers = {
-    python: (repository: LinkedRepository, signal: AbortSignal) =>
+    python: (repository: WorkspaceRepository, signal: AbortSignal) =>
       launchTy(ty.program, join(fixture.root, "caches"), repository, signal),
     rust: () => Promise.reject(new Error("No Rust here.")),
   };
@@ -469,8 +469,8 @@ test("F12 survives servers", async () => {
   const { svcLive, tool, root } = fixture;
   const store = new WorkspaceStore(join(root, "data"));
   const { id: workspace } = await store.create("Tools");
-  const python = (await store.link(workspace, svcLive)).id;
-  const rust = (await store.link(workspace, tool)).id;
+  const python = (await store.add(workspace, svcLive)).id;
+  const rust = (await store.add(workspace, tool)).id;
   await store.trust(rust, tool);
   const live = await store.withRepository(python, (found) => found);
   const { request, until, pick } = appOn(store);
@@ -520,13 +520,13 @@ test("F12 survives servers", async () => {
 });
 
 test.each([
-  ["its repository is unlinked", "workspace.unlink"],
+  ["its repository is removed", "workspace.drop"],
   ["the app stops", null],
 ])("a server ends for good when %s", async (_, name) => {
   const { tool, root } = fixture;
   const store = new WorkspaceStore(join(root, "data"));
   const { id: workspace } = await store.create("Tools");
-  const { id: repository } = await store.link(workspace, tool);
+  const { id: repository } = await store.add(workspace, tool);
   await store.trust(repository, tool);
   const { request, until, pick, stop } = appOn(store);
   const ready = { statuses: [{ health: "ok", quiescent: true }] };
@@ -576,7 +576,7 @@ test.each([
     vi.stubEnv("RUSTUP_DIST_SERVER", "http://127.0.0.1:9");
     vi.stubEnv("RUSTUP_TOOLCHAIN", "stable");
     await writeFile(join(tool, file), text);
-    const ask = await linked(tool);
+    const ask = await added(tool);
     await ask("workspace.trust", { path: tool });
     const before = await everyFile(tool);
     expect(await ask("libraries.list")).toEqual(
@@ -592,13 +592,13 @@ test.each([
 );
 
 test.each([
-  ["is unlinked", "workspace.unlink"],
+  ["is removed", "workspace.drop"],
   ["is located elsewhere", "workspace.locate"],
   ["goes with its workspace", "workspace.remove"],
 ])("what runs in a repository ends when it %s", async (_, request) => {
   const { tool, base } = fixture;
   const marker = await nameOwnCompiler(tool, "sleep 60");
-  const ask = await linked(tool, { pickFolder: async () => base });
+  const ask = await added(tool, { pickFolder: async () => base });
   await ask("workspace.trust", { path: tool });
   const listing = ask("libraries.list");
   const pid = await vi.waitFor(async () => {

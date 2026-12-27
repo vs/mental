@@ -39,7 +39,9 @@ const menu = page.getByRole("menu", { name: "Workspaces" });
 const item = (name: string) =>
   page.getByRole("menuitemradio", { name: new RegExp(`^${name}\\b`) });
 const manage = page.getByRole("menuitem", { name: "Manage workspaces…" });
-const mark = button("svc-live is missing: locate or unlink it");
+const mark = button(
+  "svc-live is missing: locate it or remove it from the workspace",
+);
 
 function showApp(found: Workspace[], changed: Partial<LiveAnswers> = {}) {
   const host = recordedHost({
@@ -60,11 +62,13 @@ test("F14 shows the workspace in a plain browser", async () => {
   await expect.element(button("Workspace: Services")).toBeVisible();
   await expect.element(mark).toBeVisible();
   await expect
-    .element(button("shared is missing: locate or unlink it"))
+    .element(
+      button("shared is missing: locate it or remove it from the workspace"),
+    )
     .not.toBeInTheDocument();
 });
 
-test("the main window can't create, link, locate or unlink", async () => {
+test("the main window can't create a workspace, or add, locate or remove a folder", async () => {
   showApp([services]);
   await expect.element(mark).toBeVisible();
   const names = page
@@ -80,7 +84,7 @@ test("the main window can't create, link, locate or unlink", async () => {
     "Show all commands",
     "shared",
     "Build the model of shared",
-    "svc-live is missing: locate or unlink it",
+    "svc-live is missing: locate it or remove it from the workspace",
     "Workspace: Services",
   ]);
 });
@@ -232,7 +236,7 @@ test("a change made in Manage Workspaces is shown without a restart", async () =
   const { tell } = showApp(found);
   await expect.element(button("Workspace: Services")).toBeVisible();
   found[0] = { ...services, name: "Reports" };
-  tell("workspace.changed", { unlinked: [], located: [] });
+  tell("workspace.changed", { dropped: [], located: [] });
   await expect.element(button("Workspace: Reports")).toBeVisible();
 });
 
@@ -320,7 +324,11 @@ test("repositories of the same name are called by their paths", async () => {
   const whole = button(path);
   await expect.element(button("/code/shared")).toBeVisible();
   await expect
-    .element(button("/gone/shared is missing: locate or unlink it"))
+    .element(
+      button(
+        "/gone/shared is missing: locate it or remove it from the workspace",
+      ),
+    )
     .toBeVisible();
   await whole.click();
   const links = page.getByRole("list", { name: `Links of ${path}` });

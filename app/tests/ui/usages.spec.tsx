@@ -38,7 +38,7 @@ const other: Repository = {
   id: "6f0f2f0e-55a5-4c0e-9a55-0f7e35a1c008",
   path: "/other/shared",
 };
-const linked = { ...services, repositories: [shared, copying] };
+const filled = { ...services, repositories: [shared, copying] };
 
 beforeEach(() => page.viewport(1280, 800));
 
@@ -97,7 +97,7 @@ const tellFinished = (
 const asking = (
   value: Partial<Result<"usages.find">>,
 ): Partial<LiveAnswers> => ({
-  "workspace.list": () => workspaceList([linked]),
+  "workspace.list": () => workspaceList([filled]),
   "usages.find": () => ({
     ok: true,
     value: {
@@ -336,7 +336,7 @@ test("names each repository that couldn't be searched, and why", async () => {
           message: "svc-copy has no environment.",
           command: "uv sync --locked",
         },
-        { repository: other.id, message: "Not linked.", command: null },
+        { repository: other.id, message: "Not added.", command: null },
       ],
     }),
   );
@@ -359,7 +359,7 @@ test("names each repository that couldn't be searched, and why", async () => {
       panel.getByText("The list is full: 1,200 more usages aren't in it."),
     )
     .toBeVisible();
-  await expect.element(panel.getByText("Not linked.")).not.toBeInTheDocument();
+  await expect.element(panel.getByText("Not added.")).not.toBeInTheDocument();
   await expect.element(status).toHaveTextContent("1 usage in 1 repository.");
   await again.click();
   await expect.poll(() => searches(host)).toHaveLength(2);
@@ -437,7 +437,7 @@ test("opens the usage that is pressed, and closes by its button", async () => {
 });
 
 test("closes when another workspace is opened", async () => {
-  const host = await search({ ...asking({}), ...switchable([linked, tools]) });
+  const host = await search({ ...asking({}), ...switchable([filled, tools]) });
   tellFound(host, usage(1));
   await button("Workspace: Services").click();
   await page.getByRole("menuitemradio", { name: /^Tools/ }).click();
@@ -445,7 +445,7 @@ test("closes when another workspace is opened", async () => {
   expect(cancelled(host)).toEqual([newest(host).search]);
 });
 
-test("drops what is in a repository that is unlinked", async () => {
+test("drops what is in a repository that is removed", async () => {
   let repositories = [shared, copying];
   const host = await search({
     ...asking({}),
@@ -457,7 +457,7 @@ test("drops what is in a repository that is unlinked", async () => {
   await expect.element(options).toHaveLength(2);
   await expect.element(isFull).toBeVisible();
   repositories = [shared];
-  host.tell("workspace.changed", { unlinked: [copying.id], located: [] });
+  host.tell("workspace.changed", { dropped: [copying.id], located: [] });
   await expect.element(options).toHaveLength(1);
   await expect.element(isFull).not.toBeInTheDocument();
   await expect.element(status).toHaveTextContent("Still searching shared…");

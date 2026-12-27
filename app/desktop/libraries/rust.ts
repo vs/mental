@@ -6,7 +6,7 @@ import { innermost, isInside } from "../access.ts";
 import { asFailure, Failure } from "../failure.ts";
 import { absolutePath } from "../files/absolute-path.ts";
 import { LIST_LIMIT_MS, listFiles } from "../files/tree.ts";
-import { type LinkedRepository, runTrusted } from "../trust.ts";
+import { type WorkspaceRepository, runTrusted } from "../trust.ts";
 import { cargoMessage } from "./cargo-message.ts";
 import { foldersAroundHome, identityOf } from "./home.ts";
 import {
@@ -78,7 +78,7 @@ interface Source
 const lastSources = new Map<string, Source[]>();
 
 export async function rustLibraries(
-  repository: LinkedRepository,
+  repository: WorkspaceRepository,
   signal: AbortSignal,
 ): Promise<LanguageLibraries> {
   const { sources, unlisted, problems } = await sourcesOf(repository);
@@ -110,7 +110,7 @@ export async function rustLibraries(
  * written.
  */
 export async function rustLibraryFile(
-  repository: LinkedRepository,
+  repository: WorkspaceRepository,
   path: string,
 ): Promise<string | undefined> {
   if (!repository.languages.includes("rust") || !repository.trusted) {
@@ -131,7 +131,7 @@ export async function rustLibraryFile(
 
 /** Why a file that a library had can't be used: the libraries are others now. */
 export function notInLibraries(
-  repository: LinkedRepository,
+  repository: WorkspaceRepository,
   path: string,
 ): Failure {
   return new Failure({
@@ -146,7 +146,7 @@ export function notInLibraries(
  * is one that `rustLibraryFile` found.
  */
 export function rustCopy(
-  repository: LinkedRepository,
+  repository: WorkspaceRepository,
   path: string,
 ): InstalledCopy | null {
   const found = rustSource(repository, path);
@@ -166,7 +166,7 @@ export interface RustFile
  * newer list has replaced the one it was found in.
  */
 export function rustSource(
-  repository: LinkedRepository,
+  repository: WorkspaceRepository,
   path: string,
 ): RustFile | null {
   const sources = lastSources.get(keyOf(repository)) ?? [];
@@ -178,7 +178,7 @@ export function rustSource(
 
 /** The same file in each version of the library that the repository uses. */
 export async function rustInstalled(
-  repository: LinkedRepository,
+  repository: WorkspaceRepository,
   { name, standard, local, file }: Omit<RustFile, "version">,
 ): Promise<InstalledFile[]> {
   const { sources, problems } = await sourcesOf(repository);
@@ -197,12 +197,12 @@ export async function rustInstalled(
   return (await Promise.all(found)).flat();
 }
 
-function keyOf({ id, path }: LinkedRepository): string {
+function keyOf({ id, path }: WorkspaceRepository): string {
   return `${id} ${path}`;
 }
 
 /** Without a standard library, there is a problem beside the crates. */
-async function sourcesOf(repository: LinkedRepository): Promise<{
+async function sourcesOf(repository: WorkspaceRepository): Promise<{
   sources: Source[];
   unlisted: Unlisted;
   problems: Problem[];
@@ -244,7 +244,7 @@ async function libraryRoot(
   if (root === undefined) {
     throw new Failure({
       category: "validation",
-      message: `${folder} has no path without links, so the app can't tell what its files lead to. Name the library by the usual path of its folder.`,
+      message: `${folder} has no path without symbolic links, so the app can't tell what its files lead to. Name the library by the usual path of its folder.`,
     });
   }
   if (!aroundHome.has(identity)) return root;
@@ -256,7 +256,7 @@ async function libraryRoot(
 
 /** The packages Cargo uses from a folder there or near, and what they need. */
 export async function rustPackages(
-  repository: LinkedRepository,
+  repository: WorkspaceRepository,
 ): Promise<LanguagePackages> {
   const { packages, resolve } = await cargoMetadata(repository);
   const described = new Map(
@@ -281,7 +281,7 @@ export async function rustPackages(
 }
 
 /** What the packages in the repository's folder need, themselves left out. */
-async function cratesOf(repository: LinkedRepository): Promise<Source[]> {
+async function cratesOf(repository: WorkspaceRepository): Promise<Source[]> {
   const metadata = await cargoMetadata(repository);
   const { packages, workspace_members, resolve } = metadata;
   const folders = new Map(
@@ -313,7 +313,7 @@ async function cratesOf(repository: LinkedRepository): Promise<Source[]> {
 
 /** Neither downloads anything nor changes a file of the repository. */
 export async function cargoMetadata(
-  repository: LinkedRepository,
+  repository: WorkspaceRepository,
   timeoutMs = CARGO_LIMIT_MS,
 ): Promise<CargoMetadata> {
   const { code, stdout, stderr } = await runTrusted(
@@ -389,7 +389,7 @@ async function whyCargoFailed(
 }
 
 async function standardLibraryOf(
-  repository: LinkedRepository,
+  repository: WorkspaceRepository,
 ): Promise<Source> {
   const { path } = repository;
   const [sysroot, version] = await Promise.all([
@@ -419,7 +419,7 @@ async function standardLibraryOf(
 }
 
 async function askRustc(
-  repository: LinkedRepository,
+  repository: WorkspaceRepository,
   args: string[],
   expected: RegExp,
 ): Promise<string> {

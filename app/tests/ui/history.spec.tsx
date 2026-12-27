@@ -430,7 +430,7 @@ test("a file that can't be read says so when back leads to it", async () => {
   await expectCursorAt(5);
 });
 
-test("places of a repository that is unlinked are left out", async () => {
+test("places of a repository that is removed are left out", async () => {
   let repositories = [shared, core];
   const { host } = await showJumps(
     {
@@ -451,7 +451,7 @@ test("places of a repository that is unlinked are left out", async () => {
   await userEvent.keyboard("{F12}");
   await expect.element(shownTab).toHaveAccessibleName("c.py");
   repositories = [shared];
-  host.tell("workspace.changed", { unlinked: [core.id], located: [] });
+  host.tell("workspace.changed", { dropped: [core.id], located: [] });
   await expect.element(button("core")).not.toBeInTheDocument();
   await goBack.click();
   await expect.element(shownTab).toHaveAccessibleName("a.py");
@@ -472,7 +472,7 @@ test("library files of a folder that was located are left out", async () => {
   await expectCursorAt(9);
   await userEvent.keyboard("{F12}");
   await expect.element(shownTab).toHaveAccessibleName("c.py");
-  host.tell("workspace.changed", { unlinked: [], located: [shared.id] });
+  host.tell("workspace.changed", { dropped: [], located: [shared.id] });
   await settle();
   await goBack.click();
   await expect.element(shownTab).toHaveAccessibleName("a.py");
@@ -1060,18 +1060,22 @@ const elsewhere = (line: number): Found => ({
   place: { ...placeIn("b.py", line), repository: core.id },
 });
 
-test("a declaration in a repository that was unlinked says so", async () => {
+test("a declaration in a repository that was removed says so", async () => {
   await showJumps({ "a.py:5": found(elsewhere(9)) });
   await open("a.py");
   await pressName(5);
   await expect
-    .element(alert.getByText(/^b.py is in a repository that this workspace/))
+    .element(
+      alert.getByText(
+        "b.py is in a repository that was removed from this workspace. Its files stay where they are: add it again in Manage Workspaces to open them.",
+      ),
+    )
     .toBeVisible();
   await expect.element(shownTab).toHaveAccessibleName("a.py");
   await isEnabled(goBack, false);
 });
 
-test("the list closes when one of its repositories is unlinked", async () => {
+test("the list closes when one of its repositories is removed", async () => {
   let repositories = [shared, core];
   const { host } = await showJumps(
     { "a.py:5": found(elsewhere(9), direct("c.py", 20), direct("d.py", 20)) },
@@ -1086,7 +1090,7 @@ test("the list closes when one of its repositories is unlinked", async () => {
   await expect.element(items.first()).toHaveFocus();
   expect(items.elements()).toHaveLength(3);
   repositories = [shared];
-  host.tell("workspace.changed", { unlinked: [core.id], located: [] });
+  host.tell("workspace.changed", { dropped: [core.id], located: [] });
   await expect.element(choices).not.toBeInTheDocument();
   await expect.element(source("a.py")).toHaveFocus();
   await pressName(5);

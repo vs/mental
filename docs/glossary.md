@@ -35,8 +35,8 @@
 | Level | One way to read a run: outcome, goal, activation or move, and in `mentaldbg` also effect. | |
 | Move | The actions that make one change to shared state, up to the write that stores it. | |
 | Session | The debugging state a person and a coding agent share: the open run, the position in it, the level and the breakpoints. | |
-| Workspace | In the app: a name and an ordered list of linked folders. | |
-| Repository | In the app: a linked folder. It is Python if its root has `pyproject.toml`, Rust if it has `Cargo.toml`, both if it has both, and plain files otherwise. | |
+| Workspace | In the app: a name and an ordered list of added folders. | |
+| Repository | In the app: an added folder. It is Python if its root has `pyproject.toml`, Rust if it has `Cargo.toml`, both if it has both, and plain files otherwise. | |
 | Library | A package a repository depends on, at the exact version installed for it. The language's standard library counts as one. | |
 | Trusted | Said of a Rust repository in which the user has allowed the app to run Cargo and `rust-analyzer`. | |
 | Language server | A program that answers questions about code, such as where a name is defined. The app runs `ty` for Python and `rust-analyzer` for Rust. | |

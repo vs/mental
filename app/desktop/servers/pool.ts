@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import type { Language, Payload, ServerState } from "../../host/contract.ts";
 import { asFailure, Failure } from "../failure.ts";
-import { type LinkedRepository, requireTrust } from "../trust.ts";
+import { type WorkspaceRepository, requireTrust } from "../trust.ts";
 import { changesAt } from "./changes.ts";
 import { Crash, Gone, problemOf } from "./failures.ts";
 import type { Launched } from "./launch.ts";
@@ -13,7 +13,7 @@ type ServerKey = Pick<Statuses[number], "repository" | "language">;
 
 type Launchers = Record<
   Language,
-  (repository: LinkedRepository, signal: AbortSignal) => Promise<Launched>
+  (repository: WorkspaceRepository, signal: AbortSignal) => Promise<Launched>
 >;
 
 const NAMES = { python: "ty", rust: "rust-analyzer" } as const;
@@ -40,7 +40,7 @@ interface Seat extends ServerKey {
   failure: Failure | null;
   server: Server | undefined;
   /** What the server was started for last. */
-  startedFor: LinkedRepository | undefined;
+  startedFor: WorkspaceRepository | undefined;
   crashedAt: number | undefined;
   /** How many questions and restarts wait for it. */
   waiting: number;
@@ -50,7 +50,7 @@ interface Seat extends ServerKey {
 }
 
 /**
- * The language servers of all linked repositories. One starts when it is first
+ * The language servers of all added repositories. One starts when it is first
  * needed, and ends when it wasn't for `idleMs`. If it ends by itself, it starts
  * again once; it fails if that was already so less than `idleMs` ago. While more
  * than `mostRunning` of a language run, those that nobody needs make room.
@@ -77,11 +77,11 @@ export class ServerPool {
   /**
    * Talks with the server of a repository, which starts first if it doesn't run.
    * If it ends meanwhile, `talk` begins again with the next one. Call it between
-   * two changes of the workspaces, so that an unlink ends what it starts. Once
+   * two changes of the workspaces, so that a removal ends what it starts. Once
    * the signal is aborted, it throws its reason, and the server is told to stop.
    */
   async converse<T>(
-    repository: LinkedRepository,
+    repository: WorkspaceRepository,
     language: Language,
     talk: (conversation: Conversation) => Promise<T>,
     signal = new AbortController().signal,
@@ -104,7 +104,7 @@ export class ServerPool {
    * Those that can be asked now without ending another's server: the ones that
    * run, a ready one first, and as many more as there is room for.
    */
-  withRoom<T extends Pick<LinkedRepository, "id">>(
+  withRoom<T extends Pick<WorkspaceRepository, "id">>(
     language: Language,
     repositories: T[],
   ): T[] {
@@ -136,7 +136,7 @@ export class ServerPool {
 
   /** Starts it anew, unless it is starting. Settles once it is ready or failed. */
   async restart(
-    repository: LinkedRepository,
+    repository: WorkspaceRepository,
     language: Language,
   ): Promise<void> {
     const seat = this.#seat({ repository: repository.id, language });
@@ -151,7 +151,7 @@ export class ServerPool {
     for (const seat of this.#seats.values()) {
       if (seat.language !== language || seat.state !== "failed") continue;
       this.#clear(seat);
-      this.#start(seat, seat.startedFor as LinkedRepository);
+      this.#start(seat, seat.startedFor as WorkspaceRepository);
       this.#restIfIdle(seat);
     }
   }
@@ -167,14 +167,14 @@ export class ServerPool {
   }
 
   /** Starts a server that is kept and doesn't run, but not one that failed. */
-  startKept(repository: LinkedRepository, language: Language): void {
+  startKept(repository: WorkspaceRepository, language: Language): void {
     const key = { repository: repository.id, language };
     if (!this.#kept.has(keyOf(key))) return;
     const seat = this.#seat(key);
     if (seat.state === "stopped") this.#running(seat, repository);
   }
 
-  /** Ends the servers of a repository that is unlinked or located. */
+  /** Ends the servers of a repository that is removed or located. */
   forget(repository: string): void {
     for (const [key, seat] of this.#seats) {
       if (seat.repository !== repository) continue;
@@ -260,11 +260,11 @@ export class ServerPool {
     return this.#seats.get(keyOf(seat)) !== seat;
   }
 
-  #running(seat: Seat, repository: LinkedRepository): Server {
+  #running(seat: Seat, repository: WorkspaceRepository): Server {
     if (this.#isForgotten(seat)) {
       throw new Failure({
         category: "unavailable",
-        message: `${NAMES[seat.language]} was ended in ${repository.path}, which was unlinked or located, or the app quits. Open the file again.`,
+        message: `${NAMES[seat.language]} was ended in ${repository.path}, which was removed from the workspace or located somewhere else, or the app quits. Open the file again.`,
       });
     }
     if (seat.failure) throw seat.failure;
@@ -273,7 +273,7 @@ export class ServerPool {
     return this.#start(seat, repository);
   }
 
-  #start(seat: Seat, repository: LinkedRepository): Server {
+  #start(seat: Seat, repository: WorkspaceRepository): Server {
     this.#makeRoom(seat.language);
     const server = new Server(
       NAMES[seat.language],
@@ -296,7 +296,7 @@ export class ServerPool {
     return server;
   }
 
-  #ended(seat: Seat, repository: LinkedRepository, failure: Failure): void {
+  #ended(seat: Seat, repository: WorkspaceRepository, failure: Failure): void {
     seat.server = undefined;
     if (failure instanceof Crash) {
       const now = performance.now();

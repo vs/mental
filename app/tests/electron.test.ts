@@ -41,15 +41,15 @@ async function openServices() {
   return { fixture, dataFolder, store, id };
 }
 
-async function launchWithBothLinked() {
+async function launchWithBothAdded() {
   const { fixture, dataFolder, store, id } = await openServices();
-  await store.link(id, fixture.shared);
-  await store.link(id, fixture.svcLive);
+  await store.add(id, fixture.shared);
+  await store.add(id, fixture.svcLive);
   return launchApp(dataFolder);
 }
 
-test("starts and shows the linked folders", async () => {
-  const app = await launchWithBothLinked();
+test("starts and shows the added folders", async () => {
+  const app = await launchWithBothAdded();
   const window = await app.firstWindow();
   const names = window.getByRole("listitem").locator(".repository-name");
   await names.last().waitFor();
@@ -155,7 +155,7 @@ function policyAndTitleAfterInlineScript() {
 
 test("the page lists and reads files and hears of changes through the bridge", async () => {
   const { fixture, dataFolder, store, id } = await openServices();
-  const { id: repository } = await store.link(id, fixture.shared);
+  const { id: repository } = await store.add(id, fixture.shared);
 
   const app = await launchApp(dataFolder);
   const page = await app.firstWindow();
@@ -202,10 +202,10 @@ test("the page lists and reads files and hears of changes through the bridge", a
   expect(layout, "the page's policy allows the source's styles").toBe("flex");
 });
 
-/** An app that shows the files of the only linked repository. */
+/** An app that shows the files of the only added repository. */
 async function launchWithShared() {
   const { fixture, dataFolder, store, id } = await openServices();
-  await store.link(id, fixture.shared);
+  await store.add(id, fixture.shared);
   const app = await launchApp(dataFolder);
   const page = await app.firstWindow();
   await page.getByRole("button", { name: "shared", exact: true }).click();
@@ -226,7 +226,7 @@ test("the built app runs its own ty for an open file, and ends it", async () => 
 });
 
 test("R10 follows source across repositories", async () => {
-  const app = await launchWithBothLinked();
+  const app = await launchWithBothAdded();
   const page = await app.firstWindow();
   await page.getByRole("button", { name: "svc-live", exact: true }).click();
   await page.getByRole("treeitem", { name: "main.py" }).click();
@@ -279,7 +279,7 @@ async function appWithMentalc(root: string) {
 
 test("leaves no process and a mark after quitting", async () => {
   const { fixture, dataFolder, store, id } = await openServices();
-  await store.link(id, fixture.shared);
+  await store.add(id, fixture.shared);
   const model = join(fixture.shared, ".mental/model");
   await mkdir(model, { recursive: true });
   await writeFile(join(model, "action.jsonl"), "{}\n");
@@ -386,8 +386,8 @@ function programsOf(app: ElectronApplication, command: string): string[] {
 
 test("Manage Workspaces is a second window", async () => {
   const { fixture, dataFolder, store, id } = await openServices();
-  await store.link(id, fixture.shared);
-  await store.link(id, fixture.svcLive);
+  await store.add(id, fixture.shared);
+  await store.add(id, fixture.svcLive);
   await rm(fixture.shared, { recursive: true });
   await rm(fixture.svcLive, { recursive: true });
 
@@ -395,7 +395,7 @@ test("Manage Workspaces is a second window", async () => {
   const main = await app.firstWindow();
   const mark = (name: string) =>
     main.getByRole("button", {
-      name: `${name} is missing: locate or unlink it`,
+      name: `${name} is missing: locate it or remove it from the workspace`,
     });
   const opened = app.waitForEvent("window");
   await mark("shared").click();
@@ -420,7 +420,10 @@ test("Manage Workspaces is a second window", async () => {
 
   const closed = main.waitForEvent("close");
   await manage.getByRole("button", { name: "Remove workspace" }).click();
-  await manage.getByRole("button", { name: "Remove", exact: true }).click();
+  await manage
+    .getByRole("dialog")
+    .getByRole("button", { name: "Remove workspace" })
+    .click();
   await closed;
   await manage.getByLabel("Name the workspace").waitFor();
 

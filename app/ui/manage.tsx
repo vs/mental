@@ -1,7 +1,7 @@
 import {
   FolderGit2,
+  FolderMinus,
   FolderPlus,
-  LinkBroken,
   Pencil,
   Plus,
   Trash,
@@ -29,7 +29,7 @@ import { useCommands } from "./use-commands.ts";
 import { folderCount } from "./wording.ts";
 import { Problems, useWorkspaces } from "./workspaces.tsx";
 
-/** Names workspaces, and links folders into them. */
+/** Names workspaces, and adds folders to them. */
 export function ManageWorkspaces({ host }: { host: Host }) {
   const managed = useManaged(host);
   const { found, named, busy, commands, choose } = managed;
@@ -145,15 +145,15 @@ const holderOf = (folder: string, found: Workspace[]) =>
 
 const requestsOf = ({ busy, ask }: ReturnType<typeof useWorkspaces>) => ({
   isBusy: busy,
-  onLink: (workspace: string) => ask("workspace.link", { workspace }),
+  onAddFolder: (workspace: string) => ask("workspace.add", { workspace }),
   onOpen: (workspace: string) => ask("workspace.open", { workspace }),
   onLocate: (repository: string) => ask("workspace.locate", { repository }),
-  onUnlink: (repository: string) => ask("workspace.unlink", { repository }),
+  onRemoveFolder: (repository: string) => ask("workspace.drop", { repository }),
 });
 
 type Managed = ReturnType<typeof useManaged>;
 
-/** The linked folder that the desktop part opens the page at. */
+/** The added folder that the desktop part opens the page at. */
 function useFolderInAddress() {
   const [folder, setFolder] = useState(folderInAddress);
   useEffect(() => {
@@ -232,8 +232,9 @@ function WorkspaceDetails(props: Details) {
         headingRef={heading}
         {...props}
       />
-      <p className="hint">
-        Your folders stay where they are. Nothing is written to them here.
+      <p id="folders-stay" className="hint">
+        Your folders stay where they are, also those you remove from the
+        workspace. Nothing here changes or deletes a file in them.
       </p>
       <ul aria-label="Folders" className="folders">
         {repositories.map((repository) => (
@@ -246,16 +247,16 @@ function WorkspaceDetails(props: Details) {
           />
         ))}
       </ul>
-      <div className="folder link-folder">
+      <div className="folder add-folder">
         <FolderPlus size={18} />
         <div className="folder-text">
-          <span className="folder-name">Link a folder</span>
+          <span className="folder-name">Add a folder</span>
           <small>A repository or any other directory</small>
         </div>
         <TextCommandButton
-          id="folder.link"
+          id="folder.add"
           className="folder-button"
-          aria-label="Choose a folder to link"
+          aria-label="Choose a folder to add"
         >
           Choose…
         </TextCommandButton>
@@ -339,17 +340,17 @@ function ConfirmRemoval(props: {
       aria-labelledby="removal"
       aria-describedby="removal-effect"
     >
-      <h2 id="removal">Remove {props.name}?</h2>
+      <h2 id="removal">Remove the workspace {props.name}?</h2>
       <p id="removal-effect">
         The app forgets this workspace. Its folders stay where they are, and no
-        file in them is changed.
+        file in them is changed or deleted.
       </p>
       <form method="dialog" onSubmit={submit}>
         <button type="button" onClick={() => props.dialogRef.current?.close()}>
           Cancel
         </button>
         <button type="submit" className="primary" aria-disabled={busy}>
-          Remove
+          Remove workspace
         </button>
       </form>
     </dialog>
@@ -395,8 +396,12 @@ function Folder(props: {
           Locate…
         </TextCommandButton>
       )}
-      <CommandButton id={`folder.unlink:${id}`} label={`Unlink ${called}`}>
-        <LinkBroken size={18} />
+      <CommandButton
+        id={`folder.remove:${id}`}
+        label={`Remove ${called} from the workspace`}
+        describedBy="folders-stay"
+      >
+        <FolderMinus size={18} />
       </CommandButton>
     </li>
   );

@@ -24,7 +24,7 @@ import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
 import { assertOnDisk } from "./support/on-disk.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
-import { stayingLinked } from "./support/staying-linked.ts";
+import { unchangingRepository } from "./support/unchanging-repository.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
@@ -58,7 +58,7 @@ function repositoryAt(path: string): Repository {
 
 const asking = new AbortController().signal;
 const libraries = (path = folder) =>
-  librariesOf(stayingLinked(repositoryAt(path)), asking);
+  librariesOf(unchangingRepository(repositoryAt(path)), asking);
 const problem = async () => (await libraries()).problems[0];
 
 async function put(path: string, text: string): Promise<void> {
@@ -99,7 +99,7 @@ const indirect = ({ found }: Libraries) =>
 async function opened(path: string, limitMs?: number) {
   const store = new WorkspaceStore(join(fixture.root, "data"));
   const { id } = await store.create("Services");
-  const { id: repository } = await store.link(id, path);
+  const { id: repository } = await store.add(id, path);
   const { handlers, stop } = desktopHandlers(
     store,
     standInWindows({ pickFolder: async () => fixture.svcCopy }),
@@ -116,7 +116,7 @@ const refused = {
   ok: false,
   error: {
     category: "validation",
-    message: expect.stringContaining("outside the linked repositories"),
+    message: expect.stringContaining("outside the workspace's repositories"),
   },
 };
 
@@ -124,7 +124,7 @@ const unavailable = (repository: string, file: string) => ({
   ok: false,
   error: {
     category: "unavailable",
-    message: `${file} isn't in a linked repository, and ${repository} has no working Python environment that lists it. Run uv sync there.`,
+    message: `${file} isn't in a repository of the workspace, and ${repository} has no working Python environment that lists it. Run uv sync there.`,
   },
 });
 
@@ -1016,7 +1016,7 @@ test("a library that can't be read stands beside what uv would mend", async () =
 
 test("a repository without a pyproject.toml has no libraries", async () => {
   const repository = { ...repositoryAt(folder), languages: [] };
-  expect(await librariesOf(stayingLinked(repository), asking)).toEqual({
+  expect(await librariesOf(unchangingRepository(repository), asking)).toEqual({
     found: [],
     problems: [],
   });
@@ -1257,7 +1257,7 @@ test("a library's file that links to uv's cache opens", async () => {
   }
 });
 
-test("a repository's libraries go with it when it's unlinked or located", async () => {
+test("a repository's libraries go with it when it's removed or located", async () => {
   await rm(join(fixture.svcCopy, ".venv"), { recursive: true });
   const os = join(fixture.root, "python/lib/python3.13/os.py");
   const { ask, read } = await opened(folder);
@@ -1266,7 +1266,7 @@ test("a repository's libraries go with it when it's unlinked or located", async 
   expect(await read(os)).toEqual(unavailable(fixture.svcCopy, os));
   await rename(join(folder, ".venv"), join(fixture.svcCopy, ".venv"));
   expect(await read(os)).toMatchObject({ ok: true });
-  await ask("workspace.unlink", {});
+  await ask("workspace.drop", {});
   expect(await read(os)).toMatchObject({
     ok: false,
     error: { category: "not-found" },

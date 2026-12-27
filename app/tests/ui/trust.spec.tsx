@@ -165,7 +165,7 @@ test("a trust stored after its request was given up shows the libraries", async 
   await trust.click();
   await expect.element(page.getByText(message)).toBeVisible();
   trusted = true;
-  host.tell("workspace.changed", { unlinked: [], located: [] });
+  host.tell("workspace.changed", { dropped: [], located: [] });
   await expect.element(row("serde 1.0.0")).toBeVisible();
   await expect.element(trust).not.toBeInTheDocument();
 });

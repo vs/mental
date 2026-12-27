@@ -163,7 +163,7 @@ async function lossOf(
 function gone(path: string, reason: string): Failure {
   return new Failure({
     category: "not-found",
-    message: `The app no longer follows ${path}: ${reason}. Open the repository again, or locate or unlink it.`,
+    message: `The app no longer follows ${path}: ${reason}. Open the repository again, locate it, or remove it from the workspace.`,
   });
 }
 

@@ -206,7 +206,7 @@ async function namedIn(
   };
 }
 
-/** The app with these folders linked in one workspace, and trusted. */
+/** The app with these folders added to one workspace, and trusted. */
 async function openApp(
   folders: string[],
   isTrusted = true,
@@ -219,7 +219,7 @@ async function openApp(
   const { id: workspace } = await store.create("Tools");
   const ids = new Map<string, string>();
   for (const folder of folders) {
-    const { id } = await store.link(workspace, folder);
+    const { id } = await store.add(workspace, folder);
     if (isTrusted) await store.trust(id, folder);
     ids.set(folder, id);
   }
@@ -322,7 +322,7 @@ const usagesInCopy = [
   "svc-copy main.py:2:9 client = [Client]() (matched by name)",
 ];
 
-/** Every repository is linked, with no file open and no server running. */
+/** Every repository is added, with no file open and no server running. */
 async function openAll() {
   const { shared, svcLive, svcCopy, base, tool } = fixture;
   const app = await openApp([shared, svcLive, svcCopy, base, tool]);
@@ -369,9 +369,9 @@ type App = Awaited<ReturnType<typeof openApp>>;
 
 test.each<[string, (app: App) => unknown]>([
   [
-    "a repository is unlinked",
+    "a repository is removed",
     ({ ask, idOf }) =>
-      ask("workspace.unlink", { repository: idOf(fixture.base) }),
+      ask("workspace.drop", { repository: idOf(fixture.base) }),
   ],
   [
     "another workspace is switched to",
@@ -989,8 +989,13 @@ test.each([
 
 describe("a place the page can't mean", () => {
   test.each([
-    ["../shared/pyproject.toml", 0, 0, ["validation", "is outside the linked"]],
-    ["/etc/hosts", 0, 0, ["validation", "is outside the linked"]],
+    [
+      "../shared/pyproject.toml",
+      0,
+      0,
+      ["validation", "is outside the workspace's"],
+    ],
+    ["/etc/hosts", 0, 0, ["validation", "is outside the workspace's"]],
     ["gone.py", 0, 0, ["not-found", "gone.py is gone"]],
     ["large.py", 0, 0, ["validation", "is too large"]],
     ["bytes.py", 0, 0, ["validation", "isn't text"]],
@@ -1179,8 +1184,8 @@ test("a standard library whose crates aren't downloaded says what downloads them
   });
 });
 
-describe("a registry's copy of a linked crate", () => {
-  test("opens the linked one", async () => {
+describe("a registry's copy of an added crate", () => {
+  test("opens the added one", async () => {
     const { base, tool } = fixture;
     const copy = await installBase();
     const lib = join(base, "src/lib.rs");
@@ -1196,7 +1201,7 @@ describe("a registry's copy of a linked crate", () => {
     );
   });
 
-  test("opens itself when the crate of its name isn't linked", async () => {
+  test("opens itself when the crate of its name isn't added", async () => {
     const { root, tool } = fixture;
     const other = join(root, "other");
     await cp(tool, other, { recursive: true });
@@ -1208,13 +1213,13 @@ describe("a registry's copy of a linked crate", () => {
     );
   });
 
-  test("opens itself, without Cargo, if the linked one isn't trusted", async () => {
+  test("opens itself, without Cargo, if the added one isn't trusted", async () => {
     const { base, tool } = fixture;
     const copy = await installBase();
     // Cargo would fail in it, and the jump say so.
     await writeFile(join(base, "Cargo.toml"), "[package\n");
     const app = await openApp([tool]);
-    await app.store.link(app.workspace, base);
+    await app.store.add(app.workspace, base);
     const lib = join(copy, "src/lib.rs");
     expect(await app.jump(tool, "src/main.rs", "greet;")).toEqual(
       found(direct(await app.at(tool, lib, "greet("))),
@@ -1246,10 +1251,10 @@ async function openBothLanguages() {
   return openApp([base, tool]);
 }
 
-/** The module of the copy and of the linked repository, and what uses it. */
+/** The module of the copy and of the added repository, and what uses it. */
 async function copied(
   copy: string,
-  linked: string,
+  added: string,
   use: string,
   module = "src/shared/client.py",
 ) {
@@ -1257,13 +1262,13 @@ async function copied(
   const inCopy = join(svcCopy, PACKAGES, "shared/client.py");
   await writeFile(inCopy, copy);
   await rm(join(shared, "src"), { recursive: true });
-  await write(join(shared, module), linked);
+  await write(join(shared, module), added);
   await write(join(svcCopy, "use.py"), use);
   const app = await openApp([shared, svcCopy]);
   return {
     app,
     inCopy: (text: string) => app.at(svcCopy, inCopy, text),
-    inLinked: (text: string) => app.at(shared, module, text),
+    inAdded: (text: string) => app.at(shared, module, text),
     jump: (text: string) => app.jump(svcCopy, "use.py", text),
   };
 }
@@ -1277,13 +1282,13 @@ describe("a declaration in an installed copy", () => {
     ["shared/client.py"],
     ["src/shared/client/__init__.py"],
   ])("opens the method of the same class in %s", async (module) => {
-    const { jump, inCopy, inLinked } = await copied(
+    const { jump, inCopy, inAdded } = await copied(
       METHOD,
       `def fetch(): ...\n\n\n${METHOD}`,
       USES_METHOD,
       module,
     );
-    const place = await inLinked("fetch(self)");
+    const place = await inAdded("fetch(self)");
     expect(await jump("fetch()")).toEqual(
       found(matched(place, await inCopy("fetch"))),
     );
@@ -1297,14 +1302,9 @@ describe("a declaration in an installed copy", () => {
     ],
     ["the module", METHOD, "src/shared/other.py"],
   ])(
-    "opens the copy without %s in the linked repository",
-    async (_, linked, module) => {
-      const { jump, inCopy } = await copied(
-        METHOD,
-        linked,
-        USES_METHOD,
-        module,
-      );
+    "opens the copy without %s in the added repository",
+    async (_, added, module) => {
+      const { jump, inCopy } = await copied(METHOD, added, USES_METHOD, module);
       expect(await jump("fetch()")).toEqual(
         found(direct(await inCopy("fetch"))),
       );
@@ -1314,19 +1314,19 @@ describe("a declaration in an installed copy", () => {
 
 describe("in an installed copy", () => {
   test("opens the module for a module", async () => {
-    const { jump, inCopy, inLinked } = await copied(
+    const { jump, inCopy, inAdded } = await copied(
       METHOD,
       `# Newer.\n${METHOD}`,
       "import shared.client\n",
     );
     expect(await jump("client")).toEqual(
-      found(matched(await inLinked("# Newer"), await inCopy("class"))),
+      found(matched(await inAdded("# Newer"), await inCopy("class"))),
     );
   });
 
   test("opens the declaration behind a name that `__init__.py` gives again", async () => {
     const { shared, svcCopy } = fixture;
-    const { jump, inCopy, inLinked } = await copied(
+    const { jump, inCopy, inAdded } = await copied(
       METHOD,
       `# Newer.\n${METHOD}`,
       "from shared import Client\n",
@@ -1335,25 +1335,25 @@ describe("in an installed copy", () => {
     await write(join(svcCopy, PACKAGES, "shared/__init__.py"), again);
     await write(join(shared, "src/shared/__init__.py"), again);
     expect(await jump("Client")).toEqual(
-      found(matched(await inLinked("Client:"), await inCopy("Client:"))),
+      found(matched(await inAdded("Client:"), await inCopy("Client:"))),
     );
   });
 
   test("is one place for overloads, and is found inside a function", async () => {
     const text =
       "from typing import overload\n@overload\ndef get(a: int) -> int: ...\n@overload\ndef get(a: str) -> str: ...\ndef get(a): return a\ndef outer():\n    def inner(): ...\n    inner()\n";
-    const { app, jump, inCopy, inLinked } = await copied(
+    const { app, jump, inCopy, inAdded } = await copied(
       text,
       `# Newer.\n${text}`,
       "from shared.client import get\nget\n",
     );
     const reply = await jump("get\n");
     expect(reply).toMatchObject({
-      value: [{ place: await inLinked("get(a: int)") }],
+      value: [{ place: await inAdded("get(a: int)") }],
     });
     const inner = await inCopy("inner()\n");
     expect(await app.jumpFrom(inner)).toEqual(
-      found(matched(await inLinked("inner():"), await inCopy("inner():"))),
+      found(matched(await inAdded("inner():"), await inCopy("inner():"))),
     );
   });
 });
@@ -1385,7 +1385,7 @@ describe("an installed copy's module", () => {
     );
   });
 
-  test("that isn't text in the linked repository opens the copy and says so", async () => {
+  test("that isn't text in the added repository opens the copy and says so", async () => {
     const { jump, inCopy } = await copied(METHOD, "a\0b", USES_METHOD);
     expect(await jump("fetch()")).toEqual(
       found({
@@ -1408,7 +1408,7 @@ describe("an installed copy's module", () => {
 });
 
 describe("the repositories of an installed copy", () => {
-  test("are the linked ones of its name, and none of another workspace", async () => {
+  test("are the added ones of its name, and none of another workspace", async () => {
     const { root, shared, svcCopy } = fixture;
     const twin = join(root, "twin");
     const foreign = join(root, "foreign");
@@ -1416,7 +1416,7 @@ describe("the repositories of an installed copy", () => {
     await cp(shared, foreign, { recursive: true });
     const app = await openApp([shared, twin, svcCopy]);
     const { id: other } = await app.store.create("Other");
-    await app.store.link(other, foreign);
+    await app.store.add(other, foreign);
     const copy = await app.at(
       svcCopy,
       join(svcCopy, PACKAGES, "shared/client.py"),
@@ -1429,8 +1429,8 @@ describe("the repositories of an installed copy", () => {
         matched({ ...place, repository: app.idOf(twin) }, copy),
       ),
     );
-    await app.store.unlink(app.idOf(shared));
-    await app.store.unlink(app.idOf(twin));
+    await app.store.drop(app.idOf(shared));
+    await app.store.drop(app.idOf(twin));
     expect(await app.jump(svcCopy, "main.py", "Client()")).toEqual(
       found(direct(copy)),
     );
@@ -1619,14 +1619,14 @@ describe("a jump into a registry crate", () => {
   });
 });
 
-describe("the linked source of an installed copy", () => {
-  test("is found by name if the folder the installer names isn't linked", async () => {
+describe("the added source of an installed copy", () => {
+  test("is found by name if the folder the installer names isn't added", async () => {
     const { root, shared, svcCopy } = fixture;
-    const unlinked = join(root, "unlinked");
-    await cp(shared, unlinked, { recursive: true });
+    const removed = join(root, "removed");
+    await cp(shared, removed, { recursive: true });
     await writeFile(
       join(svcCopy, PACKAGES, "shared-1.0.0.dist-info/direct_url.json"),
-      JSON.stringify({ url: pathToFileURL(unlinked).href, dir_info: {} }),
+      JSON.stringify({ url: pathToFileURL(removed).href, dir_info: {} }),
     );
     const app = await openApp([shared, svcCopy]);
     expect(await app.jump(svcCopy, "main.py", "Client()")).toMatchObject({
@@ -1637,19 +1637,15 @@ describe("the linked source of an installed copy", () => {
   test("is in `src` before a folder of the same name beside it", async () => {
     const { shared } = fixture;
     const beside = join(shared, "shared/client.py");
-    const { jump, inCopy, inLinked } = await copied(
-      METHOD,
-      METHOD,
-      USES_METHOD,
-    );
+    const { jump, inCopy, inAdded } = await copied(METHOD, METHOD, USES_METHOD);
     await write(beside, METHOD);
     expect(await jump("fetch()")).toEqual(
-      found(matched(await inLinked("fetch"), await inCopy("fetch"))),
+      found(matched(await inAdded("fetch"), await inCopy("fetch"))),
     );
   });
 });
 
-test("a declaration in a folder that isn't linked says which to link", async () => {
+test("a declaration in a folder that isn't added says which to add", async () => {
   const { shared, svcLive } = fixture;
   const app = await openApp([svcLive]);
   expect(await app.jump(svcLive, "main.py", "Client()")).toEqual(

@@ -73,14 +73,14 @@ const validFile = {
   folders: [{ id: FOLDER_ID, path: "/nowhere/shared", trusted: false }],
 };
 
-test("F1 remembers linked folders", async () => {
+test("F1 remembers added folders", async () => {
   const before = [
     await listing(fixture.svcLive),
     await listing(fixture.shared),
   ];
   const { id } = await store.create("Work");
-  const live = await store.link(id, fixture.svcLive);
-  const shared = await store.link(id, fixture.shared);
+  const live = await store.add(id, fixture.svcLive);
+  const shared = await store.add(id, fixture.shared);
 
   const restarted = new WorkspaceStore(data);
   expect(await onlyWorkspace(restarted)).toEqual({
@@ -108,6 +108,37 @@ test("F1 remembers linked folders", async () => {
     live,
     located,
   ]);
+});
+
+test("a workspace file from when folders were linked opens, and keeps its format", async () => {
+  const written = `{
+  "format": 1,
+  "id": "${WORKSPACE_ID}",
+  "name": "Work",
+  "folders": [
+    {
+      "id": "${FOLDER_ID}",
+      "path": ${JSON.stringify(fixture.shared)},
+      "trusted": true
+    }
+  ]
+}
+`;
+  await storeFile(WORKSPACE_ID, written);
+  expect((await onlyWorkspace(store))?.repositories).toEqual([
+    {
+      id: FOLDER_ID,
+      name: "shared",
+      path: fixture.shared,
+      languages: ["python"],
+      state: "present",
+      trusted: true,
+    },
+  ]);
+  await store.rename(WORKSPACE_ID, "Play");
+  expect(await readFile(workspaceFile(WORKSPACE_ID), "utf8")).toBe(
+    written.replace("Work", "Play"),
+  );
 });
 
 /** One run of the app, with the windows it has open. */
@@ -444,10 +475,10 @@ test("removing a workspace that couldn't be opened leaves the open one", async (
 
 test("a workspace is renamed in its own file, and keeps the rest", async () => {
   const { id } = await store.create("Work");
-  const { id: repository } = await store.link(id, fixture.shared);
-  const linked = await store.trust(repository, fixture.shared);
+  const { id: repository } = await store.add(id, fixture.shared);
+  const added = await store.trust(repository, fixture.shared);
   await store.open(id);
-  const renamed = { id, name: "Play", repositories: [linked] };
+  const renamed = { id, name: "Play", repositories: [added] };
   expect(await store.rename(id, "Play")).toEqual(renamed);
   const { handlers, showFirst } = run();
   await showFirst();
@@ -464,10 +495,10 @@ test("removing a workspace deletes the app's record of it and no file of its fol
   const before = await Promise.all(folders.map(listing));
   const { id } = await store.create("Work");
   const other = await store.create("Other");
-  const linked = [];
-  for (const folder of folders) linked.push((await store.link(id, folder)).id);
-  await store.trust(String(linked[0]), fixture.svcLive);
-  expect(await store.remove(id)).toEqual(linked);
+  const added = [];
+  for (const folder of folders) added.push((await store.add(id, folder)).id);
+  await store.trust(String(added[0]), fixture.svcLive);
+  expect(await store.remove(id)).toEqual(added);
   expect(await store.list()).toEqual({
     found: [other],
     open: null,
@@ -475,7 +506,7 @@ test("removing a workspace deletes the app's record of it and no file of its fol
   });
   expect(await readdir(join(data, "workspaces"))).toEqual([`${other.id}.json`]);
   expect(await Promise.all(folders.map(listing))).toEqual(before);
-  const again = await store.link(other.id, fixture.svcLive);
+  const again = await store.add(other.id, fixture.svcLive);
   expect(again.trusted).toBe(false);
   for (const change of [store.remove(id), store.rename(id, "Work")]) {
     await expect(change).rejects.toMatchObject({
@@ -489,15 +520,15 @@ test("a new data folder holds no workspaces", async () => {
   expect(await store.list()).toEqual({ found: [], open: null, problems: [] });
 });
 
-async function requestsOnLinkedFolder() {
+async function requestsOnAddedFolder() {
   const { id } = await store.create("Work");
-  const { id: repository } = await store.link(id, fixture.shared);
+  const { id: repository } = await store.add(id, fixture.shared);
   const changes = {
     create: () => store.create("Other"),
-    link: () => store.link(id, fixture.base),
+    add: () => store.add(id, fixture.base),
     rename: () => store.rename(id, "Renamed"),
     locate: () => store.locate(repository, fixture.tool),
-    unlink: () => store.unlink(repository),
+    drop: () => store.drop(repository),
     remove: () => store.remove(id),
   };
   return { list: () => store.list(), ...changes };
@@ -536,7 +567,7 @@ test.each([
   ["can't be listed", 0o300],
   ["can't be entered", 0o600],
 ])("a workspaces folder that %s fails every request alike", async (_, mode) => {
-  const requests = await requestsOnLinkedFolder();
+  const requests = await requestsOnAddedFolder();
   await chmod(join(data, "workspaces"), mode);
   await expectAllToFailAlike(
     requests,
@@ -547,7 +578,7 @@ test.each([
 });
 
 test("a file in the workspaces folder's place fails every request alike", async () => {
-  const requests = await requestsOnLinkedFolder();
+  const requests = await requestsOnAddedFolder();
   const folder = join(data, "workspaces");
   await rename(folder, join(data, "kept"));
   await writeFile(folder, "");
@@ -561,7 +592,7 @@ test("a file in the workspaces folder's place fails every request alike", async 
 });
 
 test("a read-only workspaces folder is listed, and refuses each change", async () => {
-  const { list, ...changes } = await requestsOnLinkedFolder();
+  const { list, ...changes } = await requestsOnAddedFolder();
   const before = await list();
   await chmod(join(data, "workspaces"), 0o500);
   for (const change of Object.values(changes)) {
@@ -589,7 +620,7 @@ test.each([
 ])(
   "each change that fails to write with %s says how to fix it",
   async (code, advice) => {
-    const { list, ...changes } = await requestsOnLinkedFolder();
+    const { list, ...changes } = await requestsOnAddedFolder();
     const before = await list();
     for (const [name, change] of Object.entries(changes)) {
       const step = name === "remove" ? rm : writeFile;
@@ -634,7 +665,7 @@ test("a repository's languages come from the files in its root", async () => {
   await mkdir(join(plain, "Cargo.toml"), { recursive: true });
   const { id } = await store.create("Work");
   const languages = async (folder: string) =>
-    (await store.link(id, folder)).languages;
+    (await store.add(id, folder)).languages;
   expect(await languages(fixture.shared)).toEqual(["python"]);
   expect(await languages(fixture.base)).toEqual(["rust"]);
   expect(await languages(both)).toEqual(["python", "rust"]);
@@ -643,7 +674,7 @@ test("a repository's languages come from the files in its root", async () => {
 
 test("a new repository isn't trusted", async () => {
   const { id } = await store.create("Work");
-  expect((await store.link(id, fixture.tool)).trusted).toBe(false);
+  expect((await store.add(id, fixture.tool)).trusted).toBe(false);
 });
 
 const notUtf8 = Buffer.from(JSON.stringify(validFile));
@@ -693,12 +724,12 @@ test.each(unreadable)(
       open: null,
       problems: [problem],
     });
-    await expect(
-      store.link(WORKSPACE_ID, fixture.shared),
-    ).rejects.toMatchObject(problem);
+    await expect(store.add(WORKSPACE_ID, fixture.shared)).rejects.toMatchObject(
+      problem,
+    );
 
     const other = await store.create("Other");
-    await store.link(other.id, fixture.shared);
+    await store.add(other.id, fixture.shared);
     expect(await readFile(path)).toEqual(Buffer.from(content));
     const { found, problems } = await store.list();
     expect(found.map(({ name }) => name)).toEqual(["Other"]);
@@ -726,12 +757,12 @@ test.each([
   const { id } = await store.create("Work");
   const old = await readFile(workspaceFile(id));
   vi.mocked(step).mockRejectedValueOnce(systemError("ENOSPC"));
-  await expect(store.link(id, fixture.shared)).rejects.toMatchObject(
+  await expect(store.add(id, fixture.shared)).rejects.toMatchObject(
     folderFailure("written", "ENOSPC", spaceAdvice),
   );
   expect(await readFile(workspaceFile(id))).toEqual(old);
   expect(await readdir(join(data, "workspaces"))).toEqual([`${id}.json`]);
-  await store.link(id, fixture.shared);
+  await store.add(id, fixture.shared);
   expect((await onlyWorkspace())?.repositories).toHaveLength(1);
 });
 
@@ -745,14 +776,14 @@ test("a folder reached through a symbolic link is stored canonical", async () =>
   const alias = join(fixture.root, "alias");
   await symlink(fixture.shared, alias);
   const { id } = await store.create("Work");
-  expect((await store.link(id, alias)).path).toBe(fixture.shared);
+  expect((await store.add(id, alias)).path).toBe(fixture.shared);
   const stored = await readFile(workspaceFile(id), "utf8");
   expect(JSON.parse(stored).folders[0].path).toBe(fixture.shared);
 });
 
 test("a folder replaced by a symbolic link is missing until located", async () => {
   const { id } = await store.create("Work");
-  const { id: repository } = await store.link(id, fixture.shared);
+  const { id: repository } = await store.add(id, fixture.shared);
   const moved = join(fixture.root, "moved");
   await rename(fixture.shared, moved);
   await symlink(moved, fixture.shared);
@@ -766,7 +797,7 @@ test("a folder replaced by a symbolic link is missing until located", async () =
 
 test("a folder replaced by a file is missing", async () => {
   const { id } = await store.create("Work");
-  await store.link(id, fixture.shared);
+  await store.add(id, fixture.shared);
   await rename(fixture.shared, join(fixture.root, "moved"));
   await writeFile(fixture.shared, "");
   expect((await onlyWorkspace())?.repositories[0]?.state).toBe("missing");
@@ -789,8 +820,8 @@ test.each([
     const folder = isOwn ? fixture.shared : join(locked(), "shared");
     if (!isOwn) await rename(fixture.shared, folder);
     const { id } = await store.create("Work");
-    const linked = await store.link(id, folder);
-    const trusted = await store.trust(linked.id, folder);
+    const added = await store.add(id, folder);
+    const trusted = await store.trust(added.id, folder);
     await lock(locked());
 
     const problem = {
@@ -804,10 +835,10 @@ test.each([
     expect(problems[0]?.message).toContain(`The folder ${folder} can't`);
     expect(found[0]?.repositories).toEqual([{ ...trusted, languages: [] }]);
     await expect(
-      store.withRepository(linked.id, () => {}),
+      store.withRepository(added.id, () => {}),
     ).rejects.toMatchObject(problem);
     if (!isOwn) {
-      const picked = store.link(id, folder);
+      const picked = store.add(id, folder);
       await expect(picked).rejects.toMatchObject(problem);
     }
 
@@ -816,21 +847,21 @@ test.each([
   },
 );
 
-test("a folder that can't be found is put back, located or unlinked", async () => {
+test("a folder that can't be found is put back, located or removed", async () => {
   const { id } = await store.create("Work");
-  const { id: repository } = await store.link(id, fixture.shared);
+  const { id: repository } = await store.add(id, fixture.shared);
   await rename(fixture.shared, join(fixture.root, "moved"));
   await expect(
     store.withRepository(repository, () => {}),
   ).rejects.toMatchObject({
     category: "not-found",
-    message: `The folder ${fixture.shared} can't be found. Put it back if it was moved, or choose Locate or Unlink in Manage Workspaces.`,
+    message: `The folder ${fixture.shared} can't be found. Put it back if it was moved, or choose Locate or Remove in Manage Workspaces.`,
   });
 });
 
 test("links that lead round in a circle hold no folder and no language", async () => {
   const { id } = await store.create("Work");
-  await store.link(id, fixture.shared);
+  await store.add(id, fixture.shared);
   const manifest = join(fixture.shared, "Cargo.toml");
   await symlink(manifest, manifest);
   expect((await onlyWorkspace())?.repositories[0]).toMatchObject({
@@ -842,15 +873,15 @@ test("links that lead round in a circle hold no folder and no language", async (
   expect((await onlyWorkspace())?.repositories[0]?.state).toBe("missing");
 });
 
-test("the same folder linked twice is refused", async () => {
+test("the same folder added twice is refused", async () => {
   const { id } = await store.create("Work");
-  await store.link(id, fixture.shared);
+  await store.add(id, fixture.shared);
   const alias = join(fixture.root, "alias");
   await symlink(fixture.shared, alias);
   for (const folder of [fixture.shared, alias]) {
-    await expect(store.link(id, folder)).rejects.toMatchObject({
+    await expect(store.add(id, folder)).rejects.toMatchObject({
       category: "validation",
-      message: expect.stringContaining(fixture.shared),
+      message: `${fixture.shared} was already added to this workspace. Pick another folder.`,
     });
   }
   expect((await onlyWorkspace())?.repositories).toHaveLength(1);
@@ -859,18 +890,18 @@ test("the same folder linked twice is refused", async () => {
 test("two workspaces can hold the same folder", async () => {
   const one = await store.create("One");
   const two = await store.create("Two");
-  const first = await store.link(one.id, fixture.shared);
-  const second = await store.link(two.id, fixture.shared);
+  const first = await store.add(one.id, fixture.shared);
+  const second = await store.add(two.id, fixture.shared);
   expect(second.id).not.toBe(first.id);
-  await store.unlink(second.id);
+  await store.drop(second.id);
   const { found } = await store.list();
   expect(found.map(({ repositories }) => repositories)).toEqual([[first], []]);
 });
 
 test("a repository can't be located at another one's folder", async () => {
   const { id } = await store.create("Work");
-  const shared = await store.link(id, fixture.shared);
-  await store.link(id, fixture.base);
+  const shared = await store.add(id, fixture.shared);
+  await store.add(id, fixture.base);
   await expect(store.locate(shared.id, fixture.base)).rejects.toMatchObject({
     category: "validation",
   });
@@ -880,12 +911,12 @@ test("a repository can't be located at another one's folder", async () => {
 test("a path that isn't a folder is refused", async () => {
   const { id } = await store.create("Work");
   const file = join(fixture.shared, "pyproject.toml");
-  await expect(store.link(id, file)).rejects.toMatchObject({
+  await expect(store.add(id, file)).rejects.toMatchObject({
     category: "validation",
     message: expect.stringContaining(file),
   });
   const gone = join(fixture.root, "gone");
-  await expect(store.link(id, gone)).rejects.toMatchObject({
+  await expect(store.add(id, gone)).rejects.toMatchObject({
     category: "not-found",
     message: expect.stringContaining(gone),
   });
@@ -893,56 +924,56 @@ test("a path that isn't a folder is refused", async () => {
 
 test("an unknown workspace or repository is not found", async () => {
   const { id } = await store.create("Work");
-  await store.link(id, fixture.shared);
+  await store.add(id, fixture.shared);
   const notFound = {
     category: "not-found",
     message: expect.stringContaining(UNKNOWN_ID),
   };
-  await expect(store.link(UNKNOWN_ID, fixture.shared)).rejects.toMatchObject(
+  await expect(store.add(UNKNOWN_ID, fixture.shared)).rejects.toMatchObject(
     notFound,
   );
-  const unlinked = {
+  const removed = {
     category: "not-found",
-    message: expect.stringMatching(`${UNKNOWN_ID}.*reload the workspace`),
+    message: `No workspace that can be read has a repository with the ID ${UNKNOWN_ID}. It may have been removed from its workspace, and its files stay where they are: reload the workspace.`,
   };
-  await expect(store.unlink(UNKNOWN_ID)).rejects.toMatchObject(unlinked);
+  await expect(store.drop(UNKNOWN_ID)).rejects.toMatchObject(removed);
   await expect(store.locate(UNKNOWN_ID, fixture.shared)).rejects.toMatchObject(
-    unlinked,
+    removed,
   );
 });
 
 test("a repository in a file that can't be read names the file", async () => {
   const { id } = await store.create("Work");
-  const { id: repository } = await store.link(id, fixture.shared);
+  const { id: repository } = await store.add(id, fixture.shared);
   await store.create("Other");
   await writeFile(workspaceFile(id), "{");
   const unread = {
     category: "not-found",
     message: expect.stringContaining(workspaceFile(id)),
   };
-  await expect(store.unlink(repository)).rejects.toMatchObject(unread);
+  await expect(store.drop(repository)).rejects.toMatchObject(unread);
   await expect(store.locate(repository, fixture.shared)).rejects.toMatchObject(
     unread,
   );
 });
 
-test("unlinking keeps the other folders in order", async () => {
+test("removing a folder keeps the other folders in order", async () => {
   const { id } = await store.create("Work");
-  const live = await store.link(id, fixture.svcLive);
-  const shared = await store.link(id, fixture.shared);
-  const tool = await store.link(id, fixture.tool);
-  await store.unlink(shared.id);
+  const live = await store.add(id, fixture.svcLive);
+  const shared = await store.add(id, fixture.shared);
+  const tool = await store.add(id, fixture.tool);
+  await store.drop(shared.id);
   expect((await onlyWorkspace())?.repositories).toEqual([live, tool]);
 });
 
 test("changes made at the same time are all kept", async () => {
   const { id } = await store.create("Work");
-  const refused = store.link(id, join(fixture.root, "gone"));
-  const linked = [fixture.svcLive, fixture.shared, fixture.tool].map((folder) =>
-    store.link(id, folder),
+  const refused = store.add(id, join(fixture.root, "gone"));
+  const added = [fixture.svcLive, fixture.shared, fixture.tool].map((folder) =>
+    store.add(id, folder),
   );
   await expect(refused).rejects.toMatchObject({ category: "not-found" });
-  const repositories = await Promise.all(linked);
+  const repositories = await Promise.all(added);
   const kept = (await onlyWorkspace())?.repositories;
   expect(kept).toHaveLength(repositories.length);
   expect(kept).toEqual(expect.arrayContaining(repositories));
@@ -958,7 +989,7 @@ test("any workspace written is read back equal", async () => {
         const { id } = await store.create(name);
         const repositories = [];
         for (const folder of order) {
-          repositories.push(await store.link(id, fixture[folder]));
+          repositories.push(await store.add(id, fixture[folder]));
         }
         const { found, problems } = await new WorkspaceStore(data).list();
         expect(problems).toEqual([]);
@@ -1018,11 +1049,11 @@ test("any JSON gives a workspace or a validation error", async () => {
 
 test("only the user's yes trusts a repository, and it lasts", async () => {
   const { id } = await store.create("Work");
-  const linked = await store.link(id, fixture.tool);
-  const other = await store.link(id, fixture.base);
-  expect([linked.trusted, other.trusted]).toEqual([false, false]);
-  const trusted = { ...linked, trusted: true };
-  expect(await store.trust(linked.id, linked.path)).toEqual(trusted);
+  const added = await store.add(id, fixture.tool);
+  const other = await store.add(id, fixture.base);
+  expect([added.trusted, other.trusted]).toEqual([false, false]);
+  const trusted = { ...added, trusted: true };
+  expect(await store.trust(added.id, added.path)).toEqual(trusted);
   expect(await onlyWorkspace(new WorkspaceStore(data))).toMatchObject({
     repositories: [trusted, other],
   });
@@ -1033,7 +1064,7 @@ test("only the user's yes trusts a repository, and it lasts", async () => {
 
 test("trust ends with the folder it was given to", async () => {
   const { id } = await store.create("Work");
-  const { id: tool } = await store.link(id, fixture.tool);
+  const { id: tool } = await store.add(id, fixture.tool);
   await store.trust(tool, fixture.tool);
   const located = await store.locate(tool, fixture.base);
   expect(located).toMatchObject({ path: fixture.base, trusted: false });
@@ -1041,6 +1072,6 @@ test("trust ends with the folder it was given to", async () => {
     trusted: false,
   });
   await store.trust(tool, fixture.tool);
-  await store.unlink(tool);
-  expect(await store.link(id, fixture.tool)).toMatchObject({ trusted: false });
+  await store.drop(tool);
+  expect(await store.add(id, fixture.tool)).toMatchObject({ trusted: false });
 });

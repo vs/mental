@@ -11,13 +11,13 @@ import { lackOf } from "../desktop/servers/failures.ts";
 import { type Launched, launchTy } from "../desktop/servers/launch.ts";
 import type { Question } from "../desktop/servers/messages.ts";
 import { ServerPool } from "../desktop/servers/pool.ts";
-import type { LinkedRepository } from "../desktop/trust.ts";
+import type { WorkspaceRepository } from "../desktop/trust.ts";
 import type { Payload, ServerState } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
 import {
   answerOf,
-  linkedAt,
+  repositoryAt,
   type ServerPlan,
   standInServer,
 } from "./support/servers.ts";
@@ -43,7 +43,7 @@ const find = (limitMs = 20_000, query = "Client"): Question<unknown> => ({
   limitMs,
 });
 
-const repository = (trusted = false) => linkedAt(fixture.shared, trusted);
+const repository = (trusted = false) => repositoryAt(fixture.shared, trusted);
 
 const endsTwice: ServerPlan[] = [
   { exitsAtStart: true },
@@ -63,7 +63,7 @@ interface Options {
   launch?: (
     usual: () => Promise<Launched>,
     signal: AbortSignal,
-    linked: LinkedRepository,
+    added: WorkspaceRepository,
   ) => Promise<Launched>;
 }
 
@@ -74,12 +74,12 @@ async function poolOf(
 ) {
   const server = await standInServer(join(fixture.root, "server"), plans);
   const told: Payload<"servers.changed">[] = [];
-  const start = (linked: LinkedRepository, signal: AbortSignal) =>
+  const start = (added: WorkspaceRepository, signal: AbortSignal) =>
     launch(
       () =>
-        launchTy(server.program, join(fixture.root, "caches"), linked, signal),
+        launchTy(server.program, join(fixture.root, "caches"), added, signal),
       signal,
-      linked,
+      added,
     );
   const pool = new ServerPool(
     { python: start, rust: start },
@@ -837,7 +837,7 @@ test.each([499, 500, 501])(
   },
 );
 
-describe("a repository that is unlinked", () => {
+describe("a repository that is removed", () => {
   test("ends its server, and what waits for it", async () => {
     const { pool, server, told } = await poolOf([{ neverAnswers: FIND }]);
     await pool.restart(repository(), "python");
@@ -845,7 +845,9 @@ describe("a repository that is unlinked", () => {
     pool.forget("another");
     expect(told.at(-1)).toMatchObject([{ state: "ready" }]);
     pool.forget(repository().id);
-    expect(await asked).toEqual(fails("was unlinked or located"));
+    expect(await asked).toEqual(
+      fails("was removed from the workspace or located somewhere else"),
+    );
     expect(told.at(-1)).toEqual([]);
     await expectEnded(...(await server.starts()));
     expect(await server.starts()).toHaveLength(1);
@@ -871,7 +873,7 @@ describe("a repository that is unlinked", () => {
     expect((await server.starts()).length).toBeLessThanOrEqual(1);
   });
 
-  test("starts nothing once it is unlinked", async () => {
+  test("starts nothing once it is removed", async () => {
     const { pool, server } = await poolOf([works]);
     const asked = answerOf(pool, repository(), "python", find());
     pool.forget(repository().id);

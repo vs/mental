@@ -86,7 +86,7 @@ const built = (end: BuildEnd | null, { path, ago = 0 } = { ...shared }) =>
 const tell = (host: RecordedHost, ...told: Parameters<typeof built>) =>
   host.tell("build.changed", built(...told));
 
-const linking = (...repositories: Repository[]): Partial<LiveAnswers> => ({
+const holding = (...repositories: Repository[]): Partial<LiveAnswers> => ({
   "workspace.list": () => workspaceList([{ ...services, repositories }]),
 });
 
@@ -172,7 +172,7 @@ describe("the strip builds", () => {
 
   test("the only Python repository", async () => {
     const host = await showFiles(disk(), {
-      ...linking(rusty, shared),
+      ...holding(rusty, shared),
       ...unanswered,
     });
     expect(await pressed(host)).toEqual([{ repository: shared.id }]);
@@ -180,7 +180,7 @@ describe("the strip builds", () => {
   });
 
   test("the Python repository of the open file, if there are more", async () => {
-    const host = await showFiles(disk(), linking(jobs, shared));
+    const host = await showFiles(disk(), holding(jobs, shared));
     const unclear = strip.getByRole("button", {
       name: "Build model: open a file of a Python repository first",
     });
@@ -204,7 +204,7 @@ describe("the strip builds", () => {
 });
 
 test("only a Python repository that is there has the button", async () => {
-  await showFiles(disk(), linking(shared, rusty, missingSvcLive));
+  await showFiles(disk(), holding(shared, rusty, missingSvcLive));
   await expect.element(buildShared).toBeVisible();
   await expect
     .element(page.getByRole("button", { name: /^Build the model/ }))
@@ -433,7 +433,7 @@ describe("the reason why a build can't start", () => {
 
   test("is shown until a build of its folder is told of", async () => {
     const host = await showFiles(disk(), {
-      ...linking(shared, jobs),
+      ...holding(shared, jobs),
       ...refusing,
     });
     await buildShared.click();
@@ -500,7 +500,7 @@ async function showLocatable(answers: Partial<LiveAnswers>) {
   });
   const locate = (to = moved) => {
     repositories = [to];
-    host.tell("workspace.changed", { unlinked: [], located: [shared.id] });
+    host.tell("workspace.changed", { dropped: [], located: [shared.id] });
   };
   return { host, locate };
 }
@@ -580,7 +580,7 @@ describe("the builds that ran before the page did", () => {
           resolve({ ok: true, value: [built(null), built(null, jobs)] });
       });
     const host = await showFiles(disk(), {
-      ...linking(shared, jobs),
+      ...holding(shared, jobs),
       "build.list": late,
     });
     tell(host, finished());
@@ -721,7 +721,7 @@ describe("a build of a repository that isn't in front", () => {
   const jobsPanel = page.getByRole("complementary", { name: "Model of jobs" });
 
   test("shows how it ended at its repository", async () => {
-    const host = await showFiles(disk(), linking(shared, jobs));
+    const host = await showFiles(disk(), holding(shared, jobs));
     await row("client.py").click();
     tell(host, finished(), jobs);
     await expect
@@ -735,7 +735,7 @@ describe("a build of a repository that isn't in front", () => {
 
   test("comes after the one in front, and the newest before others", async () => {
     await showFiles(disk(), {
-      ...linking(shared, jobs),
+      ...holding(shared, jobs),
       ...listing(
         built(finished(), { ...shared, ago: 9_000 }),
         built(finished(), jobs),
@@ -750,7 +750,7 @@ describe("a build of a repository that isn't in front", () => {
     await expect.element(panel).toBeVisible();
   });
 
-  test("is told of in each workspace that links its folder", async () => {
+  test("is told of in each workspace that has its folder", async () => {
     const there = { ...tools, repositories: [{ ...shared, id: jobs.id }] };
     const host = await showFiles(disk(), switchable([services, there]));
     tell(host, finished());
@@ -772,13 +772,13 @@ describe("a build of a repository that isn't in front", () => {
   });
 });
 
-test("an unlinked repository takes its panel away", async () => {
+test("a removed repository takes its panel away", async () => {
   let repositories = [shared, jobs];
   const host = await showEnded(finished(), {
     "workspace.list": () => workspaceList([{ ...services, repositories }]),
   });
   repositories = [jobs];
-  host.tell("workspace.changed", { unlinked: [shared.id], located: [] });
+  host.tell("workspace.changed", { dropped: [shared.id], located: [] });
   await expect.element(panel).not.toBeInTheDocument();
   await expect.element(main).toHaveFocus();
 });
@@ -868,7 +868,7 @@ describe("the look", () => {
 
 test("models of repositories with the same name are told apart", async () => {
   const twin = { ...jobs, name: shared.name, path: "/other/shared" };
-  const host = await showFiles(disk(), linking(shared, twin));
+  const host = await showFiles(disk(), holding(shared, twin));
   await row("client.py").click();
   await expect
     .element(strip.getByRole("button", { name: "Build model: /code/shared" }))

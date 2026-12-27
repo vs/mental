@@ -120,10 +120,10 @@ function manageWindow(changes: Partial<ManageState> = {}) {
     onNew: doing("new"),
     onRename: doing("rename"),
     onRemove: doing("remove"),
-    onLink: doing("link"),
+    onAddFolder: doing("add"),
     onOpen: doing("open"),
     onLocate: doing("locate"),
-    onUnlink: doing("unlink"),
+    onRemoveFolder: doing("removeFolder"),
     ...changes,
   });
   return { did, commands };
@@ -198,7 +198,7 @@ test("each command of the main window does what its title says", () => {
     ["Switch to workspace Tools", ["open", "tools"]],
     ["Manage workspaces…", ["manage"]],
     ["Trust engine", ["trust", "engine"]],
-    ["Locate or unlink gone…", ["manage", "gone"]],
+    ["Locate or remove the folder gone…", ["manage", "gone"]],
     [
       "Restart Rust in engine",
       ["restart", { repository: "engine", language: "rust" }],
@@ -213,16 +213,16 @@ test("each command of the main window does what its title says", () => {
 test("each command of Manage Workspaces does what its title says", () => {
   expect(runAll(manageWindow())).toEqual([
     ["Show all commands", ["commands"]],
-    ["Link a folder to Services…", ["link", "services"]],
+    ["Add a folder to Services…", ["add", "services"]],
     ["Open workspace Services", ["open", "services"]],
     ["New workspace", ["new"]],
     ["Rename workspace Services", ["rename"]],
     ["Remove workspace Services…", ["remove"]],
-    ["Unlink api", ["unlink", "api"]],
-    ["Unlink web", ["unlink", "web"]],
-    ["Unlink engine", ["unlink", "engine"]],
+    ["Remove api from the workspace", ["removeFolder", "api"]],
+    ["Remove web from the workspace", ["removeFolder", "web"]],
+    ["Remove engine from the workspace", ["removeFolder", "engine"]],
     ["Locate gone…", ["locate", "gone"]],
-    ["Unlink gone", ["unlink", "gone"]],
+    ["Remove gone from the workspace", ["removeFolder", "gone"]],
   ]);
 });
 
@@ -273,16 +273,16 @@ test("what asks for a change of the workspaces waits for the one under way", () 
     "Switch to workspace Tools",
     "Manage workspaces…",
     "Trust engine",
-    "Locate or unlink gone…",
+    "Locate or remove the folder gone…",
   ]);
   expect(disabled(manageWindow({ isBusy: true }).commands)).toEqual([
-    "Link a folder to Services…",
+    "Add a folder to Services…",
     "Open workspace Services",
-    "Unlink api",
-    "Unlink web",
-    "Unlink engine",
+    "Remove api from the workspace",
+    "Remove web from the workspace",
+    "Remove engine from the workspace",
     "Locate gone…",
-    "Unlink gone",
+    "Remove gone from the workspace",
   ]);
 });
 
@@ -604,7 +604,7 @@ test("a server is a command only while it has a problem", () => {
       { ...status, repository: "engine", problem: null },
       {
         ...status,
-        repository: "unlinked",
+        repository: "removed",
         problem: { ...problem, asksProgram: true },
       },
       {

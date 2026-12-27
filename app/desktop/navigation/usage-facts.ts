@@ -13,7 +13,7 @@ import {
 import { dependentsOf } from "../links.ts";
 import { lastLinksOf, packagesOf } from "../repository-links.ts";
 import { stubsIn } from "../servers/launch.ts";
-import { type LinkedRepository, requireTrust } from "../trust.ts";
+import { type WorkspaceRepository, requireTrust } from "../trust.ts";
 import { requirePresent } from "../workspaces.ts";
 import { namesOf } from "./copies.ts";
 import { type OpenedFile, openedAt, type Surroundings } from "./places.ts";
@@ -23,7 +23,7 @@ import type { Copy, WorkspaceFacts } from "./plan-usages.ts";
 type Problems = Result<"usages.find">["problems"];
 
 /** Where a repository has the declaring file installed, once for each version. */
-type Lookup = (repository: LinkedRepository) => Promise<Copy[]>;
+type Lookup = (repository: WorkspaceRepository) => Promise<Copy[]>;
 
 /**
  * What says which repositories can use a name of this file, and why some of them
@@ -47,12 +47,12 @@ export async function factsAbout(
   const asked = { ...surroundings, able, refused };
   return isAbsolute(path)
     ? factsOfLibrary(declaring, asked)
-    : factsOfLinked(declaring, asked);
+    : factsOfRepository(declaring, asked);
 }
 
 interface Asked extends Surroundings {
   /** Those of the language that can be asked. */
-  able: LinkedRepository[];
+  able: WorkspaceRepository[];
   refused: Problems;
 }
 
@@ -73,7 +73,7 @@ async function factsOfLibrary(
   };
 }
 
-async function factsOfLinked(
+async function factsOfRepository(
   declaring: OpenedFile,
   { repository, around, able, refused }: Asked,
 ): ReturnType<typeof factsAbout> {
@@ -93,9 +93,11 @@ async function factsOfLinked(
     (from): Link => ({ from, to: id, by: "path" }),
   );
   const links = [...last.found, ...assumed];
-  const linked = dependentsOf(links, id);
+  const dependents = dependentsOf(links, id);
   const { installed, problems } = await copiesIn(
-    able.filter((each) => linked.includes(each.id) && !unknown.has(each.id)),
+    able.filter(
+      (each) => dependents.includes(each.id) && !unknown.has(each.id),
+    ),
     await packageLookup(repository, declaring, language),
   );
   const refusals = [...refused, ...problems];
@@ -118,12 +120,12 @@ const idsOf = (problems: Problems) =>
   new Set(problems.map(({ repository }) => repository));
 
 const problemOf = (
-  { id }: LinkedRepository,
+  { id }: WorkspaceRepository,
   { message, command }: Failure,
 ): Problems[number] => ({ repository: id, message, command });
 
 /** Where each has the file, and why some don't say. */
-async function copiesIn(repositories: LinkedRepository[], lookup: Lookup) {
+async function copiesIn(repositories: WorkspaceRepository[], lookup: Lookup) {
   const installed = new Map<string, Copy[]>();
   const problems: Problems = [];
   await Promise.all(
@@ -138,7 +140,7 @@ async function copiesIn(repositories: LinkedRepository[], lookup: Lookup) {
 
 /** Why its server of a language can't be asked. */
 export function refusalOf(
-  repository: LinkedRepository,
+  repository: WorkspaceRepository,
   language: Language,
 ): Failure | null {
   try {
@@ -153,8 +155,8 @@ export function refusalOf(
 
 /** Code can use what is beside it in a folder without asking for a package. */
 function overlapping(
-  { id, path }: LinkedRepository,
-  others: LinkedRepository[],
+  { id, path }: WorkspaceRepository,
+  others: WorkspaceRepository[],
 ): Link[] {
   return others
     .filter(
@@ -165,9 +167,9 @@ function overlapping(
     .map((each) => ({ from: each.id, to: id, by: "path" }));
 }
 
-/** Where an installed package of a linked repository has its file. */
+/** Where an installed package of an added repository has its file. */
 async function packageLookup(
-  repository: LinkedRepository,
+  repository: WorkspaceRepository,
   { path }: OpenedFile,
   language: Language,
 ): Promise<Lookup> {
@@ -197,7 +199,10 @@ async function libraryLookup(
   const { path, document } = declaring;
   const { version, find } = await libraryOf(declaring, surroundings);
   /** One of the same version can still have been edited where it is installed. */
-  const isSame = async (repository: LinkedRepository, found: InstalledFile) => {
+  const isSame = async (
+    repository: WorkspaceRepository,
+    found: InstalledFile,
+  ) => {
     if (found.path === path) return true;
     if (found.version !== version) return false;
     const file = await openedAt(
@@ -222,7 +227,7 @@ async function libraryOf(
   { repository, caches }: Surroundings,
 ): Promise<{
   version: string;
-  find: (repository: LinkedRepository) => Promise<InstalledFile[]>;
+  find: (repository: WorkspaceRepository) => Promise<InstalledFile[]>;
 }> {
   if (document.language === "rust") {
     const wanted = rustSource(repository, path);

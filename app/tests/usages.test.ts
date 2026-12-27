@@ -45,7 +45,7 @@ const byName = (asked: string, copy: string) => ({
   isByName: true,
 });
 
-describe("the usages of a linked repository's name", () => {
+describe("the usages of an added repository's name", () => {
   test("are asked of it, then of what depends on it, nearest first", () => {
     const links = [
       link("app", "service"),

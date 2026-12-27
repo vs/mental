@@ -27,8 +27,9 @@ function withFoldersAbove(folder: string): string[] {
 }
 
 /**
- * The same for every path to a folder: macOS has some that aren't links. With
- * the last slash, `/.nofollow` is the top folder, as it is for what is in it.
+ * The same for every path to a folder: macOS has some that aren't symbolic
+ * links. With the last slash, `/.nofollow` is the top folder, as it is for what
+ * is in it.
  */
 export async function identityOf(folder: string): Promise<string | undefined> {
   const found = await unlessMissing(

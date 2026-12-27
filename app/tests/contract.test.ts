@@ -73,8 +73,8 @@ test("both hosts keep the contract", async () => {
   for (const host of [await desktopHost(), recordedHost(recorded)]) {
     const { ask, answered } = asking(host);
     const workspace = await ask("workspace.create", { name: "Services" });
-    const linked = await ask("workspace.link", { workspace: workspace.id });
-    const repository = linked?.id ?? "nothing linked";
+    const added = await ask("workspace.add", { workspace: workspace.id });
+    const repository = added?.id ?? "nothing added";
     const renamed = { workspace: workspace.id, name: "Work" };
     await ask("workspace.rename", renamed);
     await ask("workspace.open", { workspace: workspace.id });
@@ -113,7 +113,7 @@ test("both hosts keep the contract", async () => {
     await ask("build.list", {});
     await ask("build.cancel", { path: String(located?.path) });
     await ask("model.read", { workspace: workspace.id });
-    await ask("workspace.unlink", { repository });
+    await ask("workspace.drop", { repository });
     await ask("workspace.remove", { workspace: workspace.id });
     expect([...answered].sort()).toEqual(Object.keys(requests).sort());
   }

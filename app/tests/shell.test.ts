@@ -256,7 +256,7 @@ test("a window whose page can't load goes, and is made again when asked for", as
   expect(failed?.destroy).toHaveBeenCalledOnce();
   expect(failed?.loadFile).toHaveBeenCalledOnce();
   expect(main?.destroy).not.toHaveBeenCalled();
-  windows.send("workspace.changed", { unlinked: [], located: [] });
+  windows.send("workspace.changed", { dropped: [], located: [] });
   expect(failed?.webContents.send).not.toHaveBeenCalled();
 
   await windows.show("manage");
@@ -285,7 +285,7 @@ test("only the windows that are open hear of changes", async () => {
   const windows = await start();
   await windows.show("manage");
   const [main, manage] = electron.windows;
-  const changed = { unlinked: [], located: [] };
+  const changed = { dropped: [], located: [] };
   windows.send("workspace.changed", changed);
   windows.close("main");
   windows.close("main");
@@ -327,18 +327,18 @@ test("the menu has the commands of the window with the focus, or the newest", as
   expect(titlesInMenu()).toEqual(["Find"]);
   await windows.show("manage");
   expect(titlesInMenu()).toEqual([]);
-  windows.setCommands("manage", commandNamed("Link"));
-  expect(titlesInMenu()).toEqual(["Link"]);
+  windows.setCommands("manage", commandNamed("Add"));
+  expect(titlesInMenu()).toEqual(["Add"]);
 
   const [main] = electron.windows;
   main?.isFocused.mockReturnValue(true);
   main?.emit("focus");
   expect(titlesInMenu()).toEqual(["Find"]);
-  windows.setCommands("manage", commandNamed("Unlink"));
+  windows.setCommands("manage", commandNamed("Remove"));
   expect(titlesInMenu()).toEqual(["Find"]);
 
   windows.close("main");
-  expect(titlesInMenu()).toEqual(["Unlink"]);
+  expect(titlesInMenu()).toEqual(["Remove"]);
   windows.close("manage");
   expect(titlesInMenu()).toEqual([]);
 });
@@ -658,8 +658,8 @@ test("a windowless app shows no window, however it is asked", async () => {
 test("a windowless app refuses to ask for a folder", async () => {
   startWindowless();
   const given = await runMain(Promise.resolve());
-  const link = await linkingTo(given);
-  await expect(link()).rejects.toThrow("Start it without --windowless");
+  const add = await addingTo(given);
+  await expect(add()).rejects.toThrow("Start it without --windowless");
   expect(electron.parts.dialog.showOpenDialog).not.toHaveBeenCalled();
 });
 
@@ -683,7 +683,7 @@ test("a windowless app refuses to ask for a program", async () => {
   expect(electron.parts.dialog.showOpenDialog).not.toHaveBeenCalled();
 });
 
-test("a program is picked in the main window, as the link it can be", async () => {
+test("a program is picked in the main window, also as a symbolic link", async () => {
   const given = await runMain(Promise.resolve());
   const window = await mainWindow(given);
   const { showOpenDialog } = electron.parts.dialog;
@@ -758,12 +758,12 @@ const ofMain = [
 ];
 const ofManage = [
   "workspace.create",
-  "workspace.link",
+  "workspace.add",
   "workspace.locate",
   "workspace.open",
   "workspace.remove",
   "workspace.rename",
-  "workspace.unlink",
+  "workspace.drop",
 ];
 const ofBoth = ["menu.show", "workspace.list"];
 
@@ -853,11 +853,11 @@ async function runMain(started: Promise<void>) {
   return startShell.mock.calls[0]?.[2] as Handlers;
 }
 
-/** Links a folder to a new workspace, each time, from Manage Workspaces. */
-async function linkingTo(given: Handlers) {
+/** Adds a folder to a new workspace, each time, from Manage Workspaces. */
+async function addingTo(given: Handlers) {
   const { id } = await given["workspace.create"]({ name: "One" });
   await given["workspace.manage"]({});
-  return () => given["workspace.link"]({ workspace: id });
+  return () => given["workspace.add"]({ workspace: id });
 }
 
 test("the program answers from its data folder and the folder picked", async () => {
@@ -867,17 +867,17 @@ test("the program answers from its data folder and the folder picked", async () 
   const workspace = "6f0f2f0e-55a5-4c0e-9a55-0f7e35a1c003";
   await given["workspace.manage"]({});
   const [window] = electron.windows;
-  await expect(given["workspace.link"]({ workspace })).rejects.toThrow();
+  await expect(given["workspace.add"]({ workspace })).rejects.toThrow();
   expect(electron.parts.dialog.showOpenDialog).toHaveBeenCalledWith(window, {
     properties: ["openDirectory"],
   });
   electron.parts.dialog.showOpenDialog.mockResolvedValue({ filePaths: [] });
-  expect(await given["workspace.link"]({ workspace })).toBeNull();
+  expect(await given["workspace.add"]({ workspace })).toBeNull();
 });
 
 test.each([
-  ["a folder picked is linked", false],
-  ["a folder the picker names as the window closes is not linked", true],
+  ["a folder picked is added", false],
+  ["a folder the picker names as the window closes is not added", true],
 ])("%s", async (_, closes) => {
   const folder = await realpath(await mkdtemp(join(root, "picked-")));
   const given = await runMain(Promise.resolve());
@@ -888,10 +888,10 @@ test.each([
     if (closes) window?.close();
     return { filePaths: [folder] };
   });
-  const linked = await given["workspace.link"]({ workspace: id });
-  expect(linked?.path).toBe(closes ? undefined : folder);
+  const added = await given["workspace.add"]({ workspace: id });
+  expect(added?.path).toBe(closes ? undefined : folder);
   const { found } = await given["workspace.list"]({});
-  expect(found[0]?.repositories).toEqual(linked ? [linked] : []);
+  expect(found[0]?.repositories).toEqual(added ? [added] : []);
 });
 
 test("the window hears of changes until the program quits", async () => {
@@ -904,8 +904,8 @@ test("the window hears of changes until the program quits", async () => {
   await given["workspace.manage"]({});
   const send = electron.windows[0]?.webContents.send;
   const { id } = await given["workspace.create"]({ name: "One" });
-  const linked = await given["workspace.link"]({ workspace: id });
-  const repository = String(linked?.id);
+  const added = await given["workspace.add"]({ workspace: id });
+  const repository = String(added?.id);
   await given["files.list"]({ repository });
   const focus = () => electron.parts.app.emit("browser-window-focus");
   focus();
@@ -939,10 +939,10 @@ test("a picker that fails says so, and can be asked again", async () => {
   const given = await runMain(Promise.resolve());
   const picked = electron.parts.dialog.showOpenDialog;
   picked.mockRejectedValueOnce(new Error("no picker"));
-  const link = await linkingTo(given);
-  await expect(link()).rejects.toThrow("no picker");
+  const add = await addingTo(given);
+  await expect(add()).rejects.toThrow("no picker");
   picked.mockResolvedValue({ filePaths: [await realpath(root)] });
-  expect(await link()).toMatchObject({ path: await realpath(root) });
+  expect(await add()).toMatchObject({ path: await realpath(root) });
 });
 
 test("a program that can't start says why and exits", async () => {

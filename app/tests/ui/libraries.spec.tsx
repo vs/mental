@@ -70,7 +70,7 @@ const troubled: Reply<Libraries> = {
   ok: true,
   value: { found: [], problems: [unsynced] },
 };
-const linked = (...repositories: Repository[]): Partial<LiveAnswers> => ({
+const holding = (...repositories: Repository[]): Partial<LiveAnswers> => ({
   "workspace.list": () => workspaceList([{ ...services, repositories }]),
 });
 
@@ -190,7 +190,7 @@ test("the libraries are used from the keyboard", async () => {
 });
 
 test("a repository in no language has no libraries", async () => {
-  await showFiles({ "a.txt": "" }, linked({ ...shared, languages: [] }));
+  await showFiles({ "a.txt": "" }, holding({ ...shared, languages: [] }));
   await expect.element(row("a.txt")).toBeVisible();
   await expect.element(section).not.toBeInTheDocument();
 });
@@ -202,7 +202,7 @@ test("a slow answer for one repository doesn't hold back another", async () => {
       if (repository === shared.id) await slow.promise;
       return listed(library(repository === shared.id ? "late" : "early"));
     },
-    linked(shared, other),
+    holding(shared, other),
   );
   await expect.element(waiting).toBeVisible();
   await button("other").click();
@@ -271,7 +271,7 @@ function heldAnswers() {
   return { asked, list };
 }
 
-test("an answer that comes after its repository was unlinked is left", async () => {
+test("an answer that comes after its repository was removed is left", async () => {
   const found = [services];
   const { asked, list } = heldAnswers();
   const host = await showLibraries(list, {
@@ -279,10 +279,10 @@ test("an answer that comes after its repository was unlinked is left", async () 
   });
   await expect.poll(() => asked.length).toBe(1);
   found[0] = { ...services, repositories: [] };
-  host.tell("workspace.changed", { unlinked: [shared.id], located: [] });
+  host.tell("workspace.changed", { dropped: [shared.id], located: [] });
   await expect.element(section).not.toBeInTheDocument();
   found[0] = services;
-  host.tell("workspace.changed", { unlinked: [], located: [] });
+  host.tell("workspace.changed", { dropped: [], located: [] });
   await button("shared").click();
   await expect.element(section).toHaveAttribute("aria-expanded", "false");
   await section.click();
@@ -302,10 +302,10 @@ test("an answer that comes after its repository was located is left", async () =
   });
   await expect.poll(() => asked.length).toBe(1);
   found[0] = { ...services, repositories: [missingShared] };
-  host.tell("workspace.changed", { unlinked: [], located: [] });
+  host.tell("workspace.changed", { dropped: [], located: [] });
   await expect.element(section).not.toBeInTheDocument();
   found[0] = services;
-  host.tell("workspace.changed", { unlinked: [], located: [shared.id] });
+  host.tell("workspace.changed", { dropped: [], located: [shared.id] });
   await expect.element(section).toHaveAttribute("aria-expanded", "true");
   asked[0]?.resolve(listed(library("old")));
   await expect.poll(() => asked.length).toBe(2);
@@ -399,7 +399,7 @@ test("files of the same name say which library they are from", async () => {
 });
 
 test("one library's file opened from two repositories is told apart", async () => {
-  await showLibraries(() => listed(python), linked(shared, other));
+  await showLibraries(() => listed(python), holding(shared, other));
   await button("other").click();
   await button("Libraries of other").click();
   for (const name of ["Standard library", "Python 3.13.0"]) {
@@ -446,7 +446,7 @@ async function openBeforeLocating() {
   await row("alib").click();
   await row("__init__.py").dblClick();
   found[0] = { ...services, repositories: [missingShared, other] };
-  host.tell("workspace.changed", { unlinked: [], located: [] });
+  host.tell("workspace.changed", { dropped: [], located: [] });
   await expect.element(section).not.toBeInTheDocument();
   found[0] = { ...services, repositories: [shared, other] };
   return { host, read };
@@ -456,7 +456,7 @@ const inLibrary = tab("__init__.py read-only library code");
 
 test("a located repository's library tabs are closed", async () => {
   const { host, read } = await openBeforeLocating();
-  host.tell("workspace.changed", { unlinked: [], located: [shared.id] });
+  host.tell("workspace.changed", { dropped: [], located: [shared.id] });
   await expect
     .poll(() => read.filter((path) => path === "main.py"))
     .toHaveLength(2);
@@ -467,7 +467,7 @@ test("a located repository's library tabs are closed", async () => {
 
 test("a missing folder that is back without a locate keeps its tabs", async () => {
   const { host } = await openBeforeLocating();
-  host.tell("workspace.changed", { unlinked: [], located: [] });
+  host.tell("workspace.changed", { dropped: [], located: [] });
   await expect.element(section).toBeVisible();
   await expect
     .element(shownTab)
@@ -491,7 +491,7 @@ test("a located repository that was never open isn't listed", async () => {
   );
   await expect.poll(() => lists).toBe(1);
   repository = { ...missingSvcLive, state: "present" };
-  host.tell("workspace.changed", { unlinked: [], located: [repository.id] });
+  host.tell("workspace.changed", { dropped: [], located: [repository.id] });
   await expect.element(button("svc-live")).toBeVisible();
   await expect.element(page.getByText("no files")).not.toBeInTheDocument();
   expect(lists).toBe(1);

@@ -275,7 +275,7 @@ function repositoryCommands(
           {
             ...command,
             id: `repository.missing:${id}`,
-            title: `Locate or unlink ${name}…`,
+            title: `Locate or remove the folder ${name}…`,
             run: () => onManage(id),
           },
         ]
@@ -334,10 +334,10 @@ export interface ManageState {
   onNew(): void;
   onRename(): void;
   onRemove(): void;
-  onLink(workspace: string): void;
+  onAddFolder(workspace: string): void;
   onOpen(workspace: string): void;
   onLocate(repository: string): void;
-  onUnlink(repository: string): void;
+  onRemoveFolder(repository: string): void;
 }
 
 export function manageCommands(state: ManageState): Command[] {
@@ -351,9 +351,9 @@ export function manageCommands(state: ManageState): Command[] {
     showAll,
     {
       ...request,
-      id: "folder.link",
-      title: `Link a folder to ${name}…`,
-      run: () => state.onLink(id),
+      id: "folder.add",
+      title: `Add a folder to ${name}…`,
+      run: () => state.onAddFolder(id),
     },
     {
       ...request,
@@ -387,17 +387,17 @@ export function manageCommands(state: ManageState): Command[] {
 }
 
 function folderCommands(
-  { isBusy, onLocate, onUnlink }: ManageState,
+  { isBusy, onLocate, onRemoveFolder }: ManageState,
   { id, name, state }: Repository,
 ): Command[] {
   const command = { keys: null, isEnabled: !isBusy };
-  const unlink = {
+  const remove = {
     ...command,
-    id: `folder.unlink:${id}`,
-    title: `Unlink ${name}`,
-    run: () => onUnlink(id),
+    id: `folder.remove:${id}`,
+    title: `Remove ${name} from the workspace`,
+    run: () => onRemoveFolder(id),
   };
-  if (state === "present") return [unlink];
+  if (state === "present") return [remove];
   return [
     {
       ...command,
@@ -405,6 +405,6 @@ function folderCommands(
       title: `Locate ${name}…`,
       run: () => onLocate(id),
     },
-    unlink,
+    remove,
   ];
 }

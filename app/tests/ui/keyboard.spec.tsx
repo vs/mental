@@ -92,7 +92,7 @@ function twoWorkspaces(): RecordedHost {
   const host: RecordedHost = recordedHost({
     ...recorded,
     ...switchable(found),
-    "workspace.link": () => {
+    "workspace.add": () => {
       found[0] = { ...tools, repositories: [lib] };
       return { ok: true, value: lib };
     },
@@ -146,8 +146,8 @@ test("F9 works by keyboard", async () => {
   await expect
     .element(page.getByRole("heading", { name: "Tools" }))
     .toBeVisible();
-  await choose("link folder", "Link a folder to Tools…");
-  await expect.element(button("Unlink lib")).toBeVisible();
+  await choose("add folder", "Add a folder to Tools…");
+  await expect.element(button("Remove lib from the workspace")).toBeVisible();
 
   showPage(<App host={host} />);
   await expect.element(button("Workspace: Tools")).toBeVisible();
@@ -435,11 +435,11 @@ test("every action of Manage Workspaces works from its palette", async () => {
   await press("{Escape}");
   await expect.element(button("Rename")).toHaveFocus();
   await choose("locate", "Locate svc-live…");
-  await choose("unlink shared", "Unlink shared");
+  await choose("remove shared", "Remove shared from the workspace");
   await choose("open", "Open workspace Services");
   expect(host.asked.slice(-3)).toEqual([
     ["workspace.locate", { repository: missingSvcLive.id }],
-    ["workspace.unlink", { repository: shared.id }],
+    ["workspace.drop", { repository: shared.id }],
     ["workspace.open", { workspace: services.id }],
   ]);
   await choose("new", "New workspace");
@@ -507,7 +507,7 @@ test("a letter moves to the next workspace that starts with it", async () => {
 });
 
 /** Answers a request late, and keeps what the menu is told meanwhile. */
-function slowly(name: "workspace.switch" | "workspace.link") {
+function slowly(name: "workspace.switch" | "workspace.add") {
   const { promise, resolve } = Promise.withResolvers<void>();
   const menus: Params<"menu.show">[] = [];
   const answers: Partial<LiveAnswers> = {
@@ -525,7 +525,7 @@ function slowly(name: "workspace.switch" | "workspace.link") {
   return { answers, greyed, answer: resolve };
 }
 
-const CHANGES = /workspace |workspaces|Trust|Link|link|Locate/;
+const CHANGES = /workspace |workspaces|Trust|Add|add|Remove|remove|Locate/;
 const changesListed = () => listed().filter((title) => CHANGES.test(title));
 
 test("while a workspace opens, nothing else that would wait for it is offered", async () => {
@@ -543,7 +543,7 @@ test("while a workspace opens, nothing else that would wait for it is offered", 
     "Switch to workspace Tools",
     "Manage workspaces…",
     "Trust shared",
-    "Locate or unlink svc-live…",
+    "Locate or remove the folder svc-live…",
   ];
   await expect.element(button("Workspace: Services")).toBeVisible();
   expect(greyed()).not.toEqual(expect.arrayContaining(["Trust shared"]));
@@ -579,25 +579,25 @@ test("while a workspace opens, the search leaves Manage Workspaces for later", a
   expect(askedOf(host, "workspace.manage")).toEqual([{}]);
 });
 
-test("while a folder is linked, nothing that would wait for it is offered", async () => {
-  const { answers, greyed, answer } = slowly("workspace.link");
+test("while a folder is added, nothing that would wait for it is offered", async () => {
+  const { answers, greyed, answer } = slowly("workspace.add");
   showManage(answers);
   await expect
     .element(page.getByRole("heading", { name: "Services" }))
     .toBeVisible();
   const waiting = [
-    "Link a folder to Services…",
+    "Add a folder to Services…",
     "Open workspace Services",
-    "Unlink shared",
+    "Remove shared from the workspace",
     "Locate svc-live…",
-    "Unlink svc-live",
+    "Remove svc-live from the workspace",
   ];
-  await choose("link folder", "Link a folder to Services…");
+  await choose("add folder", "Add a folder to Services…");
   await expect.poll(greyed).toEqual(waiting);
   for (const name of [
-    "Choose a folder to link",
+    "Choose a folder to add",
     "Open workspace",
-    "Unlink shared",
+    "Remove shared from the workspace",
     "Locate svc-live",
   ]) {
     await expect.element(button(name)).toBeDisabled();

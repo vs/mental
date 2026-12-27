@@ -415,7 +415,7 @@ test("interface and code use the system's fonts at 13 px", async () => {
   expect([...document.fonts]).toEqual([]);
 });
 
-test("a workspace with no folder says how to link one", async () => {
+test("a workspace with no folder says how to add one", async () => {
   const empty = { ...services, repositories: [] };
   show(
     <App
@@ -426,7 +426,7 @@ test("a workspace with no folder says how to link one", async () => {
     />,
   );
   const how = page.getByText(
-    "Link a folder in Manage Workspaces to browse its files.",
+    "Add a folder in Manage Workspaces to browse its files.",
   );
   await expect.element(how).toBeVisible();
   await sidebar.click();
@@ -454,7 +454,7 @@ test.each(["light", "dark"])(
       tab("api.py"),
       tab("cli.py"),
       sidebar,
-      button("svc-live is missing: locate or unlink it"),
+      button("svc-live is missing: locate it or remove it from the workspace"),
       button("Workspace: Services"),
       page.getByText("def"),
     ]) {

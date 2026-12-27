@@ -30,7 +30,7 @@ export function useModels(host: Host, workspace: Workspace | undefined) {
   const read = useEffectEvent((id: string) =>
     ask(() => host.request("model.read", { workspace: id })),
   );
-  // Asked again with each list: a repository can be linked or located by then.
+  // Asked again with each list: a repository can be added or located by then.
   useEffect(() => {
     if (workspace) read(workspace.id);
   }, [workspace]);

@@ -2,7 +2,7 @@ import { basename, join } from "node:path";
 import { onTestFinished, vi } from "vitest";
 import { type Launched, launchTy } from "../../desktop/servers/launch.ts";
 import { ServerPool } from "../../desktop/servers/pool.ts";
-import type { LinkedRepository } from "../../desktop/trust.ts";
+import type { WorkspaceRepository } from "../../desktop/trust.ts";
 import { SYSTEM_WAIT } from "./limits.ts";
 import { type ServerPlan, standInServer } from "./servers.ts";
 
@@ -35,7 +35,7 @@ export async function standInPool(
   const launcher =
     (ending: string) =>
     async (
-      repository: LinkedRepository,
+      repository: WorkspaceRepository,
       signal: AbortSignal,
     ): Promise<Launched> => {
       const { program } = serverOf(`${basename(repository.path)}${ending}`);

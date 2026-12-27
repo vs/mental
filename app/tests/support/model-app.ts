@@ -2,7 +2,7 @@ import { onTestFinished } from "vitest";
 import { desktopHandlers } from "../../desktop/handlers.ts";
 import type { Model } from "../../host/contract.ts";
 import { untilSo } from "./heard-events.ts";
-import { linkFolders } from "./linked-folders.ts";
+import { addFolders } from "./added-folders.ts";
 import { standInWindows } from "./stand-in-windows.ts";
 
 /** Every model that is told of, and a wait for this many. */
@@ -22,13 +22,13 @@ export function heardModels() {
   };
 }
 
-/** The desktop part with folders linked, and what it tells of their models. */
+/** The desktop part with folders added, and what it tells of their models. */
 export async function modelApp(
   root: string,
   folders: string[],
   own: { mentalc?: string; betweenReadsMs?: number } = {},
 ) {
-  const { store, workspace, idOf } = await linkFolders(root, folders);
+  const { store, workspace, idOf } = await addFolders(root, folders);
   const { heard, tell, models } = heardModels();
   let picked = "";
   const { handlers, stop } = desktopHandlers(

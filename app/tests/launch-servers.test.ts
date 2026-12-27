@@ -8,10 +8,10 @@ import {
   test,
   vi,
 } from "vitest";
-import type { LinkedRepository } from "../desktop/trust.ts";
+import type { WorkspaceRepository } from "../desktop/trust.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
-import { linkedAt } from "./support/servers.ts";
+import { repositoryAt } from "./support/servers.ts";
 import { standIn } from "./support/stand-in.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
@@ -52,7 +52,7 @@ const never = new AbortController().signal;
 async function launch(
   picked: string | null,
   {
-    repository = linkedAt(fixture.tool, true),
+    repository = repositoryAt(fixture.tool, true),
     versionLimitMs = 10_000,
     signal = never,
   } = {},
@@ -148,10 +148,10 @@ test("a rust-analyzer that works starts with the app's own settings", async () =
 });
 
 /** Does `then` before the start that asks for trust the nth time. */
-function atTrust(nth: number, then: () => void): LinkedRepository {
+function atTrust(nth: number, then: () => void): WorkspaceRepository {
   let asked = 0;
   return {
-    ...linkedAt(fixture.tool, true),
+    ...repositoryAt(fixture.tool, true),
     whileTrusted: async (start) => {
       asked += 1;
       if (asked === nth) then();
@@ -171,7 +171,7 @@ test("a server that is ended before it starts never does", async () => {
   expect(await readFile(`${program}-ran`, "utf8")).toBe("--version\n");
 
   const { launchTy } = await import("../desktop/servers/launch.ts");
-  const python = linkedAt(fixture.shared);
+  const python = repositoryAt(fixture.shared);
   await expect(launchTy(program, bin, python, over.signal)).rejects.toBe(
     reason,
   );

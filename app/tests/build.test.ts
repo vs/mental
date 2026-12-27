@@ -31,7 +31,7 @@ import type { Build, BuildEnd, Model } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { untilSo } from "./support/heard-events.ts";
 import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
-import { linkFolders } from "./support/linked-folders.ts";
+import { addFolders } from "./support/added-folders.ts";
 import { assertOnDisk } from "./support/on-disk.ts";
 import { expectEnded, standIn, startedByAnother } from "./support/stand-in.ts";
 import {
@@ -81,19 +81,19 @@ function heardBuilds() {
   };
 }
 
-/** The desktop part, with these folders linked and this `mentalc`. */
+/** The desktop part, with these folders added and this `mentalc`. */
 async function appWith(
   mentalc: string,
   folders = [fixture.shared],
   times: { limitMs?: number; betweenReadsMs?: number } = {},
 ) {
-  const linked = await linkFolders(fixture.root, folders);
-  return openedWith(linked, mentalc, times);
+  const added = await addFolders(fixture.root, folders);
+  return openedWith(added, mentalc, times);
 }
 
 /** As it starts with a data folder that it left before. */
 function openedWith(
-  { store, idOf, workspace }: Awaited<ReturnType<typeof linkFolders>>,
+  { store, idOf, workspace }: Awaited<ReturnType<typeof addFolders>>,
   mentalc: string,
   times = {},
 ) {
@@ -297,14 +297,14 @@ test("F11 cancels and marks", async () => {
 
 /** With a build of `shared` that has ended, and `mentalc` waits from now. */
 async function builtOnce() {
-  const linked = await linkFolders(fixture.root, [fixture.shared]);
+  const added = await addFolders(fixture.root, [fixture.shared]);
   const { path } = await standInMentalc(programs);
-  const app = openedWith(linked, path);
+  const app = openedWith(added, path);
   const told = app.nextModel();
   await app.start(app.idOf("shared"));
   expect((await told)?.state).toBe("current");
   const waiting = await standInMentalc(programs, {}, true);
-  return { ...waiting, app, linked };
+  return { ...waiting, app, added };
 }
 
 /** Builds whose records a test can hold up or watch. */
@@ -325,10 +325,10 @@ function buildsOf(mentalc: string, cancelMs?: number) {
 }
 
 describe("a build that is canceled", () => {
-  test("twice at once ends once, wherever its folder is linked", async () => {
+  test("twice at once ends once, wherever its folder is added", async () => {
     const { app, runs } = await builtOnce();
     const other = await app.store.create("Other");
-    const again = await app.store.link(other.id, fixture.shared);
+    const again = await app.store.add(other.id, fixture.shared);
     await app.start(again.id);
     const { pid } = await runsOf(runs, 2);
     const cancels = [app.cancel(fixture.shared), app.cancel(fixture.shared)];
@@ -354,7 +354,7 @@ describe("a build that is canceled", () => {
   });
 
   test("marks the model until a build ends well, also after a restart", async () => {
-    const { app, path, linked, runs } = await builtOnce();
+    const { app, path, added, runs } = await builtOnce();
     const { shared } = fixture;
     await app.start(app.idOf("shared"));
     await runsOf(runs, 2);
@@ -363,7 +363,7 @@ describe("a build that is canceled", () => {
     expect(await app.modelIn(shared)).toBe("may-be-incomplete");
     await app.stop();
 
-    const next = openedWith(linked, path);
+    const next = openedWith(added, path);
     expect(await next.modelIn(shared)).toBe("may-be-incomplete");
     await standInMentalc(programs, { exit: 2, said: "No." });
     await next.start(next.idOf("shared"));
@@ -439,7 +439,7 @@ describe("an earlier build that still writes its record", () => {
     return { ...all, ...mentalc, disk, written, isHeld };
   }
 
-  test("is waited for by the next one, also after an unlink", async () => {
+  test("is waited for by the next one, also after its removal", async () => {
     const { builds, start, finish, disk, written, isHeld, ends, kept } =
       await heldBuild();
     const read = vi.spyOn(kept, "stored");
@@ -500,9 +500,9 @@ describe("a record that is carried", () => {
 });
 
 test("stopping the app ends its builds, and the next one marks the model", async () => {
-  const linked = await linkFolders(fixture.root, [fixture.shared]);
+  const added = await addFolders(fixture.root, [fixture.shared]);
   const { path, runs } = await standInMentalc(programs, {}, true);
-  const app = openedWith(linked, path);
+  const app = openedWith(added, path);
   await mkdir(join(fixture.shared, ".mental/model"), { recursive: true });
   await writeFile(join(fixture.shared, ".mental/model/a.jsonl"), "{}\n");
   await app.start(app.idOf("shared"));
@@ -513,7 +513,7 @@ test("stopping the app ends its builds, and the next one marks the model", async
     outcome: "canceled",
     endedAt: expect.any(Number),
   });
-  const next = openedWith(linked, path);
+  const next = openedWith(added, path);
   expect(await next.modelIn(fixture.shared)).toBe("may-be-incomplete");
 });
 
@@ -874,11 +874,11 @@ test("two repositories are built at once", async () => {
   await app.ends(2);
 });
 
-test("a folder linked in two workspaces has one build", async () => {
+test("a folder added to two workspaces has one build", async () => {
   const { path, finish } = await standInMentalc(programs, {}, true);
   const app = await appWith(path);
   const other = await app.store.create("Other");
-  const again = await app.store.link(other.id, fixture.shared);
+  const again = await app.store.add(other.id, fixture.shared);
   await app.start(app.idOf("shared"));
   expect((await app.start(again.id)).ok).toBe(false);
   await finish();
@@ -889,7 +889,7 @@ test("a folder linked in two workspaces has one build", async () => {
 });
 
 test.each([
-  ["unlinked", "workspace.unlink"],
+  ["removed", "workspace.drop"],
   ["removed with its workspace", "workspace.remove"],
 ] as const)("a build ends when its repository is %s", async (_, request) => {
   const { path, runs } = await standInMentalc(programs, {}, true);
@@ -906,14 +906,14 @@ test.each([
       end: {
         kind: "failed",
         message:
-          "The app ended the build, since its repository was unlinked or located somewhere else. Build the model again.",
+          "The app ended the build, since its repository was removed from the workspace or located somewhere else. Build the model again.",
         command: null,
       },
     },
   ]);
   await expectEnded(first.pid);
   const again = await app.store.create("Again");
-  const { id } = await app.store.link(again.id, fixture.shared);
+  const { id } = await app.store.add(again.id, fixture.shared);
   expect((await app.start(id)).ok).toBe(true);
   const { pid } = await runsOf(runs, 2);
   expect(app.heard.map(({ end }) => end?.kind)).toEqual([
@@ -921,7 +921,7 @@ test.each([
     "failed",
     undefined,
   ]);
-  await app.handlers["workspace.unlink"]({ repository: id });
+  await app.handlers["workspace.drop"]({ repository: id });
   await expectEnded(pid);
 });
 
@@ -961,7 +961,7 @@ test("a build in the folder that a repository is located to stays", async () => 
   const { path, runs, finish } = await standInMentalc(programs, {}, true);
   const app = await appWith(path);
   const other = await app.store.create("Other");
-  const { id } = await app.store.link(other.id, fixture.tool);
+  const { id } = await app.store.add(other.id, fixture.tool);
   await app.start(app.idOf("shared"));
   await app.start(id);
   await runsOf(runs, 2);
@@ -1037,14 +1037,14 @@ test("a run of a stand-in counts once it has said its process", async () => {
   expect((await runs()).map(({ pid }) => pid)).toEqual([12]);
 });
 
-test("an unlinked repository's ended build, and another's, stay", async () => {
+test("a removed repository's ended build, and another's, stay", async () => {
   const { path } = await standInMentalc(programs);
   const app = await appWith(path, [fixture.shared, fixture.svcLive]);
   await app.start(app.idOf("shared"));
   await app.ends();
   const { finish } = await standInMentalc(programs, {}, true);
   await app.start(app.idOf("svc-live"));
-  await app.handlers["workspace.unlink"]({ repository: app.idOf("shared") });
+  await app.handlers["workspace.drop"]({ repository: app.idOf("shared") });
   expect((await app.list()).map(({ end }) => end?.kind)).toEqual([
     "finished",
     undefined,

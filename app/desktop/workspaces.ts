@@ -15,7 +15,7 @@ import { writeAtomically } from "./files/atomic.ts";
 import { jsonFile } from "./files/json.ts";
 import { Folders } from "./folders.ts";
 import { LastWorkspace } from "./last-workspace.ts";
-import { type LinkedRepository, requireTrust } from "./trust.ts";
+import { type WorkspaceRepository, requireTrust } from "./trust.ts";
 
 const storedFolder = z.strictObject({
   id: z.uuid(),
@@ -33,7 +33,7 @@ const storedWorkspace = z.strictObject({
 type StoredFolder = z.infer<typeof storedFolder>;
 type StoredWorkspace = z.infer<typeof storedWorkspace>;
 
-/** Workspaces and their linked folders, one file each in the data folder. */
+/** Workspaces and their added folders, one file each in the data folder. */
 export class WorkspaceStore {
   readonly dataFolder: string;
   readonly #folder: string;
@@ -69,9 +69,9 @@ export class WorkspaceStore {
 
   /**
    * A folder that doesn't answer is missing; `list` says why. A repository that
-   * was unlinked or located while the folders were asked is left out.
+   * was removed or located while the folders were asked is left out.
    */
-  async repositoriesOf(workspace: string): Promise<LinkedRepository[]> {
+  async repositoriesOf(workspace: string): Promise<WorkspaceRepository[]> {
     const stored = await this.#afterLastChange(() => this.#stored(workspace));
     const { repositories } = (await this.#describe(stored)).workspace;
     const { folders } = await this.#afterLastChange(() =>
@@ -80,13 +80,13 @@ export class WorkspaceStore {
     return repositories.flatMap((found) => {
       const isStill = ({ id, path }: StoredFolder) =>
         id === found.id && path === found.path;
-      const linked = folders.find(isStill);
-      return linked ? [this.#linked(found, linked)] : [];
+      const held = folders.find(isStill);
+      return held ? [this.#withTrust(found, held)] : [];
     });
   }
 
-  /** What `repositoriesOf` gives for the workspace that links this one. */
-  async repositoriesAround(repository: string): Promise<LinkedRepository[]> {
+  /** What `repositoriesOf` gives for the workspace that holds this one. */
+  async repositoriesAround(repository: string): Promise<WorkspaceRepository[]> {
     const { workspace } = await this.#afterLastChange(() =>
       this.#holding(repository),
     );
@@ -111,7 +111,7 @@ export class WorkspaceStore {
     return (await this.#describe(renamed)).workspace;
   }
 
-  /** Forgets a workspace, and gives the IDs of what was linked in it. */
+  /** Forgets a workspace, and gives the IDs of the repositories it held. */
   remove(workspace: string): Promise<string[]> {
     return this.#afterLastChange(async () => {
       const { folders } = await this.#stored(workspace);
@@ -144,19 +144,19 @@ export class WorkspaceStore {
     return workspace === this.#open;
   }
 
-  async link(workspace: string, folder: string): Promise<Repository> {
+  async add(workspace: string, folder: string): Promise<Repository> {
     await this.#afterLastChange(() => this.#stored(workspace));
     const path = await this.#folders.canonical(folder);
-    const linked = { id: randomUUID(), path, trusted: false };
+    const added = { id: randomUUID(), path, trusted: false };
     await this.#afterLastChange(async () => {
       const stored = await this.#stored(workspace);
-      refuseLinked(path, stored.folders);
-      await this.#write({ ...stored, folders: [...stored.folders, linked] });
+      refuseAdded(path, stored.folders);
+      await this.#write({ ...stored, folders: [...stored.folders, added] });
     });
-    return (await this.#folders.describeAnyway(linked)).repository;
+    return (await this.#folders.describeAnyway(added)).repository;
   }
 
-  unlink(repository: string): Promise<void> {
+  drop(repository: string): Promise<void> {
     return this.#afterLastChange(async () => {
       const { workspace, others } = await this.#holding(repository);
       await this.#write({ ...workspace, folders: others });
@@ -175,9 +175,9 @@ export class WorkspaceStore {
     await this.#afterLastChange(() => this.#holding(repository));
     const path = await this.#folders.canonical(folder);
     let before = path;
-    const located = await this.#change(repository, (linked, others) => {
-      refuseLinked(path, others);
-      before = linked.path;
+    const located = await this.#change(repository, (held, others) => {
+      refuseAdded(path, others);
+      before = held.path;
       return { path, trusted: false };
     });
     await onStored(path, before);
@@ -186,40 +186,43 @@ export class WorkspaceStore {
 
   /** `path` is the folder that the user was shown. */
   async trust(repository: string, path: string): Promise<Repository> {
-    const trusted = await this.#change(repository, (linked) => {
-      requireFolder(linked, path);
+    const trusted = await this.#change(repository, (held) => {
+      requireFolder(held, path);
       return { trusted: true };
     });
     return (await this.#folders.describeAnyway(trusted)).repository;
   }
 
   /**
-   * Calls `use` with a linked repository whose folder is there, between two
-   * changes: what it starts for the repository is there for an unlink to stop.
+   * Calls `use` with an added repository whose folder is there, between two
+   * changes: what it starts for the repository is there for its removal to stop.
    */
   async withRepository<T>(
     repository: string,
-    use: (repository: LinkedRepository) => T,
+    use: (repository: WorkspaceRepository) => T,
   ): Promise<T> {
-    const { linked } = await this.#afterLastChange(() =>
+    const { held } = await this.#afterLastChange(() =>
       this.#holding(repository),
     );
-    const found = await this.#folders.describe(linked);
+    const found = await this.#folders.describe(held);
     requirePresent(found);
     return this.#afterLastChange(async () => {
-      const { linked } = await this.#holding(repository);
-      requireFolder(linked, found.path);
-      return use(this.#linked(found, linked));
+      const { held } = await this.#holding(repository);
+      requireFolder(held, found.path);
+      return use(this.#withTrust(found, held));
     });
   }
 
   /** Trust is what is stored now, whatever it was before `found` was read. */
-  #linked(found: Repository, { trusted }: StoredFolder): LinkedRepository {
+  #withTrust(
+    found: Repository,
+    { trusted }: StoredFolder,
+  ): WorkspaceRepository {
     const whileTrusted = <T extends object>(start: () => T) =>
       this.#afterLastChange(async () => {
-        const { linked } = await this.#holding(found.id);
-        requireFolder(linked, found.path);
-        requireTrust(linked);
+        const { held } = await this.#holding(found.id);
+        requireFolder(held, found.path);
+        requireTrust(held);
         return start();
       });
     return { ...found, trusted, whileTrusted };
@@ -239,22 +242,22 @@ export class WorkspaceStore {
   #change(
     repository: string,
     change: (
-      linked: StoredFolder,
+      held: StoredFolder,
       others: StoredFolder[],
     ) => Partial<StoredFolder>,
   ): Promise<StoredFolder> {
     return this.#afterLastChange(async () => {
-      const { workspace, linked, others } = await this.#holding(repository);
-      const result = { ...linked, ...change(linked, others) };
+      const { workspace, held, others } = await this.#holding(repository);
+      const result = { ...held, ...change(held, others) };
       const folders = workspace.folders.map((each) =>
-        each === linked ? result : each,
+        each === held ? result : each,
       );
       await this.#write({ ...workspace, folders });
       return result;
     });
   }
 
-  /** Runs one change of the app's own files at a time, and no linked folder's. */
+  /** Runs one change of the app's own files at a time, and no added folder's. */
   #afterLastChange<T>(change: () => Promise<T>): Promise<T> {
     const result = this.#lastChange.then(change);
     this.#lastChange = Promise.allSettled([result]);
@@ -271,19 +274,21 @@ export class WorkspaceStore {
   async #holding(repository: string) {
     const { stored, problems } = await this.#readAll();
     for (const workspace of stored) {
-      const linked = workspace.folders.find(({ id }) => id === repository);
-      if (linked !== undefined) {
-        const others = workspace.folders.filter((each) => each !== linked);
-        return { workspace, linked, others };
+      const held = workspace.folders.find(({ id }) => id === repository);
+      if (held !== undefined) {
+        const others = workspace.folders.filter((each) => each !== held);
+        return { workspace, held, others };
       }
     }
     const reasons =
       problems.length === 0
-        ? ["It may have been unlinked: reload the workspace."]
+        ? [
+            "It may have been removed from its workspace, and its files stay where they are: reload the workspace.",
+          ]
         : problems.map(({ message }) => message);
     throw new Failure({
       category: "not-found",
-      message: `No workspace that can be read links a repository with the ID ${repository}. ${reasons.join("\n")}`,
+      message: `No workspace that can be read has a repository with the ID ${repository}. ${reasons.join("\n")}`,
     });
   }
 
@@ -373,19 +378,19 @@ function workspaceFile(id: string) {
 }
 
 /** What was said or read of one folder doesn't hold for another. */
-function requireFolder(linked: StoredFolder, path: string): void {
-  if (linked.path === path) return;
+function requireFolder(held: StoredFolder, path: string): void {
+  if (held.path === path) return;
   throw new Failure({
     category: "not-found",
-    message: `The repository was located at ${linked.path} meanwhile, so nothing was done for ${path}. Check that this is the folder you mean, then try again.`,
+    message: `The repository was located at ${held.path} meanwhile, so nothing was done for ${path}. Check that this is the folder you mean, then try again.`,
   });
 }
 
-function refuseLinked(path: string, folders: StoredFolder[]): void {
+function refuseAdded(path: string, folders: StoredFolder[]): void {
   if (folders.some((each) => each.path === path)) {
     throw new Failure({
       category: "validation",
-      message: `${path} is already linked in this workspace. Pick another folder.`,
+      message: `${path} was already added to this workspace. Pick another folder.`,
     });
   }
 }
@@ -397,6 +402,6 @@ export function requirePresent({
   if (state === "present") return;
   throw new Failure({
     category: "not-found",
-    message: `The folder ${path} can't be found. Put it back if it was moved, or choose Locate or Unlink in Manage Workspaces.`,
+    message: `The folder ${path} can't be found. Put it back if it was moved, or choose Locate or Remove in Manage Workspaces.`,
   });
 }

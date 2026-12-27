@@ -4,7 +4,7 @@ import type { Found, Language, Place } from "../../host/contract.ts";
 import { asFailure, Failure } from "../failure.ts";
 import { answerWithin, diskIsSlow } from "../limit.ts";
 import type { DocumentSymbol, Position } from "../servers/messages.ts";
-import type { LinkedRepository } from "../trust.ts";
+import type { WorkspaceRepository } from "../trust.ts";
 import { DISK_MS, type Navigation, requireInText, symbolsOf } from "./asked.ts";
 import { declarationsAt } from "./declaration.ts";
 import {
@@ -84,7 +84,7 @@ export async function declaredBy(
   found: Found[],
   app: Searching,
   place: Place,
-): Promise<{ around: LinkedRepository[]; declared: Declared[] }> {
+): Promise<{ around: WorkspaceRepository[]; declared: Declared[] }> {
   const { diskMs = DISK_MS, store, servers, caches, signal } = app;
   const language = languageOf(place.path);
   const { around, name, files } = await answerWithin(
@@ -181,15 +181,15 @@ const isModule = ({ path }: OpenedFile) =>
   });
 
 export function repositoryIn(
-  around: LinkedRepository[],
+  around: WorkspaceRepository[],
   id: string,
-): LinkedRepository {
+): WorkspaceRepository {
   const found = around.find((each) => each.id === id);
   if (found) return found;
   throw new Failure({
     category: "not-found",
     message:
-      "The repository was unlinked while its declaration was found. Search again from another one.",
+      "The repository was removed from the workspace while its declaration was found. Search again from another one.",
   });
 }
 

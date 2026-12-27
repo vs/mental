@@ -12,7 +12,7 @@ import {
 } from "../servers/messages.ts";
 import type { ServerPool } from "../servers/pool.ts";
 import type { Conversation } from "../servers/server.ts";
-import type { LinkedRepository } from "../trust.ts";
+import type { WorkspaceRepository } from "../trust.ts";
 import type { WorkspaceStore } from "../workspaces.ts";
 import { documentAt, languageOf, type OpenedFile } from "./places.ts";
 import { isInText } from "./symbols.ts";
@@ -38,7 +38,7 @@ export interface Asked {
 
 type Talk<T> = (
   server: Conversation,
-  repository: LinkedRepository,
+  repository: WorkspaceRepository,
 ) => Promise<T>;
 
 /**

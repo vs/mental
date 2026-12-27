@@ -39,7 +39,7 @@ import { type Fixture, makeFixture } from "./support/fixture.ts";
 import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
 import { standIn } from "./support/stand-in.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
-import { stayingLinked } from "./support/staying-linked.ts";
+import { unchangingRepository } from "./support/unchanging-repository.ts";
 import {
   endWatch,
   foldersFollowed,
@@ -74,13 +74,13 @@ function expectTold(send: Mock, repository: string, path: string): void {
   expect(send).toHaveBeenLastCalledWith("files.changed", change);
 }
 
-/** Links the folders into a workspace, and trusts those named. */
-async function linked(folders: string[], trusted: string[] = []) {
+/** Adds the folders to a workspace, and trusts those named. */
+async function added(folders: string[], trusted: string[] = []) {
   const store = new WorkspaceStore(join(fixture.root, "data"));
   const { id: workspace } = await store.create("Services");
   const named = new Map<string, string>();
   for (const folder of folders) {
-    const { id } = await store.link(workspace, folder);
+    const { id } = await store.add(workspace, folder);
     named.set(folder, id);
     if (trusted.includes(folder)) await store.trust(id, folder);
   }
@@ -136,7 +136,7 @@ const lock = (
 test("F3 derives links", async () => {
   await followFolders();
   const { shared, svcLive, svcCopy, base, tool } = fixture;
-  const { ask, found, idOf, problems } = await linked(
+  const { ask, found, idOf, problems } = await added(
     [shared, svcLive, svcCopy, base, tool],
     [base, tool],
   );
@@ -146,18 +146,18 @@ test("F3 derives links", async () => {
     "svc-live -> shared by path",
     "tool -> base by path",
   ]);
-  await ask("workspace.unlink", { repository: idOf(shared) });
+  await ask("workspace.drop", { repository: idOf(shared) });
   expect(await found()).toEqual(["tool -> base by path"]);
 });
 
 test("links stay within one workspace, and one that is gone says so", async () => {
   const { shared, svcLive } = fixture;
-  const { ask, found } = await linked([svcLive]);
+  const { ask, found } = await added([svcLive]);
   const other = (await ask("workspace.create", { name: "Other" })) as {
     value: { id: string };
   };
   const store = new WorkspaceStore(join(fixture.root, "data"));
-  await store.link(other.value.id, shared);
+  await store.add(other.value.id, shared);
   expect(await found()).toEqual([]);
   await ask("workspace.remove", { workspace: other.value.id });
   expect(await ask("links.list", { workspace: other.value.id })).toMatchObject({
@@ -177,7 +177,7 @@ test("no Cargo runs in a repository that isn't trusted, and it has no links", as
     join(tool, ".cargo/config.toml"),
     `[build]\nrustc = "${compiler}"\n`,
   );
-  const { ask, found, idOf, problems } = await linked([base, tool]);
+  const { ask, found, idOf, problems } = await added([base, tool]);
   expect(await found()).toEqual([]);
   expect(await problems()).toEqual([]);
   await expect(stat(marker)).rejects.toThrow("ENOENT");
@@ -190,7 +190,7 @@ test("a repository that can't be read says why, and the others keep links", asyn
   const { shared, svcLive, svcCopy, base, tool } = fixture;
   await writeFile(join(svcCopy, "pyproject.toml"), "[project");
   await rm(join(tool, "Cargo.lock"));
-  const { found, problems } = await linked(
+  const { found, problems } = await added(
     [svcCopy, svcLive, shared, tool, base],
     [tool, base],
   );
@@ -211,7 +211,7 @@ test("a repository that can't be read says why, and the others keep links", asyn
 
 test("a missing folder has no links, and links to it stay", async () => {
   const { shared, svcLive } = fixture;
-  const { found, problems } = await linked([shared, svcLive]);
+  const { found, problems } = await added([shared, svcLive]);
   await rm(shared, { recursive: true });
   expect(await found()).toEqual(["svc-live -> shared by path"]);
   await rm(svcLive, { recursive: true });
@@ -222,7 +222,7 @@ test("a missing folder has no links, and links to it stay", async () => {
 test("a repository of both languages keeps the links of one if the other fails", async () => {
   const { shared, svcLive } = fixture;
   await writeFile(join(svcLive, "Cargo.toml"), "[package");
-  const { found, problems } = await linked([shared, svcLive], [svcLive]);
+  const { found, problems } = await added([shared, svcLive], [svcLive]);
   expect(await found()).toEqual(["svc-live -> shared by path"]);
   expect(await problems()).toMatchObject([
     { repository: "svc-live", command: "cargo tree --locked --offline" },
@@ -247,7 +247,7 @@ test("a repository that is slow to read holds back no other's links", async () =
   );
   onTestFinished(() => void vi.mocked(fs.open).mockReset());
   const repositories = [shared, svcLive, svcCopy].map((path) =>
-    stayingLinked(repositoryAt(path)),
+    unchangingRepository(repositoryAt(path)),
   );
   expect(await linksOf(repositories, 2_000)).toEqual({
     found: [{ from: svcLive, to: shared, by: "path" }],
@@ -285,7 +285,7 @@ describe("the packages of a repository", () => {
     const { shared } = fixture;
     const manifest = join(shared, "pyproject.toml");
     const { letGo, count } = await firstReads(manifest, pyproject("shared"));
-    const repository = stayingLinked(repositoryAt(shared));
+    const repository = unchangingRepository(repositoryAt(shared));
     const links = linksOf([repository]);
     const packages = packagesOf(repository, "python");
     letGo();
@@ -299,7 +299,7 @@ describe("the packages of a repository", () => {
     await rm(join(shared, "uv.lock"));
     const manifest = join(shared, "pyproject.toml");
     const { letGo, count } = await firstReads(manifest, pyproject("old"));
-    const repository = stayingLinked(repositoryAt(shared));
+    const repository = unchangingRepository(repositoryAt(shared));
     const slow = linksOf([repository]);
     await vi.waitFor(() => expect(count()).toBe(1), SYSTEM_WAIT);
     await linksOf([repository]);
@@ -314,12 +314,12 @@ test("an installed folder counts without a lock file", async () => {
   const { svcLive, shared } = fixture;
   await rm(join(svcLive, "uv.lock"));
   await put(join(svcLive, "pyproject.toml"), pyproject("svc-live", "shared"));
-  const { found } = await linked([shared, svcLive]);
+  const { found } = await added([shared, svcLive]);
   expect(await found()).toEqual(["svc-live -> shared by path"]);
 });
 
 async function expectLinkedByPath(folders: string[]) {
-  const { found, problems } = await linked(folders);
+  const { found, problems } = await added(folders);
   expect(await found()).toEqual(["svc-live -> shared by path"]);
   expect(await problems()).toEqual([]);
 }
@@ -351,7 +351,7 @@ test("a path in pyproject.toml links before anything is locked or installed", as
         'unasked = { path = "../shared" }',
       ),
   );
-  const { found, problems } = await linked([shared, svcLive, base, tool, user]);
+  const { found, problems } = await added([shared, svcLive, base, tool, user]);
   expect(await found()).toEqual([
     "svc-live -> shared by path",
     "user -> base by path",
@@ -372,7 +372,7 @@ test("a lock file wins over the paths in pyproject.toml", async () => {
     join(user, "uv.lock"),
     lock(["shared", registry], ["user", 'virtual = "."', ["shared"]]),
   );
-  const { found } = await linked([shared, user]);
+  const { found } = await added([shared, user]);
   expect(await found()).toEqual(["user -> shared by name"]);
 });
 
@@ -381,7 +381,7 @@ test("a changed pyproject.toml is told of, and its links are then other ones", a
   const user = join(root, "user");
   const file = join(user, "pyproject.toml");
   await put(file, pyproject("user"));
-  const { ask, found, idOf, send } = await linked([shared, user]);
+  const { ask, found, idOf, send } = await added([shared, user]);
   expect(await found()).toEqual([]);
   const repository = idOf(user);
   await ask("files.list", { repository });
@@ -396,7 +396,7 @@ test("a problem that is solved in a repository never opened is told of", async (
   const file = join(tool, "Cargo.lock");
   const locked = await readFile(file);
   await rm(file);
-  const { found, idOf, problems, send } = await linked([base, tool], [tool]);
+  const { found, idOf, problems, send } = await added([base, tool], [tool]);
   expect(await problems()).toMatchObject([
     { repository: "tool", command: "cargo generate-lockfile" },
   ]);
@@ -410,7 +410,7 @@ test("a problem that is solved in a repository never opened is told of", async (
 test("a package renamed in a repository never opened is told of", async () => {
   const { shared, svcCopy } = fixture;
   await rm(join(shared, "uv.lock"));
-  const { found, idOf, send } = await linked([shared, svcCopy]);
+  const { found, idOf, send } = await added([shared, svcCopy]);
   expect(await found()).toEqual(["svc-copy -> shared by name"]);
   await put(join(shared, "pyproject.toml"), pyproject("renamed"));
   tellChange(shared, "pyproject.toml");
@@ -420,13 +420,13 @@ test("a package renamed in a repository never opened is told of", async () => {
 
 test("only repositories opened are followed once another workspace is shown", async () => {
   const { base, shared, svcCopy } = fixture;
-  const { ask, idOf, links, send, workspace } = await linked([shared, svcCopy]);
+  const { ask, idOf, links, send, workspace } = await added([shared, svcCopy]);
   await links();
   await ask("files.list", { repository: idOf(shared) });
   const { value: other } = (await ask("workspace.create", {
     name: "Other",
   })) as { value: { id: string } };
-  const beside = await new WorkspaceStore(join(fixture.root, "data")).link(
+  const beside = await new WorkspaceStore(join(fixture.root, "data")).add(
     other.id,
     base,
   );
@@ -444,7 +444,7 @@ test("only repositories opened are followed once another workspace is shown", as
 
 test("a repository that can't be followed says so, and its links show", async () => {
   const { shared, svcLive } = fixture;
-  const { found, problems } = await linked([svcLive, shared]);
+  const { found, problems } = await added([svcLive, shared]);
   const message = "No more watches.";
   vi.mocked(follow).mockImplementationOnce(() => ({
     ...quietWatch(),
@@ -464,7 +464,7 @@ test("a repository that can't be followed says so, and its links show", async ()
 /** Lets every watch end right after it started, as the page then asks again. */
 async function endingWatches() {
   const { shared, svcLive } = fixture;
-  const app = await linked([svcLive, shared]);
+  const app = await added([svcLive, shared]);
   const reason = new Failure({ category: "unavailable", message: "No more." });
   vi.mocked(follow).mockClear();
   vi.mocked(follow).mockImplementation((_path, _changed, onEnd) => {
@@ -521,7 +521,7 @@ test("a repository whose watch ended is watched again once the user acts", async
 
 test("a second search for links starts no watch", async () => {
   const { shared, svcLive } = fixture;
-  const { links } = await linked([svcLive, shared]);
+  const { links } = await added([svcLive, shared]);
   vi.mocked(follow).mockClear();
   await links();
   expect(follow).toHaveBeenCalledTimes(2);
@@ -536,7 +536,7 @@ test.each([
   "watches are waited for before $name reads a file",
   async ({ reader, name, of }) => {
     const { shared } = fixture;
-    const { ask, idOf, workspace } = await linked([shared]);
+    const { ask, idOf, workspace } = await added([shared]);
     const read = vi.mocked(reader as (path: string) => unknown).mockClear();
     const started = Promise.withResolvers<void>();
     const watch = { ...quietWatch(), started: started.promise };
@@ -556,7 +556,7 @@ test.each([
 
 test("a repository never opened that is moved away tells only of a change", async () => {
   const { shared, svcLive } = fixture;
-  const { idOf, links, send } = await linked([svcLive, shared]);
+  const { idOf, links, send } = await added([svcLive, shared]);
   await links();
   const repository = idOf(shared);
   tellChange(shared, "new.py");
@@ -585,7 +585,7 @@ test("a broken or unreadable record of an installed folder is a problem", async 
   await put(join(svcLive, "pyproject.toml"), pyproject("svc-live", "shared"));
   const record = join(svcLive, SHARED_INFO);
   await writeFile(record, "{");
-  const { found, problems } = await linked([shared, svcLive]);
+  const { found, problems } = await added([shared, svcLive]);
   expect(await found()).toEqual(["svc-live -> shared by name"]);
   expect(await problems()).toEqual([
     {
@@ -617,7 +617,7 @@ test("Python names are compared as PyPI does", async () => {
   const { root } = fixture;
   await put(join(root, "one/pyproject.toml"), pyproject("Shared.Lib__x"));
   await put(join(root, "two/pyproject.toml"), pyproject("two", "shared_LIB-X"));
-  const { found } = await linked([join(root, "one"), join(root, "two")]);
+  const { found } = await added([join(root, "one"), join(root, "two")]);
   expect(await found()).toEqual(["two -> one by name"]);
 });
 
@@ -644,13 +644,13 @@ test("each member of a uv workspace is the repository's own", async () => {
   await put(join(root, "out/pyproject.toml"), pyproject("out"));
   await put(join(root, "user/pyproject.toml"), pyproject("user", "lib"));
   const all = ["mono", "out", "user", "shared"].map((name) => join(root, name));
-  const { found } = await linked(all);
+  const { found } = await added(all);
   expect(await found()).toEqual([
     "mono -> out by path",
     "mono -> shared by name",
     "user -> mono by name",
   ]);
-  const { found: withLib } = await linked([join(mono, "packages/lib"), mono]);
+  const { found: withLib } = await added([join(mono, "packages/lib"), mono]);
   expect(await withLib()).toEqual(["mono -> mono/packages/lib by path"]);
 });
 
@@ -680,12 +680,12 @@ test("each member of a Cargo workspace is the repository's own", async () => {
     stdio: "ignore",
     timeout: 30_000,
   });
-  const { found, problems } = await linked([mono, base], [mono]);
+  const { found, problems } = await added([mono, base], [mono]);
   expect(await problems()).toEqual([]);
   expect(await found()).toEqual(["crates -> base by path"]);
 });
 
-test("symbolic links and .. lead to the linked folder", async () => {
+test("symbolic links and .. lead to the folder itself", async () => {
   const { root, shared, svcCopy } = fixture;
   await symlink(shared, join(root, "alias"));
   await put(
@@ -695,7 +695,7 @@ test("symbolic links and .. lead to the linked folder", async () => {
       ["svc-copy", 'virtual = "."', ["shared"]],
     ),
   );
-  const { found } = await linked([shared, svcCopy]);
+  const { found } = await added([shared, svcCopy]);
   expect(await found()).toEqual(["svc-copy -> shared by path"]);
 });
 
@@ -744,7 +744,7 @@ test("a path wins over a name, for a dependency and between repositories", () =>
   ]);
 });
 
-test("a path that is in no linked repository leaves the name", () => {
+test("a path that is in no added repository leaves the name", () => {
   expect(
     findLinks([
       facts("/a/one", own("/a/one", "one", [{ name: "lib", path: "/b/lib" }])),

@@ -71,7 +71,7 @@ export function useOpenFiles(
   }
 
   function followWorkspaces(change: Payload<"workspace.changed">): void {
-    for (const repository of change.unlinked) {
+    for (const repository of change.dropped) {
       listings.forget(repository);
       libraries.forget(repository);
       forgetContents(repository);
@@ -215,9 +215,9 @@ function useTabs(host: Host, shown: Workspace | undefined) {
   );
   const { keepOnly, ...held } = useContents(host);
   const workspace = shown?.id ?? "";
-  const linked = shown?.repositories.map(({ id }) => id) ?? [];
-  const isLinked = ({ repository }: OpenFile) => linked.includes(repository);
-  const tabs = keepTabs(tabsOf.get(workspace) ?? noTabs, isLinked);
+  const added = shown?.repositories.map(({ id }) => id) ?? [];
+  const isAdded = ({ repository }: OpenFile) => added.includes(repository);
+  const tabs = keepTabs(tabsOf.get(workspace) ?? noTabs, isAdded);
   const selected = tabs.tabs.find(({ id }) => id === tabs.selected);
   const everyTab = [...tabsOf.values()].flatMap((each) => each.tabs);
 
@@ -232,7 +232,7 @@ function useTabs(host: Host, shown: Workspace | undefined) {
 
   const { dropPlaces, leaveFile, ...visits } = useVisits({
     workspace,
-    isLinked,
+    isAdded,
     here: () => selected && held.spotOf(selected),
     open(spot) {
       setTabs(openTemporary(tabs, spot.place));

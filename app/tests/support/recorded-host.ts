@@ -84,8 +84,8 @@ export const recorded: Answers = {
   "workspace.switch": () => ({ ok: true, value: undefined }),
   "workspace.manage": () => ({ ok: true, value: undefined }),
   "menu.show": () => ({ ok: true, value: undefined }),
-  "workspace.link": () => ({ ok: true, value: shared }),
-  "workspace.unlink": () => ({ ok: true, value: undefined }),
+  "workspace.add": () => ({ ok: true, value: shared }),
+  "workspace.drop": () => ({ ok: true, value: undefined }),
   "workspace.locate": () => ({
     ok: true,
     value: { ...missingSvcLive, languages: ["python"], state: "present" },

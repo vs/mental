@@ -66,7 +66,7 @@ export interface Asking {
 }
 
 /**
- * Talks with the server of a linked repository, which has `limitMs` once it is
+ * Talks with the server of an added repository, which has `limitMs` once it is
  * ready. The server is told to stop once the time is over or the signal aborts.
  */
 export async function askIn<T>(

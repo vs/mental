@@ -69,8 +69,8 @@ const pages: Record<
       "workspace.rename",
       "workspace.remove",
       "workspace.open",
-      "workspace.link",
-      "workspace.unlink",
+      "workspace.add",
+      "workspace.drop",
       "workspace.locate",
     ],
   },
@@ -170,7 +170,7 @@ export class AppWindows implements Windows {
     return this.#pick("manage", "folder", ["openDirectory"]);
   }
 
-  /** Not what a link leads to: rustup tells by the name what it stands for. */
+  /** Not what a symbolic link leads to: rustup tells by the name what it stands for. */
   pickProgram(): Promise<string | null> {
     return this.#pick("main", "program", [
       "openFile",

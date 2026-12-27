@@ -12,7 +12,7 @@ import {
   type WorkspaceSymbol,
   workspaceSymbols,
 } from "../servers/messages.ts";
-import type { LinkedRepository } from "../trust.ts";
+import type { WorkspaceRepository } from "../trust.ts";
 import { filePathOf } from "./places.ts";
 import { type NamedSymbol, rankSymbols } from "./search.ts";
 import type { Asking } from "./searching.ts";
@@ -29,11 +29,11 @@ export interface Names<Name> {
 
 interface Where {
   language: Language;
-  repository: LinkedRepository;
+  repository: WorkspaceRepository;
   /** The repositories whose servers of this language are asked. */
-  asked: LinkedRepository[];
+  asked: WorkspaceRepository[];
   /** All of the workspace. */
-  around: LinkedRepository[];
+  around: WorkspaceRepository[];
 }
 
 /** The protocol's numbers for what ty and rust-analyzer find. */
@@ -57,7 +57,7 @@ const KINDS = new Map([
 
 /**
  * The symbols that a repository's server finds, without those of a repository
- * linked inside it, whose own server is asked. ty gives no container, and the
+ * added inside it, whose own server is asked. ty gives no container, and the
  * start of the whole declaration instead of its name's: the file's tree has both.
  */
 export async function symbolsIn(
@@ -66,7 +66,7 @@ export async function symbolsIn(
   query: string,
 ): Promise<Names<NamedSymbol>> {
   const look = async ({ uri, path }: Candidate) => {
-    const file = await linkedFile(path, where);
+    const file = await repositoryFile(path, where);
     if (!file) return null;
     const symbols = await server.ask({
       method: "textDocument/documentSymbol",
@@ -144,8 +144,11 @@ function candidatesOf(
   });
 }
 
-/** `null` for one that is gone, or that a link leads out of the repository. */
-async function linkedFile(path: string, { repository, asked, around }: Where) {
+/** `null` for one that is gone, or that a symbolic link leads out of the repository. */
+async function repositoryFile(
+  path: string,
+  { repository, asked, around }: Where,
+) {
   const file = await realpath(path).catch((error: unknown) =>
     isMissing(error) ? undefined : path,
   );

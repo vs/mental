@@ -46,7 +46,7 @@ const base: Repository = {
   path: "/code/base",
   languages: ["rust"],
 };
-const linked = { ...services, repositories: [shared, base] };
+const filled = { ...services, repositories: [shared, base] };
 
 beforeEach(() => page.viewport(1280, 800));
 
@@ -115,7 +115,7 @@ const begins = (host: RecordedHost, search: string, ...names: Repository[]) =>
   tell(host, search, { waiting: names.map(({ id }) => id) });
 
 const inTwo: Partial<LiveAnswers> = {
-  "workspace.list": () => workspaceList([linked]),
+  "workspace.list": () => workspaceList([filled]),
 };
 
 /** Opens the picker with a query typed and asked for. */
@@ -134,19 +134,19 @@ interface SearchOptions {
 }
 
 /** One whose workspace can lose a repository meanwhile. */
-async function searchUntilUnlinked() {
-  let list = [linked];
+async function searchUntilRemoved() {
+  let list = [filled];
   const started = await search("a", {
     answers: { "workspace.list": () => workspaceList(list) },
   });
-  const unlinkBase = () => {
-    list = [{ ...linked, repositories: [shared] }];
+  const removeBase = () => {
+    list = [{ ...filled, repositories: [shared] }];
     started.host.tell("workspace.changed", {
-      unlinked: [base.id],
+      dropped: [base.id],
       located: [],
     });
   };
-  return { ...started, unlinkBase };
+  return { ...started, removeBase };
 }
 
 const optionLabels = () =>
@@ -170,7 +170,7 @@ test("a search by name opens a file, and Back returns", async () => {
   const next = await searched(host, "client");
   expect(searches(host).at(-1)).toEqual({
     search: next,
-    workspace: linked.id,
+    workspace: filled.id,
     what: "files",
     query: "client",
   });
@@ -481,11 +481,11 @@ describe("Enter before the results are there", () => {
   });
 
   test("does nothing if nothing is found, then or later", async () => {
-    const { host, search: asked, unlinkBase } = await searchUntilUnlinked();
+    const { host, search: asked, removeBase } = await searchUntilRemoved();
     await press("{Enter}");
     tell(host, asked, {});
     await expect.element(status).toHaveTextContent("No files found.");
-    unlinkBase();
+    removeBase();
     await askedTwice(host, "a");
     tell(host, await searched(host, "a"), { results: some("client.py") });
     await expect.element(status).toHaveTextContent("1 file.");
@@ -572,7 +572,7 @@ test("the reader's place in the list is kept while other results come, and is ne
 
 /** The arrows reach it, and then two better ones are all that is listed. */
 async function reachUnlisted(reached: NamedPlace) {
-  const { host, search: asked, unlinkBase } = await searchUntilUnlinked();
+  const { host, search: asked, removeBase } = await searchUntilRemoved();
   const [first, second] = some("a1", "a2") as [NamedPlace, NamedPlace];
   tell(host, asked, { results: [first, reached], waiting: [base.id] });
   await expect.element(options).toHaveLength(2);
@@ -580,7 +580,7 @@ async function reachUnlisted(reached: NamedPlace) {
   tell(host, asked, { results: [first, second] });
   await expect.element(options).toHaveLength(3);
   expect(activeOption()).toMatch(reached.place.path);
-  return unlinkBase;
+  return removeBase;
 }
 
 describe("the place in the list of a reader who uses no arrows", () => {
@@ -635,9 +635,9 @@ test("a row that the reader reached opens even if better ones took its place", a
   await expect.element(shownTab).toHaveAccessibleName("client.py");
 });
 
-test("a row that the reader reached is gone once its repository is unlinked", async () => {
-  const unlinkBase = await reachUnlisted(file("b.rs", base));
-  unlinkBase();
+test("a row that the reader reached is gone once its repository is removed", async () => {
+  const removeBase = await reachUnlisted(file("b.rs", base));
+  removeBase();
   await expect.element(options).toHaveLength(2);
   expect(activeOption()).toBe("a1, shared, a1");
 });
@@ -724,18 +724,18 @@ test("the picker gives the focus back to where it was", async () => {
 });
 
 test("the picker gives the focus to the page if what had it is gone", async () => {
-  const answers = switchable([linked, tools]);
+  const answers = switchable([filled, tools]);
   const host = await showFiles(disk(), answers);
   await press(FILES);
   await searched(host, "");
   await answers["workspace.switch"]({ workspace: tools.id });
-  host.tell("workspace.changed", { unlinked: [], located: [] });
+  host.tell("workspace.changed", { dropped: [], located: [] });
   await expect.element(picker).not.toBeInTheDocument();
   await expect.element(page.getByRole("main")).toHaveFocus();
   expect(cancelled(host)).toHaveLength(1);
 });
 
-test("the picker says so if no workspace is open, or nothing is linked", async () => {
+test("the picker says so if no workspace is open, or it has no folder", async () => {
   const answers = switchable([tools]);
   const list = answers["workspace.list"];
   const open = vi.fn(list);
@@ -751,12 +751,14 @@ test("the picker says so if no workspace is open, or nothing is linked", async (
     .toHaveTextContent("No workspace is open, so there is nothing to search.");
   await picker.getByRole("button", { name: "Manage workspaces…" }).click();
   await expect.element(picker).not.toBeInTheDocument();
-  host.tell("workspace.changed", { unlinked: [], located: [] });
+  host.tell("workspace.changed", { dropped: [], located: [] });
   await expect.element(page.getByText("No file is open")).toBeVisible();
   await press(FILES);
   await expect
     .element(status)
-    .toHaveTextContent("No folder is linked, so there is nothing to search.");
+    .toHaveTextContent(
+      "The workspace has no folder, so there is nothing to search.",
+    );
   await expect.element(options).not.toBeInTheDocument();
   expect(host.asked).toEqual([["workspace.manage", {}]]);
 });
@@ -773,7 +775,7 @@ const problems = [
 ];
 
 test("what a search by name misses is named, with a button that trusts", async () => {
-  let list = [linked];
+  let list = [filled];
   const { host, search: asked } = await search("a", {
     keys: SYMBOLS,
     answers: { "workspace.list": () => workspaceList(list) },
@@ -785,7 +787,7 @@ test("what a search by name misses is named, with a button that trusts", async (
     .element(said("shared").getByRole("button"))
     .not.toBeInTheDocument();
   const trust = said("base").getByRole("button", { name: "Trust base" });
-  list = [{ ...linked, repositories: [shared, { ...base, trusted: true }] }];
+  list = [{ ...filled, repositories: [shared, { ...base, trusted: true }] }];
   await trust.click();
   expect(askedFor(host, "workspace.trust")).toEqual([
     { repository: base.id, path: base.path },
@@ -1005,8 +1007,8 @@ test("a refusal that comes after a newer query was typed isn't told", async () =
   expect(optionLabels()).toEqual(["ab.py, shared, ab.py"]);
 });
 
-test("what a search by name misses isn't told of a repository that is unlinked by now", async () => {
-  const { host, search: asked, unlinkBase } = await searchUntilUnlinked();
+test("what a search by name misses isn't told of a repository that is removed by now", async () => {
+  const { host, search: asked, removeBase } = await searchUntilRemoved();
   const told = {
     results: [file("a.py"), file("b.rs", base)],
     problems,
@@ -1014,7 +1016,7 @@ test("what a search by name misses isn't told of a repository that is unlinked b
   };
   tell(host, asked, told);
   await expect.element(options).toHaveLength(2);
-  unlinkBase();
+  removeBase();
   await expect.element(options).toHaveLength(1);
   await expect.element(alert).toHaveLength(1);
   await expect.element(status).toHaveTextContent("1 file.");
@@ -1057,8 +1059,8 @@ describe("the look of the picker", () => {
     ],
   };
   const inThree = {
-    ...linked,
-    repositories: [...linked.repositories, missingSvcLive],
+    ...filled,
+    repositories: [...filled.repositories, missingSvcLive],
   };
   const shownWith = async () => {
     const { host, search: asked } = await search("Client", {

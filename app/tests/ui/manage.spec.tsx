@@ -33,7 +33,7 @@ const refused: HostError = {
   message: "Another repository holds that folder. Pick a different one.",
 };
 const unread: HostError = { category: "unavailable", message: "No access." };
-const nothing = { unlinked: [], located: [] };
+const nothing = { dropped: [], located: [] };
 
 const button = (name: string) =>
   page.getByRole("button", { name, exact: true });
@@ -70,7 +70,7 @@ function showManage(
 function showWithSlowPicker() {
   const picked = Promise.withResolvers<void>();
   const { asked } = showManage([services], {
-    "workspace.link": async () => {
+    "workspace.add": async () => {
       await picked.promise;
       return { ok: true, value: null };
     },
@@ -94,16 +94,16 @@ test("F16 manages workspaces", async () => {
       host.tell("workspace.changed", nothing);
       return { ok: true, value: found[0] };
     },
-    "workspace.unlink": ({ repository }) => {
+    "workspace.drop": ({ repository }) => {
       const { repositories, ...rest } = found[0] as Workspace;
       const left = repositories.filter(({ id }) => id !== repository);
       found[0] = { ...rest, repositories: left };
-      host.tell("workspace.changed", { ...nothing, unlinked: [repository] });
+      host.tell("workspace.changed", { ...nothing, dropped: [repository] });
       return { ok: true, value: undefined };
     },
     "workspace.remove": () => {
       found.shift();
-      host.tell("workspace.changed", { ...nothing, unlinked: [shared.id] });
+      host.tell("workspace.changed", { ...nothing, dropped: [shared.id] });
       return { ok: true, value: undefined };
     },
   });
@@ -116,7 +116,7 @@ test("F16 manages workspaces", async () => {
   await newName.fill("Reports");
   await userEvent.keyboard("{Enter}");
   await expect.element(button("Workspace: Reports")).toBeVisible();
-  await button("Unlink svc-live").click();
+  await button("Remove svc-live from the workspace").click();
   await expect.element(repositories).not.toMatchTextContent("svc-live");
   await expect.element(repositories).toMatchTextContent("shared");
 
@@ -124,13 +124,19 @@ test("F16 manages workspaces", async () => {
   await expect.element(confirmation).toMatchTextContent("Reports");
   await expect
     .element(confirmation)
-    .toMatchTextContent("folders stay where they are");
-  await confirmation.getByRole("button", { name: "Remove" }).click();
+    .toMatchTextContent(
+      "folders stay where they are, and no file in them is changed or deleted",
+    );
+  await confirmation
+    .getByRole("button", {
+      name: "Remove workspace",
+    })
+    .click();
   await expect.element(workspaces).not.toMatchTextContent("Reports");
   await expect.element(heading("Tools")).toHaveFocus();
   expect(host.asked).toEqual([
     ["workspace.rename", { workspace: services.id, name: "Reports" }],
-    ["workspace.unlink", { repository: missingSvcLive.id }],
+    ["workspace.drop", { repository: missingSvcLive.id }],
     ["workspace.remove", { workspace: services.id }],
   ]);
 });
@@ -159,7 +165,7 @@ test("the workspace shown is opened", async () => {
   expect(asked).toEqual([["workspace.open", { workspace: tools.id }]]);
 });
 
-test("only a missing folder is located, and both are unlinked", async () => {
+test("only a missing folder is located, and both are removed", async () => {
   showManage([services]);
   await expect.element(button("Locate svc-live")).toBeVisible();
   const [first, second] = folders.getByRole("listitem").elements();
@@ -167,9 +173,22 @@ test("only a missing folder is located, and both are unlinked", async () => {
   expect(second?.textContent).toContain(
     "svc-live/code/svc-live can't be found",
   );
-  await expect.element(button("Unlink svc-live")).toBeVisible();
-  await expect.element(button("Unlink shared")).toBeVisible();
+  await expect
+    .element(button("Remove svc-live from the workspace"))
+    .toBeVisible();
+  await expect
+    .element(button("Remove shared from the workspace"))
+    .toBeVisible();
   await expect.element(button("Locate shared")).not.toBeInTheDocument();
+});
+
+test("the button that removes a folder says that no file is deleted", async () => {
+  showManage([services]);
+  await expect
+    .element(button("Remove shared from the workspace"))
+    .toHaveAccessibleDescription(
+      "Your folders stay where they are, also those you remove from the workspace. Nothing here changes or deletes a file in them.",
+    );
 });
 
 test("a missing repository is located", async () => {
@@ -189,47 +208,49 @@ test("a missing repository is located", async () => {
   ]);
 });
 
-test("a repository is unlinked", async () => {
+test("a repository is removed", async () => {
   const found = [services];
   const { asked } = showManage(found, {
-    "workspace.unlink": () => {
+    "workspace.drop": () => {
       found[0] = { ...services, repositories: [shared] };
       return { ok: true, value: undefined };
     },
   });
-  await button("Unlink svc-live").click();
-  await expect.element(button("Unlink svc-live")).not.toBeInTheDocument();
+  await button("Remove svc-live from the workspace").click();
+  await expect
+    .element(button("Remove svc-live from the workspace"))
+    .not.toBeInTheDocument();
   await expect.element(heading("Services")).toHaveFocus();
   await expect.element(folders).toMatchTextContent("shared");
   expect(asked).toEqual([
-    ["workspace.unlink", { repository: missingSvcLive.id }],
+    ["workspace.drop", { repository: missingSvcLive.id }],
   ]);
 });
 
-test("a folder is linked into the workspace shown", async () => {
+test("a folder is added to the workspace shown", async () => {
   const found = [tools];
   const { asked } = showManage(found, {
-    "workspace.link": () => {
+    "workspace.add": () => {
       found[0] = { ...tools, repositories: [shared] };
       return { ok: true, value: shared };
     },
   });
-  await button("Choose a folder to link").click();
+  await button("Choose a folder to add").click();
   await expect.element(folders).toMatchTextContent("shared");
-  expect(asked).toEqual([["workspace.link", { workspace: tools.id }]]);
+  expect(asked).toEqual([["workspace.add", { workspace: tools.id }]]);
 });
 
 test("a refused request says why until the next one works", async () => {
-  const replies: ReturnType<LiveAnswers["workspace.link"]>[] = [
+  const replies: ReturnType<LiveAnswers["workspace.add"]>[] = [
     { ok: false, error: refused },
     { ok: true, value: null },
   ];
   showManage([services], {
-    "workspace.link": () => replies.shift() ?? { ok: true, value: null },
+    "workspace.add": () => replies.shift() ?? { ok: true, value: null },
   });
-  await button("Choose a folder to link").click();
+  await button("Choose a folder to add").click();
   await expect.element(alert).toMatchTextContent(refused.message);
-  await button("Choose a folder to link").click();
+  await button("Choose a folder to add").click();
   await expect.element(page.getByText(refused.message)).not.toBeInTheDocument();
 });
 
@@ -247,7 +268,7 @@ test("the first workspace is named and then shown", async () => {
   await expect.element(button("New workspace")).not.toBeInTheDocument();
   await userEvent.keyboard("Tools{Enter}");
   await expect.element(heading("Tools")).toHaveFocus();
-  await expect.element(button("Choose a folder to link")).toBeVisible();
+  await expect.element(button("Choose a folder to add")).toBeVisible();
   expect(asked).toEqual([["workspace.create", { name: "Tools" }]]);
 });
 
@@ -285,7 +306,7 @@ test("another workspace is chosen, and naming one is called off", async () => {
   await button("New workspace").click();
   await expect.element(nameField).toHaveFocus();
   await expect
-    .element(button("Choose a folder to link"))
+    .element(button("Choose a folder to add"))
     .not.toBeInTheDocument();
   await button("Cancel").click();
   await expect.element(heading("Tools")).toHaveFocus();
@@ -315,10 +336,10 @@ test("another workspace is created and shown", async () => {
 test("a workspace that can't be read is reported beside the others", async () => {
   showManage([], {
     "workspace.list": () => workspaceList([services], unreadable),
-    "workspace.link": () => ({ ok: false, error: refused }),
+    "workspace.add": () => ({ ok: false, error: refused }),
   });
   await expectReportedBeside(folders);
-  await button("Choose a folder to link").click();
+  await button("Choose a folder to add").click();
   await expect.element(alert).toMatchTextContent(refused.message);
   await expectReportedBeside(folders);
 });
@@ -335,9 +356,9 @@ test("a refusal and a list that fails after it are both shown", async () => {
   const replies = [workspaceList([services])];
   showManage([], {
     "workspace.list": () => replies.shift() ?? { ok: false, error: unread },
-    "workspace.link": () => ({ ok: false, error: refused }),
+    "workspace.add": () => ({ ok: false, error: refused }),
   });
-  await button("Choose a folder to link").click();
+  await button("Choose a folder to add").click();
   await expect.element(button("Try again")).toBeVisible();
   await expect.element(page.getByText(refused.message)).toBeVisible();
   await expect.element(page.getByText(unread.message)).toBeVisible();
@@ -366,16 +387,16 @@ test("a workspace file that must be corrected first offers no new try", async ()
 test("a refusal that a workspace's problem already says shows once", async () => {
   showManage([], {
     "workspace.list": () => workspaceList([services], [refused]),
-    "workspace.link": () => ({ ok: false, error: refused }),
-    "workspace.unlink": () => ({
+    "workspace.add": () => ({ ok: false, error: refused }),
+    "workspace.drop": () => ({
       ok: false,
-      error: { ...refused, message: "Not linked." },
+      error: { ...refused, message: "Not removed." },
     }),
   });
-  await button("Unlink shared").click();
-  await expect.element(page.getByText("Not linked.")).toBeVisible();
-  await button("Choose a folder to link").click();
-  await expect.element(page.getByText("Not linked.")).not.toBeInTheDocument();
+  await button("Remove shared from the workspace").click();
+  await expect.element(page.getByText("Not removed.")).toBeVisible();
+  await button("Choose a folder to add").click();
+  await expect.element(page.getByText("Not removed.")).not.toBeInTheDocument();
   expect(page.getByText(refused.message).elements()).toHaveLength(1);
 });
 
@@ -390,17 +411,17 @@ test("the name field is next once a list read again is empty", async () => {
 
 test("a request keeps the focus, and no other is sent meanwhile", async () => {
   const { asked, pickNothing } = showWithSlowPicker();
-  const link = button("Choose a folder to link");
-  await link.click();
+  const add = button("Choose a folder to add");
+  await add.click();
   await expect.element(whole()).toHaveAttribute("aria-busy", "true");
-  await expect.element(link).toHaveFocus();
+  await expect.element(add).toHaveFocus();
   await userEvent.keyboard("{Enter}");
-  await button("Unlink shared").click({ force: true });
-  await link.click({ force: true });
+  await button("Remove shared from the workspace").click({ force: true });
+  await add.click({ force: true });
   pickNothing();
   await expect.element(whole()).toHaveAttribute("aria-busy", "false");
-  await expect.element(link).toHaveFocus();
-  expect(asked).toEqual([["workspace.link", { workspace: services.id }]]);
+  await expect.element(add).toHaveFocus();
+  expect(asked).toEqual([["workspace.add", { workspace: services.id }]]);
 });
 
 test("a name that is sent twice makes one workspace", async () => {
@@ -421,8 +442,8 @@ test("a name that is sent twice makes one workspace", async () => {
 });
 
 test("a request that breaks off says so and leaves the page usable", async () => {
-  const { asked } = showManage([services], { "workspace.link": breakOff });
-  await expectUsable(button("Choose a folder to link"), asked);
+  const { asked } = showManage([services], { "workspace.add": breakOff });
+  await expectUsable(button("Choose a folder to add"), asked);
 });
 
 test("a list that breaks off says so and is read again", async () => {
@@ -477,7 +498,9 @@ test("a removal is sent only once it's confirmed", async () => {
   const cancel = confirmation.getByRole("button", { name: "Cancel" });
   await expect.element(cancel).toHaveFocus();
   await expect
-    .element(page.getByRole("dialog", { name: "Remove Services?" }))
+    .element(
+      page.getByRole("dialog", { name: "Remove the workspace Services?" }),
+    )
     .toBeVisible();
   await userEvent.keyboard("{Escape}");
   await expect.element(confirmation).not.toBeInTheDocument();
@@ -491,9 +514,11 @@ test("a removal is sent only once it's confirmed", async () => {
 
 test("a removal confirmed during another request waits until it can be sent", async () => {
   const { asked, pickNothing } = showWithSlowPicker();
-  await button("Choose a folder to link").click();
+  await button("Choose a folder to add").click();
   await button("Remove workspace").click();
-  const remove = confirmation.getByRole("button", { name: "Remove" });
+  const remove = confirmation.getByRole("button", {
+    name: "Remove workspace",
+  });
   await expect.element(remove).toBeDisabled();
   (remove.element() as HTMLElement).focus();
   await userEvent.keyboard("{Enter}");
@@ -504,7 +529,7 @@ test("a removal confirmed during another request waits until it can be sent", as
   await userEvent.keyboard("{Enter}");
   await expect.element(confirmation).not.toBeInTheDocument();
   expect(asked).toEqual([
-    ["workspace.link", { workspace: services.id }],
+    ["workspace.add", { workspace: services.id }],
     ["workspace.remove", { workspace: services.id }],
   ]);
 });
@@ -514,7 +539,11 @@ test("a removal that fails says why and keeps the workspace", async () => {
     "workspace.remove": () => ({ ok: false, error: unread }),
   });
   await button("Remove workspace").click();
-  await confirmation.getByRole("button", { name: "Remove" }).click();
+  await confirmation
+    .getByRole("button", {
+      name: "Remove workspace",
+    })
+    .click();
   await expect.element(alert).toMatchTextContent(unread.message);
   await expect.element(heading("Services")).toBeVisible();
   await expect.element(button("Remove workspace")).toHaveFocus();
@@ -529,7 +558,11 @@ test("after the last workspace is removed the next one is named", async () => {
     },
   });
   await button("Remove workspace").click();
-  await confirmation.getByRole("button", { name: "Remove" }).click();
+  await confirmation
+    .getByRole("button", {
+      name: "Remove workspace",
+    })
+    .click();
   await expect.element(nameField).toHaveFocus();
 });
 
@@ -546,7 +579,7 @@ test("the page opens at the folder asked for, each time it is asked", async () =
   openAt(missingSvcLive.id);
   const found = [tools, services];
   showManage(found, {
-    "workspace.unlink": () => {
+    "workspace.drop": () => {
       found[1] = { ...services, repositories: [shared] };
       return { ok: true, value: undefined };
     },
@@ -562,8 +595,10 @@ test("the page opens at the folder asked for, each time it is asked", async () =
   openAt(missingSvcLive.id);
   await expect.element(missing).toHaveFocus();
   await expect.element(nameField).not.toBeInTheDocument();
-  await button("Unlink svc-live").click();
-  await expect.element(button("Unlink svc-live")).not.toBeInTheDocument();
+  await button("Remove svc-live from the workspace").click();
+  await expect
+    .element(button("Remove svc-live from the workspace"))
+    .not.toBeInTheDocument();
   await expect.element(heading("Services")).toBeVisible();
 });
 
@@ -617,7 +652,9 @@ test.each([820, 480, 320])(
       expect(left).toBeGreaterThanOrEqual(0);
       expect(right).toBeLessThanOrEqual(width);
     }
-    await expect.element(button(`Unlink ${path}`).first()).toBeVisible();
+    await expect
+      .element(button(`Remove ${path} from the workspace`).first())
+      .toBeVisible();
   },
 );
 
@@ -625,7 +662,7 @@ test.each(["light", "dark"])("text is readable in %s", async (scheme) => {
   showIn(scheme);
   await reduceMotion();
   showManage([services], {
-    "workspace.link": () => ({ ok: false, error: refused }),
+    "workspace.add": () => ({ ok: false, error: refused }),
   });
   const readable = (...expected: string[]) => {
     const texts = textsInSight();
@@ -634,21 +671,25 @@ test.each(["light", "dark"])("text is readable in %s", async (scheme) => {
     );
     expect(texts.filter(({ contrast }) => contrast < 4.5)).toEqual([]);
   };
-  await button("Choose a folder to link").click();
+  await button("Choose a folder to add").click();
   await expect.element(page.getByText(refused.message)).toBeVisible();
   readable("shared", "/code/shared", "2 folders", "Locate…", refused.message);
   await button("Remove workspace").click();
   await expect.element(confirmation).toBeVisible();
-  readable("Remove Services?", "Cancel", "Remove");
+  readable("Remove the workspace Services?", "Cancel", "Remove workspace");
   await confirmation.getByRole("button", { name: "Cancel" }).click();
   await button("New workspace").click();
   readable("Name the workspace", "Create workspace", "Cancel");
 });
 
-test("folders of the same name are located and unlinked by their paths", async () => {
+test("folders of the same name are located and removed by their paths", async () => {
   const twin = { ...missingSvcLive, name: shared.name, path: "/gone/shared" };
   showManage([{ ...services, repositories: [shared, twin] }]);
-  await expect.element(button("Unlink /code/shared")).toBeVisible();
-  await expect.element(button("Unlink /gone/shared")).toBeVisible();
+  await expect
+    .element(button("Remove /code/shared from the workspace"))
+    .toBeVisible();
+  await expect
+    .element(button("Remove /gone/shared from the workspace"))
+    .toBeVisible();
   await expect.element(button("Locate /gone/shared")).toBeVisible();
 });

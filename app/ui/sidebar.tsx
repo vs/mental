@@ -74,7 +74,7 @@ function RepositoryRow(props: RepositoryRowProps) {
             <RepositoryName {...props.repository} />
             <CommandButton
               id={`repository.missing:${id}`}
-              label={`${name} is missing: locate or unlink it`}
+              label={`${name} is missing: locate it or remove it from the workspace`}
             >
               <TriangleExclamationPoint size={15} className="warning" />
             </CommandButton>

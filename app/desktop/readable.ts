@@ -3,7 +3,7 @@ import { Access } from "./access.ts";
 import { libraryFile } from "./libraries/index.ts";
 import { standing } from "./libraries/reading.ts";
 import { stubsIn } from "./servers/launch.ts";
-import type { LinkedRepository } from "./trust.ts";
+import type { WorkspaceRepository } from "./trust.ts";
 
 /**
  * The canonical path of a file that the page may read: one of the repository,
@@ -11,7 +11,7 @@ import type { LinkedRepository } from "./trust.ts";
  * or absolute; for any other, it throws.
  */
 export async function readableFile(
-  repository: LinkedRepository,
+  repository: WorkspaceRepository,
   path: string,
   caches: string,
 ): Promise<string> {

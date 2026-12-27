@@ -164,14 +164,14 @@ const whyNot = {
 const found = z.strictObject({
   place,
   /**
-   * Whether it is a guess: the module and qualified name, in a linked
+   * Whether it is a guess: the module and qualified name, in an added
    * repository, of a declaration in an installed copy of it.
    */
   matchedByName: z.boolean(),
   /** The declaration in the copy, for one that was matched by name. */
   installedCopy: place.nullable(),
   /**
-   * Why the app couldn't tell whether a linked repository has it. The first of
+   * Why the app couldn't tell whether an added repository has it. The first of
    * several also says why another declaration can't be opened.
    */
   problem: z.string().nullable(),
@@ -217,7 +217,7 @@ const buildEnd = z.discriminatedUnion("kind", [
 
 /** The newest build of a folder since the app started. */
 const build = z.strictObject({
-  /** The repository's folder, which can be linked in more than one workspace. */
+  /** The repository's folder, which can be added to more than one workspace. */
   path: z.string(),
   /** In milliseconds since 1970. */
   startedAt: z.int(),
@@ -295,7 +295,7 @@ export const requests = {
     params: z.strictObject({ workspace: z.uuid() }),
     result: z.void(),
   },
-  /** Opens Manage Workspaces, at a linked folder if one is given. */
+  /** Opens Manage Workspaces, at an added folder if one is given. */
   "workspace.manage": {
     params: z.strictObject({ repository: z.uuid().optional() }),
     result: z.void(),
@@ -306,11 +306,11 @@ export const requests = {
     result: z.void(),
   },
   /** The user picks the folder; `null` when they cancel. */
-  "workspace.link": {
+  "workspace.add": {
     params: z.strictObject({ workspace: z.uuid() }),
     result: repository.nullable(),
   },
-  "workspace.unlink": {
+  "workspace.drop": {
     params: z.strictObject({ repository: z.uuid() }),
     result: z.void(),
   },
@@ -364,7 +364,7 @@ export const requests = {
    */
   "navigation.hover": { params: place, result: z.string().nullable() },
   /**
-   * Finds where the name at a place is used in the linked repositories. It
+   * Finds where the name at a place is used in the added repositories. It
    * answers once the declaration is found, and fails without one; the usages
    * come in `usages.found`. It ends the search before it. It can take minutes
    * while a server loads.
@@ -468,11 +468,11 @@ export const events = {
   "command.run": z.strictObject({ page: pageName, id: z.string() }),
   /**
    * The workspaces are no longer what was listed: list them again. The
-   * repositories it names are no longer followed: those unlinked are gone, and
+   * repositories it names are no longer followed: those dropped are gone, and
    * the files of those located have to be listed again.
    */
   "workspace.changed": z.strictObject({
-    unlinked: z.array(z.uuid()),
+    dropped: z.array(z.uuid()),
     located: z.array(z.uuid()),
   }),
   /**
@@ -493,7 +493,7 @@ export const events = {
     error: hostError,
   }),
   /**
-   * Usages in linked repositories, and none in a library. One that was matched
+   * Usages in added repositories, and none in a library. One that was matched
    * by name can come again as one that wasn't, which counts.
    */
   "usages.found": z.strictObject({

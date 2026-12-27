@@ -11,7 +11,7 @@ import {
   type Question,
 } from "../servers/messages.ts";
 import type { Conversation } from "../servers/server.ts";
-import type { LinkedRepository } from "../trust.ts";
+import type { WorkspaceRepository } from "../trust.ts";
 import {
   type Asked,
   converseAbout,
@@ -56,7 +56,7 @@ interface Answer {
 
 /**
  * Where the name at a place is declared. A declaration in an installed copy of a
- * linked repository is looked for there, by its module and qualified name.
+ * added repository is looked for there, by its module and qualified name.
  */
 export function declarationsAt(
   {
@@ -76,7 +76,7 @@ export function declarationsAt(
       limitMs: answerMs,
     };
     const around = await app.store.repositoriesAround(place.repository);
-    return async (server: Conversation, repository: LinkedRepository) => {
+    return async (server: Conversation, repository: WorkspaceRepository) => {
       const surroundings = { repository, around, caches: app.caches };
       const declared = await answerWithin(answerMs, serverIsSlow, () =>
         declaredAt(server, document, { definition, goneMs }, surroundings),
@@ -246,4 +246,4 @@ const serverIsSlow = (limit: string) =>
   `The language server didn't answer within ${limit}. Try again in a moment.`;
 
 const matchIsSlow = (limit: string) =>
-  `The linked source wasn't found within ${limit}, so this is the installed copy. Try again in a moment.`;
+  `The source in the workspace wasn't found within ${limit}, so this is the installed copy. Try again in a moment.`;

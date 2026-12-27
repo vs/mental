@@ -13,8 +13,8 @@ import { type OpenedFile, openedAt, type Surroundings } from "./places.ts";
 const copyIn = { python: pythonCopy, rust: rustCopy };
 
 /**
- * The files of linked repositories that an installed file is a copy of, and
- * what couldn't be read to tell. An installer that names a linked folder is
+ * The files of added repositories that an installed file is a copy of, and
+ * what couldn't be read to tell. An installer that names an added folder is
  * believed; without one, every repository with a package of the name counts, as
  * it does for the links.
  */
@@ -27,8 +27,9 @@ export async function originalsOf(
   const copy = await copyIn[language](repository, path);
   if (!copy) return { found: [], problems: [] };
   const { localPath } = copy;
-  const isLinked = localPath !== null && closestRepository(localPath, around);
-  const { folders, problems } = isLinked
+  const isInWorkspace =
+    localPath !== null && closestRepository(localPath, around);
+  const { folders, problems } = isInWorkspace
     ? { folders: [localPath], problems: [] }
     : await foldersNamed(copy, language, surroundings);
   const found = await Promise.all(
@@ -38,7 +39,7 @@ export async function originalsOf(
 }
 
 /**
- * The folders of the packages of its name, in the linked repositories. One that
+ * The folders of the packages of its name, in the added repositories. One that
  * can't be read has a problem only if it has the name itself: any could hold
  * the package, and the links say already that some of theirs can be missing.
  */

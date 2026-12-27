@@ -166,7 +166,8 @@ export const jsonText = z.string().transform((text, context): unknown => {
 
 /**
  * The files of a library as sorted paths relative to its folder, without what
- * has a name in `skipped`. Links aren't followed, so nothing outside is found.
+ * has a name in `skipped`. Symbolic links aren't followed, so nothing outside is
+ * found.
  */
 export async function filesIn(
   library: string,
@@ -203,12 +204,12 @@ export async function namesIn(folder: string): Promise<string[]> {
   return (await unlessMissing(folder, readdir(folder))) ?? [];
 }
 
-/** The path without links, or `undefined` if it leads to nothing. */
+/** The path without symbolic links, or `undefined` if it leads to nothing. */
 export function canonicalPath(path: string): Promise<string | undefined> {
   return unlessMissing(path, realpath(path));
 }
 
-/** The path without links. One that leads nowhere stands as it is written. */
+/** The path without symbolic links. One that leads nowhere stands as it is written. */
 export async function standing(path: string): Promise<string> {
   return realpath(path).catch(() => path);
 }
@@ -223,7 +224,7 @@ export async function unlessMissing<T>(
     if (isMissing(error)) return undefined;
     throw new Failure({
       category: "unavailable",
-      message: `${path} can't be opened: ${error}. Make every folder and link on its way one you can open, then try again.`,
+      message: `${path} can't be opened: ${error}. Make every folder and symbolic link on its way one you can open, then try again.`,
     });
   }
 }

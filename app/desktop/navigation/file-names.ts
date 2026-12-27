@@ -1,6 +1,6 @@
 import { relative } from "node:path";
 import { listFiles } from "../files/tree.ts";
-import type { LinkedRepository } from "../trust.ts";
+import type { WorkspaceRepository } from "../trust.ts";
 
 /**
  * The files that the tree shows, kept from one letter of a query to the next. A
@@ -14,7 +14,7 @@ export class FileNames {
     this.#isFollowed = isFollowed;
   }
 
-  of(repository: LinkedRepository): Promise<string[]> {
+  of(repository: WorkspaceRepository): Promise<string[]> {
     const { id } = repository;
     const known = this.#lists.get(id);
     if (known) return known;
@@ -35,11 +35,11 @@ export class FileNames {
   }
 }
 
-/** Without those of the repositories linked inside it, which list their own. */
+/** Without those of the repositories added inside it, which list their own. */
 export function ownFiles(
   files: string[],
-  { path }: LinkedRepository,
-  around: LinkedRepository[],
+  { path }: WorkspaceRepository,
+  around: WorkspaceRepository[],
 ): string[] {
   const inner = around
     .map((each) => relative(path, each.path).normalize("NFC"))

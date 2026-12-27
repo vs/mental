@@ -117,7 +117,7 @@ test("an app whose disk never answers ends itself after 2 s", async () => {
   expect(exit).not.toHaveBeenCalled();
   expect(stopsAtKill[0]).toBe(2);
   expect(said).toHaveBeenCalledWith(
-    "Mental ended its own process, since disk requests were still open after 2 s (FSReqPromise, CloseReq). If a linked folder is on a network or an external disk, check that disk.",
+    "Mental ended its own process, since disk requests were still open after 2 s (FSReqPromise, CloseReq). If an added folder is on a network or an external disk, check that disk.",
   );
   expect(said).toHaveBeenCalledBefore(kill);
 });

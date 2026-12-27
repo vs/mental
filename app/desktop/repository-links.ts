@@ -6,7 +6,7 @@ import type { LanguagePackages } from "./libraries/reading.ts";
 import { rustPackages } from "./libraries/rust.ts";
 import { answerWithin } from "./limit.ts";
 import { findLinks, type RepositoryFacts } from "./links.ts";
-import type { LinkedRepository } from "./trust.ts";
+import type { WorkspaceRepository } from "./trust.ts";
 
 const packagesIn = { python: pythonPackages, rust: rustPackages };
 
@@ -18,7 +18,7 @@ const LIMIT_MS = 25_000;
  * is a problem of that one alone.
  */
 export function linksOf(
-  repositories: LinkedRepository[],
+  repositories: WorkspaceRepository[],
   limitMs = LIMIT_MS,
 ): Promise<Links> {
   return linksFrom(repositories, readableLanguages, (repository, language) =>
@@ -31,7 +31,7 @@ export function linksOf(
  * repository that can't be read has counts as one package of its own name.
  */
 export function lastLinksOf(
-  repositories: LinkedRepository[],
+  repositories: WorkspaceRepository[],
   language: Language,
 ): Promise<Links> {
   return linksFrom(
@@ -54,8 +54,8 @@ export function lastLinksOf(
 }
 
 async function linksFrom(
-  repositories: LinkedRepository[],
-  languagesOf: (repository: LinkedRepository) => Language[],
+  repositories: WorkspaceRepository[],
+  languagesOf: (repository: WorkspaceRepository) => Language[],
   read: typeof packagesOf,
 ): Promise<Links> {
   const facts = await Promise.all(
@@ -81,7 +81,7 @@ let reads = 0;
  * them. Reading it here can take Cargo seconds.
  */
 export function packagesOf(
-  repository: LinkedRepository,
+  repository: WorkspaceRepository,
   language: Language,
 ): Promise<LanguagePackages> {
   return (
@@ -91,7 +91,7 @@ export function packagesOf(
 }
 
 function readPackages(
-  repository: LinkedRepository,
+  repository: WorkspaceRepository,
   language: Language,
   limitMs: number,
 ): Promise<LanguagePackages> {
@@ -110,19 +110,19 @@ function readPackages(
   return packages;
 }
 
-const keyOf = ({ id, path }: LinkedRepository, language: Language) =>
+const keyOf = ({ id, path }: WorkspaceRepository, language: Language) =>
   `${language} ${id} ${path}`;
 
 /** Cargo, which says what is in a Rust repository, runs only in a trusted one. */
 export function readableLanguages({
   languages,
   trusted,
-}: LinkedRepository): Language[] {
+}: WorkspaceRepository): Language[] {
   return languages.filter((each) => each !== "rust" || trusted);
 }
 
 async function factsOf(
-  repository: LinkedRepository,
+  repository: WorkspaceRepository,
   languages: Language[],
   read: typeof packagesOf,
 ): Promise<{ facts: RepositoryFacts; problems: Links["problems"] }> {

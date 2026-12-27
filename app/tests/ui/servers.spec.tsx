@@ -96,7 +96,7 @@ async function showServers(
   });
   const change = (next: Repository[]) => {
     repositories = next;
-    host.tell("workspace.changed", { unlinked: [], located: [] });
+    host.tell("workspace.changed", { dropped: [], located: [] });
   };
   const keeps = (...servers: Server[]) =>
     expect.poll(() => kept.at(-1)).toEqual(servers);

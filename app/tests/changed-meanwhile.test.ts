@@ -162,14 +162,14 @@ async function opened(folderLimitMs?: number) {
 test("trust given to the folder shown isn't given to the one located meanwhile", async () => {
   const { base, tool } = fixture;
   const { store, workspace, send, ask, pick, repositories } = await opened();
-  const { id: repository } = await store.link(workspace, base);
+  const { id: repository } = await store.add(workspace, base);
   // The new folder is asked for its canonical path, then described.
   const volume = silence(tool, 1);
   pick(tool);
   const located = ask("workspace.locate", { repository });
   await expect.poll(volume.asked, SYSTEM_WAIT).toBe(1);
   expect(send).toHaveBeenCalledExactlyOnceWith("workspace.changed", {
-    unlinked: [],
+    dropped: [],
     located: [repository],
   });
   expect(await ask("workspace.trust", { repository, path: base })).toEqual({
@@ -191,10 +191,10 @@ test("trust given to the folder shown isn't given to the one located meanwhile",
 async function openedWithTool() {
   const app = await opened();
   const { store, workspace, ask, pick } = app;
-  await store.link(workspace, fixture.shared);
-  const { id: repository } = await store.link(workspace, fixture.tool);
+  await store.add(workspace, fixture.shared);
+  const { id: repository } = await store.add(workspace, fixture.tool);
   await store.trust(repository, fixture.tool);
-  const unlink = () => ask("workspace.unlink", { repository });
+  const remove = () => ask("workspace.drop", { repository });
   const locateAt = async (folder: string) => {
     pick(folder);
     await ask("workspace.locate", { repository });
@@ -202,11 +202,11 @@ async function openedWithTool() {
   return {
     ...app,
     repository,
-    unlink,
-    relink: async () => {
-      await unlink();
+    remove,
+    addAgain: async () => {
+      await remove();
       pick(fixture.tool);
-      await ask("workspace.link", { workspace });
+      await ask("workspace.add", { workspace });
     },
     locate: () => locateAt(fixture.base),
     "locate and trust": async () => {
@@ -224,17 +224,17 @@ const withoutLinks = { ok: true, value: { found: [], problems: [] } };
 
 // First, since the app asks the shell only once.
 test("Cargo doesn't start where trust ended while the shell was asked", async () => {
-  const { workspace, ask, unlink } = await openedWithTool();
+  const { workspace, ask, remove } = await openedWithTool();
   const release = await hold("shell");
   const links = ask("links.list", { workspace });
   await expect.poll(marks, SYSTEM_WAIT).toHaveLength(1);
-  await unlink();
+  await remove();
   await release();
   expect(await links).toMatchObject({ ok: true, value: { found: [] } });
   expect(await marks()).toEqual([expect.stringMatching(/^shell /)]);
 });
 
-test.each(["unlink", "relink", "locate"] as const)(
+test.each(["remove", "addAgain", "locate"] as const)(
   "no Cargo runs in a repository after %s while others are described",
   async (change) => {
     const app = await openedWithTool();
@@ -250,7 +250,7 @@ test.each(["unlink", "relink", "locate"] as const)(
 );
 
 test.each([
-  "unlink",
+  "remove",
   "locate",
   "locate and trust",
   "locate away and back",
@@ -274,7 +274,7 @@ test.each([
 test("a repository located while its folder was asked has no links from there", async () => {
   const { base, shared } = fixture;
   const { store, workspace } = await opened();
-  const { id } = await store.link(workspace, shared);
+  const { id } = await store.add(workspace, shared);
   const volume = silence(shared);
   const found = store.repositoriesOf(workspace);
   await expect.poll(volume.asked, SYSTEM_WAIT).toBe(1);
@@ -286,8 +286,8 @@ test("a repository located while its folder was asked has no links from there", 
 test("a folder that doesn't answer is neither followed nor waited for again", async () => {
   const { shared, tool } = fixture;
   const { store, workspace, ask } = await opened(BRIEF_MS);
-  await store.link(workspace, shared);
-  await store.link(workspace, tool);
+  await store.add(workspace, shared);
+  await store.add(workspace, tool);
   vi.mocked(follow).mockClear();
   silence(shared);
   expect(await ask("links.list", { workspace })).toEqual(withoutLinks);
@@ -318,8 +318,8 @@ test("a repository whose watch ended is watched again where it is located", asyn
 test("a search for links that ends late follows nothing for a workspace left", async () => {
   const { shared, tool } = fixture;
   const { store, workspace, ask } = await opened();
-  await store.link(workspace, shared);
-  await store.link(workspace, tool);
+  await store.add(workspace, shared);
+  await store.add(workspace, tool);
   const { id: other } = await store.create("Other");
   vi.mocked(follow).mockClear();
   const volume = silence(shared);

@@ -15,17 +15,17 @@ import {
 /** Where jumps went in each workspace, and the ways back and forward. */
 export function useVisits(shown: {
   workspace: string;
-  isLinked: (place: Place) => boolean;
+  isAdded: (place: Place) => boolean;
   /** Where the user is; nowhere while no tab is open. */
   here: () => Spot | undefined;
   open: (spot: Spot) => void;
 }) {
-  const { workspace, isLinked, here, open } = shown;
+  const { workspace, isAdded, here, open } = shown;
   const [historyOf, setHistoryOf] = useState<ReadonlyMap<string, History>>(
     new Map(),
   );
   const [arrived, setArrived] = useState<Spot>();
-  const history = keepSpots(historyOf.get(workspace) ?? noHistory, isLinked);
+  const history = keepSpots(historyOf.get(workspace) ?? noHistory, isAdded);
   const left = leave(history, here());
 
   function arrive(next: History, spot: Spot): void {

@@ -63,9 +63,9 @@ export function useJumps(
   function goTo(goal: Goal): void {
     const { place, scrollTop, text, installedCopy, problem } = goal;
     forget();
-    if (!isLinked(place, repositories)) {
+    if (!isAdded(place, repositories)) {
       say({
-        message: `${fileName(place.path)} is in a repository that this workspace doesn't link any more. Link it again in Manage Workspaces.`,
+        message: `${fileName(place.path)} is in a repository that was removed from this workspace. Its files stay where they are: add it again in Manage Workspaces to open them.`,
       });
       return;
     }
@@ -84,7 +84,7 @@ export function useJumps(
   useLayoutEffect(() => leavePage(page), [page]);
 
   return {
-    outcome: stillLinked(shown?.outcome, repositories),
+    outcome: stillWhole(shown?.outcome, repositories),
     forget,
     goTo,
     ask(asked: Asked): void {
@@ -142,11 +142,11 @@ function resultOf(
         : undefined;
     return { message: reply.error.message, untrusted };
   }
-  const linked = reply.value.filter(({ place }) =>
-    isLinked(place, repositories),
+  const inWorkspace = reply.value.filter(({ place }) =>
+    isAdded(place, repositories),
   );
-  if (linked.length > 1) return { asked, choices: linked };
-  const only = linked[0] ?? reply.value[0];
+  if (inWorkspace.length > 1) return { asked, choices: inWorkspace };
+  const only = inWorkspace[0] ?? reply.value[0];
   if (only) return onlyResult(asked, only);
   return { message: `No declaration found for ${asked.name}.` };
 }
@@ -157,18 +157,18 @@ function onlyResult({ name, place }: Asked, found: Found): Outcome | Found {
   return { message: [here, found.problem ?? []].flat().join(" ") };
 }
 
-/** A list closes when one of its repositories is unlinked. */
-function stillLinked(
+/** A list closes when one of its repositories is removed. */
+function stillWhole(
   outcome: Outcome | undefined,
   repositories: Repository[],
 ): Outcome | undefined {
   const isWhole =
     !outcome ||
     !("choices" in outcome) ||
-    outcome.choices.every(({ place }) => isLinked(place, repositories));
+    outcome.choices.every(({ place }) => isAdded(place, repositories));
   return isWhole ? outcome : undefined;
 }
 
-function isLinked({ repository }: Place, repositories: Repository[]): boolean {
+function isAdded({ repository }: Place, repositories: Repository[]): boolean {
   return repositories.some(({ id }) => id === repository);
 }

@@ -29,7 +29,7 @@ const records = () => recordsBelow(fixture.root);
 const build = (folder: string, outcome?: BuildRecord["outcome"]) =>
   leaveBuild(records(), folder, outcome);
 
-/** The desktop part with `shared` linked, whose folder can be located. */
+/** The desktop part with `shared` added, whose folder can be located. */
 async function appWith(mentalc = "/none") {
   const folders = [fixture.shared];
   const app = await modelApp(fixture.root, folders, { mentalc });

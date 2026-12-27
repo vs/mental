@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-/** The linked repositories the tests share, each as its canonical path. */
+/** The added repositories the tests share, each as its canonical path. */
 export interface Fixture {
   /** The temporary folder that holds the repositories. */
   root: string;

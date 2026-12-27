@@ -38,7 +38,10 @@ export function TextCommandButton(
 
 /** Its label is the command's title, unless the place it stands in says more. */
 export function CommandButton(
-  props: Pick<ComponentProps<typeof IconButton>, "ref" | "children"> & {
+  props: Pick<
+    ComponentProps<typeof IconButton>,
+    "ref" | "children" | "describedBy"
+  > & {
     id: string;
     label?: string;
   },

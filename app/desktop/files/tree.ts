@@ -48,7 +48,7 @@ export async function listFiles(
     if (limit.left() > 0) return limit.left();
     throw new Failure({
       category: "unavailable",
-      message: `Listing the files of ${path} took longer than ${limitMs / 1000} s, so the app ended it. Try again; if it happens again, run git status there in a terminal to see why, or link a smaller folder.`,
+      message: `Listing the files of ${path} took longer than ${limitMs / 1000} s, so the app ended it. Try again; if it happens again, run git status there in a terminal to see why, or add a smaller folder instead.`,
     });
   };
   try {
@@ -137,7 +137,8 @@ async function runGit(
 
 /**
  * Tells whether an entry is reached through real folders only. A tracked folder
- * can have become a link since, and an index edited by hand can name anything.
+ * can have become a symbolic link since, and an index edited by hand can name
+ * anything.
  */
 function withinFolder(folder: string): (entry: string) => Promise<boolean> {
   const known = new Map([[".", Promise.resolve(true)]]);

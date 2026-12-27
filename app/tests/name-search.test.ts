@@ -25,7 +25,7 @@ import { MOST_SYMBOLS } from "../desktop/servers/launch.ts";
 import { MOST_NAMES } from "../host/contract.ts";
 import { heardNames, inShort } from "./support/heard-names.ts";
 import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
-import { linkFolders } from "./support/linked-folders.ts";
+import { addFolders } from "./support/added-folders.ts";
 import type { ServerPlan } from "./support/servers.ts";
 import { standInPool } from "./support/stand-in-pool.ts";
 
@@ -61,7 +61,7 @@ interface Options {
   diskMs?: number;
 }
 
-/** Searches in these folders, linked in one workspace in this order. */
+/** Searches in these folders, added to one workspace in this order. */
 async function openSearch(
   folders: string[],
   {
@@ -73,7 +73,7 @@ async function openSearch(
     diskMs = DISK_MS,
   }: Options = {},
 ) {
-  const { store, workspace, nameOf, idOf } = await linkFolders(
+  const { store, workspace, nameOf, idOf } = await addFolders(
     root,
     folders.map((folder) => join(root, folder)),
   );

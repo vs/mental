@@ -50,8 +50,8 @@ test.each([
   ["workspace.remove", { workspace: "../../elsewhere" }],
   ["workspace.open", { workspace: "../../elsewhere" }],
   ["workspace.manage", { repository: "#elsewhere" }],
-  ["workspace.link", { workspace: "../../elsewhere" }],
-  ["workspace.link", { workspace: WORKSPACE_ID, folder: "/etc" }],
+  ["workspace.add", { workspace: "../../elsewhere" }],
+  ["workspace.add", { workspace: WORKSPACE_ID, folder: "/etc" }],
   [
     "workspace.locate",
     { repository: "0b9f3c52-6a0e-4d0b-9d0e-3f6f3f1f7a10", folder: "/etc" },
@@ -109,14 +109,16 @@ test("the workspace requests answer from the store and the picker", async () => 
   expect(created).toEqual({ ok: true, value: workspace });
 
   picked = null;
-  const link = { workspace: workspace?.id };
+  const inWorkspace = { workspace: workspace?.id };
   const canceled = { ok: true, value: null };
-  expect(await dispatch(handlers, "workspace.link", link)).toEqual(canceled);
+  expect(await dispatch(handlers, "workspace.add", inWorkspace)).toEqual(
+    canceled,
+  );
   picked = fixture.shared;
-  const linked = await dispatch(handlers, "workspace.link", link);
+  const added = await dispatch(handlers, "workspace.add", inWorkspace);
   const repository = (await store.list()).found[0]?.repositories[0];
   expect(repository?.path).toBe(fixture.shared);
-  expect(linked).toEqual({ ok: true, value: repository });
+  expect(added).toEqual({ ok: true, value: repository });
 
   const target = { repository: repository?.id };
   picked = null;
@@ -134,7 +136,7 @@ test("the workspace requests answer from the store and the picker", async () => 
     },
   });
 
-  expect(await dispatch(handlers, "workspace.unlink", target)).toEqual({
+  expect(await dispatch(handlers, "workspace.drop", target)).toEqual({
     ok: true,
     value: undefined,
   });
@@ -167,7 +169,7 @@ test("a workspace is renamed by the rule it is named by", async () => {
 test("an error the store names reaches the page unchanged", async () => {
   const repository = "0b9f3c52-6a0e-4d0b-9d0e-3f6f3f1f7a10";
   expect(
-    await dispatch(handlers, "workspace.unlink", { repository }),
+    await dispatch(handlers, "workspace.drop", { repository }),
   ).toMatchObject({
     ok: false,
     error: {
