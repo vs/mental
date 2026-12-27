@@ -79,6 +79,12 @@ const fourFiles = (): Disk => ({
   "d.py": long(),
 });
 
+const twoWorkspaces = () =>
+  switchable([
+    { ...services, repositories: [shared] },
+    { ...tools, repositories: [core] },
+  ]);
+
 /** Shows files whose names are declared as `answers` says, by file and line. */
 async function showJumps(
   answers: Record<string, Answer>,
@@ -103,6 +109,19 @@ async function open(path: string, line = 1) {
   await row(path).click();
   await expect.element(source(path)).toBeVisible();
   await scrollToLine(line);
+}
+
+async function openInTools(path: string) {
+  await button("Workspace: Services").click();
+  await page.getByRole("menuitemradio", { name: /^Tools/ }).click();
+  await button("core").click();
+  await row(path).click();
+  await expect.element(source(path)).toBeVisible();
+}
+
+async function returnToServices() {
+  await button("Workspace: Tools").click();
+  await page.getByRole("menuitemradio", { name: /^Services/ }).click();
 }
 
 const pressName = (line: number) =>
@@ -662,10 +681,7 @@ test.each([
     const { host } = await showJumps(
       { "a.py:5": found(direct(library, 9)) },
       { ...fourFiles(), [library]: long() },
-      switchable([
-        { ...services, repositories: [shared] },
-        { ...tools, repositories: [core] },
-      ]),
+      twoWorkspaces(),
     );
     await openTabs("a.py");
     await pressName(5);
@@ -673,19 +689,10 @@ test.each([
     await tab("a.py").click();
     await expect.element(shownTab).toHaveAccessibleName("a.py");
     await isEnabled(goBack, true);
-    if (isElsewhere) {
-      await button("Workspace: Services").click();
-      await page.getByRole("menuitemradio", { name: /^Tools/ }).click();
-      await button("core").click();
-      await row("d.py").click();
-      await expect.element(source("d.py")).toBeVisible();
-    }
+    if (isElsewhere) await openInTools("d.py");
     host.tell("workspace.changed", { dropped: [], located: [shared.id] });
     await settle();
-    if (isElsewhere) {
-      await button("Workspace: Tools").click();
-      await page.getByRole("menuitemradio", { name: /^Services/ }).click();
-    }
+    if (isElsewhere) await returnToServices();
     await expect.element(shownTab).toHaveAccessibleName("a.py");
     await isEnabled(goBack, false);
     await isEnabled(goForward, false);
@@ -713,23 +720,17 @@ test("library files of a folder that was located are left out", async () => {
 });
 
 test("each workspace has its own history", async () => {
-  await showJumps({ "a.py:5": found(direct("b.py", 150)) }, undefined, {
-    ...switchable([
-      { ...services, repositories: [shared] },
-      { ...tools, repositories: [core] },
-    ]),
-  });
+  await showJumps(
+    { "a.py:5": found(direct("b.py", 150)) },
+    undefined,
+    twoWorkspaces(),
+  );
   await open("a.py");
   await pressName(5);
   await isEnabled(goBack, true);
-  await button("Workspace: Services").click();
-  await page.getByRole("menuitemradio", { name: /^Tools/ }).click();
-  await button("core").click();
-  await row("d.py").click();
-  await expect.element(source("d.py")).toBeVisible();
+  await openInTools("d.py");
   await isEnabled(goBack, false);
-  await button("Workspace: Tools").click();
-  await page.getByRole("menuitemradio", { name: /^Services/ }).click();
+  await returnToServices();
   await expect.element(shownTab).toHaveAccessibleName("b.py");
   await goBack.click();
   await expect.element(shownTab).toHaveAccessibleName("a.py");
@@ -805,12 +806,7 @@ test.each<[string, () => Promise<unknown>, string]>([
   ],
 ])("a late answer does nothing once the user %s", async (_, act, shown) => {
   const later = held();
-  await showJumps({ "a.py:5": later.answer }, undefined, {
-    ...switchable([
-      { ...services, repositories: [shared] },
-      { ...tools, repositories: [core] },
-    ]),
-  });
+  await showJumps({ "a.py:5": later.answer }, undefined, twoWorkspaces());
   await row("d.py").dblClick();
   await row("a.py").dblClick();
   await expect.element(source("a.py")).toBeVisible();
