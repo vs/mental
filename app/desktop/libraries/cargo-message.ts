@@ -14,19 +14,29 @@ const UNSEEN = /[^\P{Cc}\n]|\p{Cf}/gu;
 const RISKY_QUOTE = /^( *\d+ [|│]) .*?(?::\/\/|@|\.{3}|…).*/gm;
 const QUOTE = /^( *\d+ [|│] )(.+)/gm;
 /**
- * A table, a name with a value, or the end of a list. Any other quoted line can
- * be one of a string over several lines, whose name Cargo doesn't quote.
+ * A table, a name with a value, the end of a list or the mark of a merge
+ * conflict. Any other quoted line can be one of a string over several lines,
+ * whose name Cargo doesn't quote.
  */
 const PLAIN_QUOTE =
-  /^[| ]*(?![| ])(?:$|[\]}][^"']*$|\[\[?[\w-]|[\w."' -]+=(?= *["'\w[{+-])|[\w."' -]* = *$)/;
+  /^[| ]*(?![| ])(?:$|<{7} |={7}$|>{7} |[\]}][^"']*$|\[\[?[\w-]|[\w."' -]+=(?= *["'\w[{+-])|[\w."' -]* = *$)/;
 const STRING_OVER_LINES = "multi-line";
 
-/** A name, group 1, with the sign and spaces before its value, group 2. */
+/**
+ * A name or a part of one with quotes, group 1, with the sign and spaces before
+ * its value, group 2.
+ */
 const NAME =
   /\n|`|("[^"`=:\n]*"|'[^'`=:\n]*'|[\w.-]+)(["']? *(?:=|:(?!:)) *(?=\S))?/g;
 const CAMEL_CASE = /(?<=[a-z\d])(?=[A-Z])/;
-const SECRET_WORD =
-  /(?:token|password|passwd|secret|credential|^(?:api|access|auth|private|secret|signing)key)s?\d*$/i;
+const SECRETS =
+  "token|password|passwd|passphrase|pwd|secret|credential|(?:api|access|auth|private|secret|signing)key";
+const SECRET_WORD = new RegExp(`(?:${SECRETS})s?\\d*$`, "i");
+/** An option with its value after a space, or in a list after a comma. */
+const SECRET_OPTION = new RegExp(
+  `((?<![\\w-])--[\\w-]*(?:${SECRETS}|-key)s?["']?(?: *, *| +)).+`,
+  "gi",
+);
 const KEY = /^keys?\d*$/i;
 const STRING_PART = /\\["\\]|["']/g;
 const STRING_START = /"""|'''|["']/y;
@@ -55,7 +65,11 @@ export function cargoMessage(stderr: string): string | null {
   const quotes = plain.replaceAll(QUOTE, (_, number: string, line: string) =>
     isOverLines || !PLAIN_QUOTE.test(line)
       ? number + MARK
-      : number + withoutSecrets(line, () => line.length),
+      : number +
+        withoutSecrets(line, () => line.length).replaceAll(
+          SECRET_OPTION,
+          `$1${MARK}`,
+        ),
   );
   const text = withoutSecrets(quotes, valueEnd)
     .replaceAll(/.+/g, withoutCredentials)
@@ -70,10 +84,7 @@ export function cargoMessage(stderr: string): string | null {
   return `${kept.replace(HALF_CHARACTER, "")}…`;
 }
 
-/**
- * Masks each value that follows the name of a secret. An @ in it is kept, since
- * the password of a URL before it ends at the line's last one.
- */
+/** Masks each value that follows the name of a secret. */
 function withoutSecrets(
   text: string,
   endOf: (text: string, start: number, isInBackticks: boolean) => number,
@@ -81,19 +92,26 @@ function withoutSecrets(
   let shown = "";
   let next = 0;
   let isInBackticks = false;
-  for (const { 0: part, 1: name, 2: sign, index } of text.matchAll(NAME)) {
+  let isSecretKey = false;
+  let keyEnd = 0;
+  for (const { 0: part, 1: name = "", 2: sign, index } of text.matchAll(NAME)) {
     if (index < next) continue;
     isInBackticks =
       part === "`" ? !isInBackticks : isInBackticks && part !== "\n";
-    if (!(name && sign && isSecret(name))) continue;
-    const start = index + part.length;
-    if (isInBackticks && text[start] === "`") continue;
-    const end = endOf(text, start, isInBackticks);
-    const hasAt = text.slice(start, end).includes("@");
-    shown += text.slice(next, start) + (hasAt ? `${MARK}@` : MARK);
+    isSecretKey = isSecret(name) || (isSecretKey && index === keyEnd);
+    keyEnd = index + part.length;
+    if (!(sign && isSecretKey)) continue;
+    if (isInBackticks && text[keyEnd] === "`") continue;
+    const end = endOf(text, keyEnd, isInBackticks);
+    shown += text.slice(next, keyEnd) + markOf(text.slice(keyEnd, end));
     next = end;
   }
   return shown + text.slice(next);
+}
+
+/** Keeps an @, since the password of a URL ends at the last one of its line. */
+function markOf(value: string): string {
+  return value.includes("@") ? `${MARK}@` : MARK;
 }
 
 function isSecret(name: string): boolean {

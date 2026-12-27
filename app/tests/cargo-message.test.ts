@@ -214,6 +214,20 @@ test.each([
   ["a name in the plural", 'secrets = ["S", "T"', "secrets = ***"],
   ["a key as in api-key", 'api-key = "S" x', "api-key = ***"],
   ["a key in one word", 'APIKEY = "S" x', "APIKEY = ***"],
+  ["a key to access", 'accesskey = "S"', "accesskey = ***"],
+  ["a key to authorize", 'authkey = "S"', "authkey = ***"],
+  ["a private key", 'privatekey = "S"', "privatekey = ***"],
+  ["a secret key", 'secretkey = "S"', "secretkey = ***"],
+  ["a key to sign", 'signingkey = "S"', "signingkey = ***"],
+  ["a passphrase", 'PASSPHRASE = "S" x', "PASSPHRASE = ***"],
+  ["a short name", 'DB_PWD = "S" x', "DB_PWD = ***"],
+  ["a quoted part", 'tokens."a.dev" = "S" x', 'tokens."a.dev" = ***'],
+  ["two of them", "token.'a'.\"b\" = 'S' x", "token.'a'.\"b\" = ***"],
+  ["a part after a quoted one", '"token".a = "S" x', '"token".a = ***'],
+  ["an option", 'a = "b --token S -c" x', 'a = "b --token ***'],
+  ["two options", "a = 'b --c d --api-key  S'", "a = 'b --c d --api-key  ***"],
+  ["an option in a list", 'a = ["--token" , "S"', 'a = ["--token" , ***'],
+  ["an option in capitals", 'a = "--PASSWORD S"', 'a = "--PASSWORD ***'],
   ["a key in camel case", 'signingKey = "S" x', "signingKey = ***"],
   ["a quoted name with spaces", '"my api key" = "S"', '"my api key" = ***'],
   [
@@ -247,6 +261,11 @@ test.each([
   ["a list of tables", '[[target."cfg(unix)".token]] x'],
   ["a table that isn't closed", "[dependencies"],
   ["the end of a list", "  ] }, x"],
+  ["the start of a merge conflict", "<<<<<<< HEAD"],
+  ["its middle", "======="],
+  ["its end", ">>>>>>> a branch"],
+  ["an option for a file", 'a = "b --key c --token-file d" x'],
+  ["words with dashes", 'a = "b--token c" x'],
   ["an empty line", ""],
   ["a secret without a value", "token ="],
 ])("%s: a quoted line stays whole", (_name, line) => {
@@ -285,6 +304,12 @@ test.each([
   ["JSON", '{"token":"S\\"T","a":1}\nx', '{"token":***\nx'],
   ["a colon", "password: SE CRET\nx", "password: ***\nx"],
   ["a string over lines", 'token = """\nS\nT""" U\nx', "token = ***\nx"],
+  [
+    "one with a name in it",
+    'token = """\npassword=S\nSECRET"""\nx',
+    "token = ***\nx",
+  ],
+  ["one after a lone backtick", "a `b\ntoken=S\n`c", "a `b\ntoken=***\n`c"],
   ["another over lines", "token='S\nT' U\nx", "token=***\nx"],
   ["one with a quote in it", 'token="S\\"\nT" U\nx', "token=***\nx"],
   ["one that ends in a backslash", 'token="S\\\\"\nx', "token=***\nx"],
@@ -326,7 +351,8 @@ const secretName = fc
   .tuple(
     fc.constantFrom("", "x.", "my_", "CARGO_REGISTRIES_X_", "github-"),
     fc.constantFrom(
-      ...["token", "password", "passwd", "secret", "credential", "api-key"],
+      ...["token", "password", "passwd", "passphrase", "pwd"],
+      ...["secret", "credential", "api-key"],
     ),
     fc.constantFrom("", "s", "_2", "-value"),
     fc.boolean(),
@@ -378,7 +404,7 @@ const inArgument = fc
   );
 
 const NAMES =
-  /X\.|MY_|CARGO_REGISTRIES_X_|GITHUB-|(?:TOKEN|PASSWORD|PASSWD|SECRET|CREDENTIAL|API-KEY)(?:S|-VALUE)?/g;
+  /X\.|MY_|CARGO_REGISTRIES_X_|GITHUB-|(?:TOKEN|PASSWORD|PASSWD|PASSPHRASE|PWD|SECRET|CREDENTIAL|API-KEY)(?:S|-VALUE)?/g;
 
 test("no piece of a secret's value is shown, and the reason is", async () => {
   await fc.assert(
@@ -397,10 +423,29 @@ test("no piece of a secret's value is shown, and the reason is", async () => {
 });
 
 test("a message that a repository fills takes no longer for its length", async () => {
-  const start = fc.constantFrom("7 | ", "7 | a", "a", "`token=", 'token="');
+  const start = fc.constantFrom(
+    "7 | ",
+    "7 | a",
+    "a",
+    "`token=",
+    'token="',
+    "7 | a = ",
+  );
   const part = fc.oneof(
     fc.constantFrom("token", "=", ":", " ", '"', "'", '"""', "`", "\n", "\\"),
-    fc.constantFrom("a", "a.", "key", "-", "7 | ", "[", "://", "@", "1", "..."),
+    fc.constantFrom(
+      "a",
+      "a.",
+      "key",
+      "-",
+      "--",
+      "7 | ",
+      "[",
+      "://",
+      "@",
+      "1",
+      "...",
+    ),
   );
   await fc.assert(
     fc.property(
@@ -414,6 +459,12 @@ test("a message that a repository fills takes no longer for its length", async (
         expect(performance.now() - before).toBeLessThan(1_000);
       },
     ),
-    { numRuns: 200, examples: [["7 | ", [" "]]] },
+    {
+      numRuns: 200,
+      examples: [
+        ["7 | ", [" "]],
+        ["7 | a = ", ["-"]],
+      ],
+    },
   );
 }, 60_000);
