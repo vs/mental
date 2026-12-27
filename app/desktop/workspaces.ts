@@ -174,9 +174,13 @@ export class WorkspaceStore {
         message: `${visibleText(path)} leads to ${visibleText(canonical)} now, so the app adds nothing. List the libraries again to see where the library comes from.`,
       });
     }
+    const before = await this.#afterLastChange(() => this.#holding(repository));
+    const compared = before.workspace.folders.map((each) => each.path);
+    const around = await this.#folders.around(path, compared);
     return this.#addFolder(path, async () => {
       const { workspace } = await this.#holding(repository);
-      refuseInside(path, workspace.folders);
+      refuseInside(path, workspace.folders, around);
+      requireCompared(workspace.folders, compared);
       return workspace;
     });
   }
@@ -432,12 +436,28 @@ function refuseAdded(path: string, folders: StoredFolder[]): void {
   }
 }
 
-function refuseInside(path: string, folders: StoredFolder[]): void {
-  const around = folders.find((each) => isInside(each.path, path));
-  if (around === undefined) return;
+/** `around` are the folders that hold it by another path. */
+function refuseInside(
+  path: string,
+  folders: StoredFolder[],
+  around: string[],
+): void {
+  const holding = folders.find(
+    (each) => isInside(each.path, path) || around.includes(each.path),
+  );
+  if (holding === undefined) return;
   throw new Failure({
     category: "validation",
-    message: `${visibleText(path)} is in the workspace already, in ${visibleText(around.path)}. Open it from there.`,
+    message: `${visibleText(path)} is in the workspace already, in ${visibleText(holding.path)}. Open it from there.`,
+  });
+}
+
+function requireCompared(folders: StoredFolder[], compared: string[]): void {
+  if (folders.every(({ path }) => compared.includes(path))) return;
+  throw new Failure({
+    category: "unavailable",
+    message:
+      "The workspace changed meanwhile, so the app adds nothing. Try again.",
   });
 }
 

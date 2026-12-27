@@ -15,10 +15,17 @@ export async function foldersAroundHome(): Promise<Set<string | undefined>> {
   const homes = await Promise.all(
     named.map(async (home) => (await canonicalPath(home)) ?? home),
   );
-  const folders = homes
-    .flatMap((home) => [home, join(DATA_VOLUME, home)])
+  return identitiesAround(homes);
+}
+
+/** The identities of these folders and of every folder that holds one. */
+export async function identitiesAround(
+  folders: string[],
+): Promise<Set<string | undefined>> {
+  const around = folders
+    .flatMap((folder) => [folder, join(DATA_VOLUME, folder)])
     .flatMap(withFoldersAbove);
-  return new Set(await Promise.all(folders.map(identityOf)));
+  return new Set(await Promise.all(around.map(identityOf)));
 }
 
 function withFoldersAbove(folder: string): string[] {

@@ -4,6 +4,7 @@ import { basename, isAbsolute, join } from "node:path";
 import type { HostError, Repository } from "../host/contract.ts";
 import { nameFrom, shownName } from "../host/raw-name.ts";
 import { asFailure, errorCode, Failure, isMissing } from "./failure.ts";
+import { identitiesAround, identityOf } from "./libraries/home.ts";
 import { answerWithin, diskIsSlow } from "./limit.ts";
 
 type AddedFolder = Pick<Repository, "id" | "path" | "trusted">;
@@ -60,6 +61,26 @@ export class Folders {
 
   canonical(folder: string): Promise<string> {
     return this.#ask(folder, () => canonicalFolder(folder));
+  }
+
+  /**
+   * Which of the added folders hold this one or are it, whatever path leads to
+   * them. One that can't be asked doesn't: this one and all above it can be.
+   */
+  async around(folder: string, added: string[]): Promise<string[]> {
+    const above = await this.#ask(folder, () => identitiesAround([folder]));
+    const identities = await Promise.all(
+      added.map((each) =>
+        this.#ask(each, () => identityOf(each)).catch((error: unknown) => {
+          asFailure(error);
+          return undefined;
+        }),
+      ),
+    );
+    return added.filter((_, at) => {
+      const identity = identities[at];
+      return identity !== undefined && above.has(identity);
+    });
   }
 
   #ask<T>(folder: string, question: () => Promise<T>): Promise<T> {

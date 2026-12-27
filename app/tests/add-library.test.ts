@@ -1,4 +1,5 @@
 import {
+  chmod,
   mkdir,
   readFile,
   rename,
@@ -9,7 +10,8 @@ import {
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import * as fc from "fast-check";
-import { beforeEach, expect, test, vi } from "vitest";
+import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
+import { Folders } from "../desktop/folders.ts";
 import { git } from "./support/git.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import { makeWork, type Opened, type Work } from "./support/work-folder.ts";
@@ -45,7 +47,7 @@ const refusal = (category: string, message: string) => ({
 });
 
 /** Has the environment say that `shared` is used from this folder. */
-async function useFrom(folder: string): Promise<void> {
+async function installFrom(folder: string): Promise<void> {
   const record = join(
     work.fixture.svcLive,
     ".venv/lib/python3.13/site-packages/shared-1.0.0.dist-info/direct_url.json",
@@ -106,12 +108,12 @@ test("a folder inside a repository or a worktree is added as it was shown", asyn
   const around = await repositoryAt(join(root, "code/around"));
   const part = join(around, "libs/part");
   await mkdir(part, { recursive: true });
-  await useFrom(part);
+  await installFrom(part);
   expect(await add({ path: part })).toMatchObject({ value: { path: part } });
   git(around, ["commit", "--quiet", "--allow-empty", "-m", "First"]);
   const worktree = join(root, "code/worktree");
   git(around, ["worktree", "add", "--quiet", worktree]);
-  await useFrom(worktree);
+  await installFrom(worktree);
   expect(await add({ path: worktree })).toMatchObject({
     value: { path: worktree },
   });
@@ -122,7 +124,7 @@ test("only the real path of a folder behind a symbolic link is added", async () 
   await repositoryAt(shared);
   const link = join(root, "link");
   await symlink(shared, link);
-  await useFrom(link);
+  await installFrom(link);
   expect(await add({ path: link })).toEqual(
     refusal("validation", `shared isn't used from ${link} now`),
   );
@@ -151,7 +153,7 @@ test.each<Refused>([
   [
     "a library whose folder changed since",
     async () => {
-      await useFrom(await repositoryAt(join(work.folder, "new")));
+      await installFrom(await repositoryAt(join(work.folder, "new")));
       return {};
     },
     "validation",
@@ -216,7 +218,7 @@ test.each<Refused>([
   [
     "the home folder",
     async () => {
-      await useFrom(await repositoryAt(work.fixture.root));
+      await installFrom(await repositoryAt(work.fixture.root));
       return { path: work.fixture.root };
     },
     "validation",
@@ -226,7 +228,7 @@ test.each<Refused>([
     "a folder that holds the home folder",
     async () => {
       const above = dirname(work.fixture.root);
-      await useFrom(above);
+      await installFrom(above);
       return { path: above };
     },
     "validation",
@@ -245,7 +247,7 @@ test.each<Refused>([
     "a folder inside a repository of the workspace",
     async () => {
       const inside = join(work.fixture.svcLive, "libs/shared");
-      await useFrom(await repositoryAt(inside));
+      await installFrom(await repositoryAt(inside));
       return { path: inside };
     },
     "validation",
@@ -267,6 +269,97 @@ test.each<Refused>([
   expect(await add(more)).toEqual(refusal(category, message));
   expect(await added()).toEqual(before);
   expect(app.sent).toEqual([]);
+});
+
+/** macOS has more paths to a folder, which stay as they are without links. */
+const otherNames = ["/System/Volumes/Data", "/.nofollow"];
+
+test.runIf(process.platform === "darwin").each(otherNames)(
+  "a folder of the workspace isn't added by its path below %s",
+  async (above) => {
+    const { shared, svcLive } = work.fixture;
+    await repositoryAt(shared);
+    await repositoryAt(svcLive);
+    const inside = await repositoryAt(join(svcLive, "libs/shared"));
+    await app.store.add(app.workspace, shared);
+    const before = await added();
+    for (const path of [svcLive, shared, inside]) {
+      await installFrom(above + path);
+      expect(await add({ path: above + path })).toEqual(
+        refusal("validation", `${above + path} is in the workspace already`),
+      );
+    }
+    expect(await added()).toEqual(before);
+  },
+);
+
+test.runIf(process.platform === "darwin")(
+  "a folder added by another path holds what is in it",
+  async () => {
+    const { shared } = work.fixture;
+    await repositoryAt(shared);
+    await app.store.add(app.workspace, `/System/Volumes/Data${shared}`);
+    const before = await added();
+    expect(await add()).toEqual(
+      refusal("validation", "is in the workspace already"),
+    );
+    expect(await added()).toEqual(before);
+  },
+);
+
+/** Gives a folder that nobody can open until the test is over. */
+async function lockedAt(folder: string): Promise<string> {
+  await mkdir(folder, { recursive: true });
+  await chmod(folder, 0);
+  onTestFinished(() => chmod(folder, 0o700));
+  return folder;
+}
+
+test("folders of the workspace that can't be asked hold nothing up", async () => {
+  const { shared, svcLive } = work.fixture;
+  await repositoryAt(shared);
+  const locked = join(work.folder, "locked/one");
+  const gone = join(work.folder, "gone");
+  await mkdir(locked, { recursive: true });
+  await mkdir(gone);
+  await app.store.add(app.workspace, locked);
+  await app.store.add(app.workspace, gone);
+  await rm(gone, { recursive: true });
+  await lockedAt(dirname(locked));
+  expect(await add()).toMatchObject({ value: { path: shared } });
+  expect(await added()).toEqual([["Work", svcLive, locked, gone, shared]]);
+});
+
+test.runIf(process.platform === "darwin")(
+  "a folder that is gone isn't one with no path on the usual volume",
+  async () => {
+    const path = `/.nofollow${await repositoryAt(work.fixture.shared)}`;
+    const gone = join(work.folder, "gone");
+    await mkdir(gone);
+    await app.store.add(app.workspace, gone);
+    await rm(gone, { recursive: true });
+    await installFrom(path);
+    expect(await add({ path })).toMatchObject({ value: { path } });
+  },
+);
+
+test("a folder added while the others are compared stops the next", async () => {
+  const { shared, svcLive } = work.fixture;
+  await repositoryAt(shared);
+  const other = await repositoryAt(join(work.folder, "other"));
+  const { around } = Folders.prototype;
+  const compare = vi.spyOn(Folders.prototype, "around");
+  onTestFinished(() => compare.mockRestore());
+  compare.mockImplementationOnce(async function (this: Folders, ...asked) {
+    const found = await around.apply(this, asked);
+    await app.store.add(app.workspace, other);
+    return found;
+  });
+  expect(await add()).toEqual(
+    refusal("unavailable", "The workspace changed meanwhile"),
+  );
+  expect(await added()).toEqual([["Work", svcLive, other]]);
+  expect(await add()).toMatchObject({ value: { path: shared } });
 });
 
 test("two windows that add a folder at the same time add it once", async () => {
@@ -291,7 +384,7 @@ test("the folder goes to the library's own workspace, whichever is open", async 
 
 test("a folder's name can't pass for another in what a refusal says", async () => {
   const path = join(work.folder, "a\u202Eb");
-  await useFrom(path);
+  await installFrom(path);
   expect(await add({ path })).toEqual(
     refusal("not-found", `${work.folder}/a\\u{202E}b`),
   );
