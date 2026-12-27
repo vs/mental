@@ -1,6 +1,7 @@
 import { expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import type {
+  HostError,
   OpenFile,
   Params,
   Reply,
@@ -502,22 +503,86 @@ test.each([
   expect(said()).toBe("");
 });
 
-function refusal(message: string): Reply<never> {
-  return { ok: false, error: { category: "unavailable", message } };
+function refusal(
+  message: string,
+  category: HostError["category"] = "unavailable",
+): Reply<never> {
+  return { ok: false, error: { category, message } };
+}
+
+async function openAndLeave(name: string) {
+  await row(name).click();
+  await expect.element(shownTab).toHaveAccessibleName(name);
+  await saveIsOver();
+  window.dispatchEvent(new PageTransitionEvent("pagehide"));
 }
 
 test.each([
-  ["is refused", async () => refusal("The state is refused.")],
+  ["refused", async () => refusal("The state is refused.")],
   [
-    "is broken off",
+    "broken off",
     async () => {
       throw new Error("The state is refused.");
     },
   ],
-])("the workspace opens empty when its state %s", async (_, answer) => {
-  restart({ answers: { "view.read": answer } });
+])(
+  "a state that is %s is asked for again, and joins what was opened since",
+  async (_, refused) => {
+    let isRefused = true;
+    let asked = 0;
+    const { saved } = restart({
+      answers: {
+        "view.read": () => {
+          asked += 1;
+          return isRefused ? refused() : { ok: true, value: threeTabs };
+        },
+      },
+    });
+    await expect.element(nothingOpen).toBeVisible();
+    await expect.poll(said).toContain("The state is refused.");
+    await button("Close").click();
+    await expect.poll(() => asked, { timeout: 5_000 }).toBeGreaterThan(2);
+    expect(said()).toBe("");
+    await button("shared").click();
+    await openAndLeave("lib.rs");
+    expect(saved).toEqual([]);
+    isRefused = false;
+    await expect
+      .poll(names, { timeout: 5_000 })
+      .toEqual(["c.py", "a.py", "lib.rs"]);
+    await expect.poll(() => saved.at(-1)?.state.tabs).toHaveLength(3);
+  },
+);
+
+test("a state that doesn't come is said, until it is there", async () => {
+  const { saved, answer } = await restartUnanswered();
+  await expect
+    .poll(said, { timeout: 3_000 })
+    .toContain("The app can't tell yet which files were open here.");
+  await expect
+    .element(page.getByRole("main"))
+    .toHaveAttribute("aria-busy", "false");
   await expect.element(nothingOpen).toBeVisible();
-  await expect.poll(said).toContain("The state is refused.");
+  await openAndLeave("lib.rs");
+  expect(saved).toEqual([]);
+  answer();
+  await expect.poll(names).toEqual(["c.py", "a.py", "lib.rs"]);
+  await expect.poll(said).toBe("");
+});
+
+test("the state of a workspace that was removed isn't asked for again", async () => {
+  let asked = 0;
+  restart({
+    answers: {
+      "view.read": () => {
+        asked += 1;
+        return refusal("The workspace isn't there.", "not-found");
+      },
+    },
+  });
+  await expect.poll(said).toContain("The workspace isn't there.");
+  await new Promise((resolve) => setTimeout(resolve, 3_000));
+  expect(asked).toBe(1);
 });
 
 test("a save that is refused is sent again with the next change", async () => {

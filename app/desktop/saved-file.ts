@@ -17,6 +17,11 @@ interface About<T> {
   holds: string;
   /** What the user does to have the file written again, such as "move it". */
   renew: string;
+  /**
+   * What happens while the disk doesn't give the file, if the file isn't just
+   * written again: it can be sound.
+   */
+  whileRefused?: string;
 }
 
 /** A value in a file of its own in the app's data folder. */
@@ -48,7 +53,7 @@ export class SavedFile<T> {
       const code = errorCode(error);
       if (code === "ENOENT") return { ok: true, value: null };
       if (code === "EISDIR") return { ok: false, error: this.#folderInTheWay };
-      return this.#unreadable("unavailable", error);
+      return this.#unreadable("unavailable", error, this.#about.whileRefused);
     }
     const parsed = jsonFile.pipe(schema).safeParse(bytes);
     return parsed.success
@@ -59,7 +64,7 @@ export class SavedFile<T> {
   /** Gives up a read that the disk doesn't answer in time. */
   async readWithin(limitMs: number): Promise<Reply<T | null>> {
     const isSlow = (limit: string) =>
-      this.#cantTell(`took longer than ${limit} to read. `);
+      this.#cantTell(`took longer than ${limit} to read. ${this.#renewal}`);
     try {
       return await answerWithin(limitMs, isSlow, () => this.read());
     } catch (error) {
@@ -161,14 +166,19 @@ export class SavedFile<T> {
   #unreadable(
     category: "unavailable" | "validation",
     reason: unknown,
+    then = this.#renewal,
   ): Reply<never> {
-    const message = this.#cantTell(`can't be read:\n${reason}\n`);
+    const message = this.#cantTell(`can't be read:\n${reason}\n${then}`);
     return { ok: false, error: { category, message } };
   }
 
   #cantTell(why: string): string {
-    const { path, holds, renew } = this.#about;
-    return `The app can't tell ${holds}, since ${path} ${why}${sentence(renew)}, and the app writes the file again.`;
+    const { path, holds } = this.#about;
+    return `The app can't tell ${holds}, since ${path} ${why}`;
+  }
+
+  get #renewal(): string {
+    return `${sentence(this.#about.renew)}, and the app writes the file again.`;
   }
 }
 

@@ -5,8 +5,6 @@ import { Failure } from "./failure.ts";
 import { SavedFile } from "./saved-file.ts";
 import type { WorkspaceStore } from "./workspaces.ts";
 
-const READ_LIMIT_MS = 2_000;
-
 interface Held {
   file: SavedFile<ViewState>;
   /** The newest state, which can be newer than the file. */
@@ -26,15 +24,18 @@ export class ViewStates {
     this.#tell = tell;
   }
 
-  /** Never fails for its file: the workspace is then as if nothing was open. */
+  /**
+   * A damaged file is as if nothing was open. One that the disk refuses can be
+   * sound, so that fails: the page asks again, and saves nothing until then.
+   */
   async read(workspace: string): Promise<ViewState | null> {
     const held = await this.#store.withWorkspace(workspace, () =>
       this.#heldFor(workspace),
     );
     if (held.state !== null) return held.state;
-    const reply = await held.file.readWithin(READ_LIMIT_MS);
-    if (held.state !== null) return held.state;
+    const reply = await held.file.read();
     if (reply.ok) return reply.value;
+    if (reply.error.category === "unavailable") throw new Failure(reply.error);
     this.#note(held, reply.error);
     return null;
   }
@@ -89,6 +90,8 @@ export class ViewStates {
         schema: viewState,
         holds: "which files were open in the workspace",
         renew: "open a file",
+        whileRefused:
+          "It tries again every few seconds, and until then it saves nothing that you open in this workspace. If the file can't be read for good, delete it: the app then writes it again.",
       },
       (problem) => {
         // Also in the log, since no page is left to show what fails at a quit.

@@ -12,6 +12,10 @@ import {
 
 /** With its write, a change is on the disk within about a second. */
 const SAVE_DELAY_MS = 750;
+/** How long an answer can take before that is said, and until a new try. */
+const PATIENCE_MS = 2_000;
+const NOT_YET =
+  "The app can't tell yet which files were open here. It brings them back once it can, and until then it saves nothing that you open here. If a disk or a network volume doesn't answer, connect it again.";
 const MOST_NAMED = 3;
 
 /**
@@ -28,6 +32,7 @@ export function useViewState(
   },
 ) {
   const [restoredIn, setRestoredIn] = useState<ReadonlySet<string>>(new Set());
+  const [lateIn, setLateIn] = useState<ReadonlySet<string>>(new Set());
   const [notices, setNotices] = useState<ReadonlyMap<string, string>>(
     new Map(),
   );
@@ -54,11 +59,12 @@ export function useViewState(
       setNotices((held) => new Map(held).set(id, message));
 
     async function restoreIn(id: string): Promise<void> {
-      const reply = await host
-        .request("view.read", { workspace: id })
-        .catch(brokenOff);
-      if (!reply.ok) say(id, reply.error.message);
-      const state = (reply.ok && reply.value) || nothingOpen;
+      const state = await stateOf(host, id, (why) => {
+        say(id, why);
+        setLateIn((held) => new Set(held).add(id));
+      });
+      if (!state) return;
+      setNotices((held) => without(held, id));
       show(id, state);
       const gone = await goneFrom(host, state);
       if (gone.length === 0) return;
@@ -72,14 +78,43 @@ export function useViewState(
   }, [host, workspace]);
 
   return {
-    isRestored,
+    /** What was open may still come at any moment. */
+    isAwaited: !isRestored && !lateIn.has(workspace ?? ""),
     changed,
     notice: notices.get(workspace ?? ""),
-    closeNotice: () =>
-      setNotices(
-        (held) => new Map([...held].filter(([id]) => id !== workspace)),
-      ),
+    closeNotice: () => setNotices((held) => without(held, workspace)),
   };
+}
+
+const without = (
+  notices: ReadonlyMap<string, string>,
+  workspace: string | undefined,
+) => new Map([...notices].filter(([id]) => id !== workspace));
+
+/**
+ * Asks until there is an answer, or a workspace that is empty for now would be
+ * saved over what it had open. Nothing for a workspace that was removed.
+ * `tell` hears each reason to wait once.
+ */
+async function stateOf(
+  host: Host,
+  workspace: string,
+  tell: (why: string) => void,
+): Promise<ViewState | undefined> {
+  let told: string | undefined;
+  const slow = setTimeout(() => tell(NOT_YET), PATIENCE_MS);
+  for (;;) {
+    const reply = await host
+      .request("view.read", { workspace })
+      .catch(brokenOff);
+    clearTimeout(slow);
+    if (reply.ok) return reply.value ?? nothingOpen;
+    const { category, message } = reply.error;
+    if (message !== told) tell(message);
+    told = message;
+    if (category === "not-found") return undefined;
+    await new Promise((resolve) => setTimeout(resolve, PATIENCE_MS));
+  }
 }
 
 /** Each file once. If that can't be told, none is gone: a tab says why. */

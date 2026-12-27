@@ -284,7 +284,7 @@ function Page(app: MainWindow) {
       <main
         ref={main}
         tabIndex={-1}
-        aria-busy={workspace && !viewState.isRestored}
+        aria-busy={workspace && viewState.isAwaited}
       >
         <Problems problems={app.problems} onRetry={app.retry} />
         {builds.unlisted && (
@@ -424,8 +424,7 @@ function OpenPage(
   if (selected) {
     return <SourcePage tab={selected} repositories={repositories} {...page} />;
   }
-  // What was open may still come.
-  if (!page.files.viewState.isRestored) return null;
+  if (page.files.viewState.isAwaited) return null;
   if (repositories.length > 0) {
     return (
       <EmptyPage title="No file is open">

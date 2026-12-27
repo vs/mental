@@ -255,32 +255,64 @@ test.each([
   },
 );
 
-test("a read that never ends is given up, and says nothing after a save", async () => {
+/** The disk answers for the state as `answer` does, and as ever otherwise. */
+async function stateIsReadBy(answer: () => Promise<unknown>): Promise<void> {
+  const disk =
+    await vi.importActual<typeof import("node:fs/promises")>(
+      "node:fs/promises",
+    );
+  vi.mocked(readFile).mockImplementation(((path: string, how: never) =>
+    path === pathOf() ? answer() : disk.readFile(path, how)) as never);
+}
+
+test.each(["EIO", "EMFILE", "EACCES"])(
+  "a state that the disk refuses with %s for now is told, and stays",
+  async (code) => {
+    await save(at(6));
+    await vi.waitFor(async () => expect(await onDisk()).toEqual(at(6)));
+    await startAgain();
+    await stateIsReadBy(async () => {
+      throw systemError(code);
+    });
+    expect(await read()).toEqual({
+      ok: false,
+      error: {
+        category: "unavailable",
+        message: `The app can't tell which files were open in the workspace, since ${pathOf()} can't be read:\nError: ${code}: injected\nIt tries again every few seconds, and until then it saves nothing that you open in this workspace. If the file can't be read for good, delete it: the app then writes it again.`,
+      },
+    });
+    expect(await problems()).toEqual([]);
+    vi.mocked(readFile).mockReset();
+    expect(await onDisk()).toEqual(at(6));
+    expect(await read()).toEqual(saved(at(6)));
+  },
+);
+
+test("a slow disk is waited for", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   onTestFinished(() => void vi.useRealTimers());
-  for (const savesMeanwhile of [false, true]) {
-    await startAgain();
-    const disk =
-      await vi.importActual<typeof import("node:fs/promises")>(
-        "node:fs/promises",
-      );
-    const asked = Promise.withResolvers<void>();
-    vi.mocked(readFile).mockImplementation(((path: string, how: never) => {
-      if (path !== pathOf()) return disk.readFile(path, how);
-      asked.resolve();
-      return new Promise(() => {});
-    }) as never);
-    const reading = read();
-    await asked.promise;
-    if (savesMeanwhile) await save(at(5));
-    await vi.advanceTimersByTimeAsync(2_000);
-    expect(await reading).toEqual(saved(savesMeanwhile ? at(5) : null));
-    expect(await problems()).toEqual(
-      savesMeanwhile
-        ? []
-        : [expect.stringContaining("took longer than 2 s to read")],
-    );
-  }
+  const asked = Promise.withResolvers<void>();
+  const answer = Promise.withResolvers<Buffer>();
+  await stateIsReadBy(() => {
+    asked.resolve();
+    return answer.promise;
+  });
+  const reading = read();
+  await asked.promise;
+  await vi.advanceTimersByTimeAsync(60_000);
+  answer.resolve(Buffer.from(JSON.stringify(at(7))));
+  expect(await reading).toEqual(saved(at(7)));
+  expect(await problems()).toEqual([]);
+});
+
+test("a state that is saved tells the page nothing", async () => {
+  await save(at(1));
+  await vi.waitFor(async () => expect(await onDisk()).toEqual(at(1)));
+  await vi.waitFor(() => expect(isWriting()).toBe(false));
+  await save(at(2));
+  await vi.waitFor(async () => expect(await onDisk()).toEqual(at(2)));
+  await vi.waitFor(() => expect(isWriting()).toBe(false));
+  expect(send).not.toHaveBeenCalled();
 });
 
 test("a crash between two writes leaves the state before", async () => {
