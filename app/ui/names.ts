@@ -95,7 +95,6 @@ export const menuOnPress = (actions: () => MenuActions): Extension =>
     contextmenu(event, view) {
       const at = nameUnder(view, event);
       if (!at || !canBeName(view.state, at.name.from)) return false;
-      view.focus();
       view.dispatch({
         selection: { anchor: at.position },
         userEvent: "select.pointer",

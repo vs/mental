@@ -20,20 +20,18 @@ export function NameMenu(props: { pressed: PressedName; onClose: () => void }) {
       corner={pressed.corner}
       onClose={onClose}
     >
-      {ACTIONS.map(commandOf).map((command) => {
+      {ACTIONS.map((id) => {
+        const command = commandOf(id);
         const shortcut = shortcutText(command);
         return (
           <button
-            key={command.id}
+            key={id}
             type="button"
             role="menuitem"
             tabIndex={-1}
             className="menu-item"
             aria-label={`${command.title}, ${shortcut}`}
-            onClick={() => {
-              onClose();
-              command.run();
-            }}
+            onClick={commandOf(id).run}
           >
             <span>{command.title}</span>
             <kbd>{shortcut}</kbd>
