@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { cdp, page, userEvent } from "vitest/browser";
-import type { Found, HostError } from "../../host/contract.ts";
+import type { Found, HostError, Reply } from "../../host/contract.ts";
 import { showIn, textsInSight } from "../support/contrast.ts";
 import {
   type LiveAnswers,
@@ -259,6 +259,32 @@ test("where Control asks for no menu, it places the cursor and selects", async (
   await expect.poll(() => String(getSelection())).toMatch(/line_6 = 6/);
 });
 
+test.each([
+  ["one declaration", 1],
+  ["several declarations", 2],
+])("a jump under way to %s is dropped for the menu", async (_, count) => {
+  const later = Promise.withResolvers<Reply<Found[]>>();
+  const host = await open("a.py", {
+    "navigation.declaration": () => later.promise,
+  });
+  await clickOn("def load(self): return None", "load", {});
+  await userEvent.keyboard("{F12}");
+  await expect
+    .poll(() => asked(host, "navigation.declaration"))
+    .toHaveLength(1);
+  await clickOn("first = Client  # why there", "Client");
+  await expect.element(menu).toBeVisible();
+  const value = [4, 5].slice(0, count).map((line) => ({
+    place: { ...first, path: "b.py", line },
+    installedCopy: null,
+    problem: null,
+  }));
+  later.resolve({ ok: true, value });
+  await settle();
+  await expect.element(menu).toHaveAccessibleName("Actions for Client");
+  await expect.element(shownTab).toHaveAccessibleName("a.py");
+});
+
 test("a press that is dragged on acts at the name it began on", async () => {
   const host = await open("a.py");
   const line = page.getByText("first = Client  # why there").element();
@@ -373,6 +399,7 @@ test.each<[string, () => unknown]>([
 test("a click on another control closes the menu, and has the focus", async () => {
   await open("b.py");
   await clickOn("line_5 = 5", "line_5");
+  await expect.element(menu).toBeVisible();
   await row("a.py").click();
   await expect.element(menu).not.toBeInTheDocument();
   await expect.element(shownTab).toHaveAccessibleName("a.py");
@@ -442,23 +469,29 @@ test("the menu stays when the file is read again unchanged", async () => {
 test.each([
   ["the first name of a line", "line_5 = 5"],
   ["the lowest line in sight", "lowest"],
-])("the menu stays in a small window, at %s", async (_, where) => {
-  await open("b.py");
-  await page.viewport(420, 300);
-  await scrollToLine(5);
-  const inSight = [...document.querySelectorAll(".cm-line")].filter(
-    (line) => line.getBoundingClientRect().bottom < innerHeight - 30,
-  );
-  const line =
-    where === "lowest" ? (inSight.at(-1)?.textContent as string) : where;
-  await clickOn(line, line.split(" ")[0] as string);
-  await expect.element(menu).toBeVisible();
-  const { left, top, right, bottom } = menu.element().getBoundingClientRect();
-  expect(left).toBeGreaterThanOrEqual(0);
-  expect(top).toBeGreaterThanOrEqual(0);
-  expect(right).toBeLessThanOrEqual(innerWidth);
-  expect(bottom).toBeLessThanOrEqual(innerHeight);
-});
+])(
+  "the menu stays in a small window, clear of its name, at %s",
+  async (_, where) => {
+    await open("b.py");
+    await page.viewport(420, 300);
+    await scrollToLine(5);
+    const inSight = [...document.querySelectorAll(".cm-line")].filter(
+      (line) => line.getBoundingClientRect().bottom < innerHeight - 30,
+    );
+    const line =
+      where === "lowest" ? (inSight.at(-1)?.textContent as string) : where;
+    await clickOn(line, line.split(" ")[0] as string);
+    await expect.element(menu).toBeVisible();
+    const { left, top, right, bottom } = menu.element().getBoundingClientRect();
+    expect(left).toBeGreaterThanOrEqual(0);
+    expect(top).toBeGreaterThanOrEqual(0);
+    expect(right).toBeLessThanOrEqual(innerWidth);
+    expect(bottom).toBeLessThanOrEqual(innerHeight);
+    const name = page.getByText(line, { exact: true }).element();
+    const clicked = name.getBoundingClientRect();
+    expect(top >= clicked.bottom - 2 || bottom <= clicked.top + 2).toBe(true);
+  },
+);
 
 test("an action that can't be done says why, as its shortcut does", async () => {
   const message = "No language server knows this kind of file.";
