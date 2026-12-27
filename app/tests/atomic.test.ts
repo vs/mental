@@ -40,17 +40,16 @@ test("a crash before the rename leaves the old file, and the next start clears u
     `state.json.${id}`,
     "state.json.tmp",
     "state.json.1234.tmp",
-    `state.json.${id.toUpperCase()}.tmp`,
+    `capitals.json.${id.toUpperCase()}.tmp`,
   ];
   for (const name of others) await writeFile(join(folder, name), "");
   await writeFile(join(folder, `state.json.${id}.tmp`), "");
   await mkdir(join(folder, `folder.json.${id}.tmp`));
+  const before = await readdir(folder);
+  expect(before, "each has a file of its own").toHaveLength(others.length + 4);
   await removeLeftovers(folder);
-  const left = await readdir(folder);
-  const beingWritten = left.filter((name) => name.startsWith("crashed"));
-  expect(beingWritten).toHaveLength(1);
-  expect(left.filter((name) => !name.startsWith("crashed")).sort()).toEqual(
-    [...others, "state.json", `folder.json.${id}.tmp`].sort(),
+  expect((await readdir(folder)).sort()).toEqual(
+    before.filter((name) => name !== `state.json.${id}.tmp`).sort(),
   );
 });
 

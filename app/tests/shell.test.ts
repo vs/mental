@@ -1154,6 +1154,13 @@ const savedState = async () =>
 
 const saved = () => expect.poll(isWriting, SYSTEM_WAIT).toBe(false);
 
+/** Gives what makes the app's timers run on from here, at once. */
+function passTime() {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => void vi.useRealTimers());
+  return (ms: number) => vi.advanceTimersByTimeAsync(ms);
+}
+
 /** Starts the app with a main window that was left as `state` says. */
 async function startWith(state: object | string, page: PageName = "main") {
   const text = typeof state === "string" ? state : JSON.stringify(state);
@@ -1178,10 +1185,10 @@ test("the main window opens where it was, and Manage Workspaces as always", asyn
   expect(manage).not.toHaveProperty("x");
 });
 
-test("a main window whose display is gone opens on another", async () => {
-  const far = { ...bounds, x: -3000 };
+test("a main window whose display is gone opens on another, below its menu bar", async () => {
+  const far = { ...bounds, x: -3000, y: 10 };
   const { window, windows } = await startWith({ ...usual, bounds: far });
-  expect(window?.options).toMatchObject({ ...bounds, x: 0 });
+  expect(window?.options).toMatchObject({ ...bounds, x: 0, y: workArea.y });
   windows.close("main");
   await saved();
   expect((await savedState()).bounds, "it can come back").toEqual(far);
@@ -1223,28 +1230,39 @@ test.each(["normal", "maximized", "full-screen"])(
   },
 );
 
-test("what the window is changed to is saved within a second", async () => {
-  const { window } = await startWith(usual);
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  onTestFinished(() => void vi.useRealTimers());
+test.each([
+  ["resize", "normal", "normal"],
+  ["move", "normal", "normal"],
+  ["unmaximize", "maximized", "normal"],
+  ["restore", "maximized", "normal"],
+  ["leave-full-screen", "full-screen", "normal"],
+  ["maximize", "normal", "maximized"],
+  ["enter-full-screen", "normal", "full-screen"],
+])("%s alone is saved within a second", async (event, mode, changedTo) => {
+  const { window } = await startWith({ ...usual, mode });
+  const pass = passTime();
   const moved = { ...bounds, x: 70 };
   window?.getBounds.mockReturnValue(moved);
-  window?.emit("move");
-  await vi.advanceTimersByTimeAsync(1_000);
-  vi.useRealTimers();
-  await expect
-    .poll(savedState, SYSTEM_WAIT)
-    .toEqual({ ...usual, bounds: moved });
+  window?.isMaximized.mockReturnValue(changedTo === "maximized");
+  window?.isFullScreen.mockReturnValue(changedTo === "full-screen");
+  window?.emit(event);
+  await pass(1_000);
+  await saved();
+  expect(await savedState()).toEqual({
+    ...usual,
+    bounds: changedTo === "normal" ? moved : bounds,
+    mode: changedTo,
+  });
+  expect(window?.webContents.send, "no problem to list").not.toHaveBeenCalled();
 });
 
 test("the frames of an animation aren't taken for the window's own size", async () => {
   const { window, windows } = await startWith(usual);
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  onTestFinished(() => void vi.useRealTimers());
+  const pass = passTime();
   for (const width of [1100, 1300, 1500]) {
     window?.getBounds.mockReturnValue({ ...bounds, width });
     window?.emit("resize");
-    await vi.advanceTimersByTimeAsync(100);
+    await pass(100);
   }
   window?.isMaximized.mockReturnValue(true);
   window?.emit("maximize");
@@ -1286,23 +1304,25 @@ test("a closing window's last events change nothing", async () => {
     ...usual,
     mode: "full-screen",
   });
+  const pass = passTime();
   window?.isFullScreen.mockReturnValue(true);
   window?.emit("resize");
   windows.close("main");
   window?.isFullScreen.mockReturnValue(false);
   window?.emit("leave-full-screen");
   window?.emit("resize");
-  await pause(SAVE_DELAY_MS + 400);
+  await pass(SAVE_DELAY_MS + 400);
   await saved();
   expect(await savedState()).toEqual({ ...usual, mode: "full-screen" });
 });
 
 test("a window destroyed as it changes is asked nothing more", async () => {
   const { window, windows } = await startWith(usual);
+  const pass = passTime();
   window?.emit("resize");
   windows.destroyAll();
   window?.getBounds.mockClear();
-  await pause(400);
+  await pass(400);
   expect(window?.getBounds).not.toHaveBeenCalled();
 });
 
@@ -1409,9 +1429,10 @@ test("a save that fails is said once, in the page and in the log", async () => {
   const send = window?.webContents.send;
   await rm(statePath());
   await mkdir(statePath());
+  const pass = passTime();
   const zoomAndSave = async () => {
     pressInView("Zoom In");
-    await pause(SAVE_DELAY_MS + 100);
+    await pass(SAVE_DELAY_MS);
     await saved();
   };
   await zoomAndSave();

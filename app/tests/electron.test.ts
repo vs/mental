@@ -639,7 +639,7 @@ async function closeLastWindow(app: ElectronApplication) {
   await closed;
 }
 
-test("the zoom ends where Electron's does, and Chromium keeps none of its own", async () => {
+test("the zoom ends where Electron's does, in the mode in which Chromium keeps none", async () => {
   const { dataFolder } = await openServices();
   const app = await launchApp(dataFolder);
   await app.firstWindow();

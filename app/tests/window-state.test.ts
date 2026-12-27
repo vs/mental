@@ -53,6 +53,12 @@ test.each([
     at(700, 33, 900, 700),
   ],
   [
+    "beside two displays above one another, onto the nearer",
+    [laptop, at(0, -1100, 1728, 1084)],
+    at(3000, -1000, 900, 700),
+    at(828, -1000, 900, 700),
+  ],
+  [
     "whose top row is under the menu bar",
     [laptop],
     at(10, 32, 900, 700),
