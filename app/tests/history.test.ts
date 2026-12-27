@@ -203,6 +203,36 @@ test("what was forward stays so when all before it is dropped", () => {
   expect(forward(history, d)).toEqual(historyAt([d, c], 1));
 });
 
+const read = (path: string, text: string, line = 0): Spot => ({
+  ...spot(path, line),
+  content: { text },
+});
+
+test("a file read again shares its text with the step before", () => {
+  const first = read("a.py", "same");
+  const again = read("a.py", "same", 9);
+  const left = leave(historyAt([first, b, a], 2), again);
+  expect(left).toEqual(historyAt([first, b, again], 2));
+  expect(current(left)?.content).toBe(first.content);
+  const between = leave(historyAt([first, b], 1), again);
+  expect(current(between)?.content).toBe(first.content);
+});
+
+test.each([
+  ["another text", read("a.py", "one"), read("a.py", "two")],
+  ["another file", read("b.py", "same"), read("a.py", "same")],
+  ["no text", a, read("a.py", "same")],
+])("a step shares nothing with %s", (_, other, now) => {
+  const left = leave(historyAt([other, c], 1), now);
+  expect(current(left)).toBe(now);
+  expect(left.spots[0]).toBe(other);
+});
+
+test("a step without a text gets none", () => {
+  const left = leave(historyAt([read("a.py", "same"), b], 1), a);
+  expect(current(left)?.content).toBeUndefined();
+});
+
 const withoutB = (history: History, now?: Spot) =>
   keepSpots(history, now, ({ path }) => path !== "b.py");
 

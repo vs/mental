@@ -61,7 +61,7 @@ export function useJumps(
   }
 
   function goTo(goal: Goal): void {
-    const { place, scrollTop, text, installedCopy, problem } = goal;
+    const { place, scrollTop, content, installedCopy, problem } = goal;
     forget();
     if (!isAdded(place, repositories)) {
       say({
@@ -69,7 +69,7 @@ export function useJumps(
       });
       return;
     }
-    files.visit({ place, scrollTop, text, installedCopy });
+    files.visit({ place, scrollTop, content, installedCopy });
     const reached = pageOf(tabId(place));
     if (problem) setShown({ outcome: { message: problem }, page: reached });
   }

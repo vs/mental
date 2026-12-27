@@ -9,7 +9,7 @@ export interface Spot {
    * The text the place was left in. Without it, as for a file whose text is too
    * large to keep with each place, the place is in the text that the file has.
    */
-  text?: string | undefined;
+  content?: { text: string } | undefined;
   /** For a place found through an installed copy, the declaration there. */
   installedCopy?: Place | null | undefined;
 }
@@ -49,14 +49,26 @@ export function visit(
 export function leave(history: History, now: Spot | undefined): History {
   if (!now) return history;
   const { spots, at } = history;
+  const left = sharingContent(now, spots);
   const [current, next] = [spots[at], spots[at + 1]];
   if (current && isSameFile(current.place, now.place)) {
-    return { spots: spots.with(at, now), at };
+    return { spots: spots.with(at, left), at };
   }
   if (next && isSamePlace(next.place, now.place)) {
-    return { spots: spots.with(at + 1, now), at: at + 1 };
+    return { spots: spots.with(at + 1, left), at: at + 1 };
   }
-  return latest(spots.toSpliced(at + 1, 0, now), at + 1);
+  return latest(spots.toSpliced(at + 1, 0, left), at + 1);
+}
+
+/** Each reading of a file makes a copy of its text; the steps keep only one. */
+function sharingContent(now: Spot, spots: Spot[]): Spot {
+  const equal = spots.find(
+    ({ place, content }) =>
+      content &&
+      isSameFile(place, now.place) &&
+      content.text === now.content?.text,
+  );
+  return equal ? { ...now, content: equal.content } : now;
 }
 
 /** The history one place back, if there is one. From no file, the last left. */

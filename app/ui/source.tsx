@@ -150,8 +150,8 @@ function openEditor(
   }
 
   /** Finds the place in the text it was left in, then in the text now. */
-  function moveTo({ place, scrollTop, text }: Spot, now: TextContent): void {
-    if (text !== undefined) replaceText(view, text);
+  function moveTo({ place, scrollTop, content }: Spot, now: TextContent): void {
+    if (content) replaceText(view, content.text);
     const anchor = positionOf(place, view.state.doc);
     view.dispatch({ selection: { anchor } });
     scrollTo(view, scrollTop ?? middleTop(view, anchor));

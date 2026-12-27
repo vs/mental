@@ -11,6 +11,7 @@ import { Problem } from "./problem.tsx";
 import type { KnownServers } from "./servers.tsx";
 import type { Reader } from "./commands.ts";
 import { type SourceActions, SourceView } from "./source.tsx";
+import type { Spot } from "./state/history.ts";
 import {
   fileName,
   isLibraryFile,
@@ -140,8 +141,8 @@ export function SourcePage(props: SourcePageProps) {
   useRestoreLostFocusAfter(answer?.error !== undefined, page);
   useRestoreLostFocusAfter(jumps.outcome !== undefined, textRef, page);
 
-  const keptText = isText && content.highlight ? content.text : undefined;
-  const actions = actionsIn(tab, keptText, props);
+  const keptContent = isText && content.highlight ? content : undefined;
+  const actions = actionsIn(tab, keptContent, props);
 
   return (
     <TabPage
@@ -183,7 +184,7 @@ export function SourcePage(props: SourcePageProps) {
 /** What is done in the source, of the file that it is the source of. */
 function actionsIn(
   { repository, path }: Tab,
-  keptText: string | undefined,
+  keptContent: Spot["content"],
   { files, jumps, servers, onUsages }: SourcePageProps,
 ): SourceActions {
   const { spotOf, setSpot } = files;
@@ -196,8 +197,13 @@ function actionsIn(
   const spot = () => spotOf({ repository, path });
   return {
     onCursor: (line, column) =>
-      setSpot({ ...spot(), place: placeAt({ line, column }), text: keptText }),
-    onScroll: (scrollTop) => setSpot({ ...spot(), scrollTop, text: keptText }),
+      setSpot({
+        ...spot(),
+        place: placeAt({ line, column }),
+        content: keptContent,
+      }),
+    onScroll: (scrollTop) =>
+      setSpot({ ...spot(), scrollTop, content: keptContent }),
     onMove: jumps.forget,
     onJump(name, corner) {
       if (!name) jumps.sayNoName("press F12 to go to its declaration.");
