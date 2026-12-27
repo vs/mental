@@ -5,6 +5,8 @@ export interface Tab extends OpenFile {
   id: string;
   /** The next file opened with one click takes the place of a tab that isn't. */
   lasting: boolean;
+  /** Restored, and not shown yet: its file isn't read. */
+  waits?: true;
 }
 
 export interface TabsState {

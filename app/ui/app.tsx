@@ -20,6 +20,7 @@ import { restoreLostFocus, useRestoreLostFocusAfter } from "./lost-focus.ts";
 import { Actions, NameSearch, usePicked } from "./name-search.tsx";
 import { type OpenFiles, useOpenFiles } from "./open-files.ts";
 import { Palette } from "./palette.tsx";
+import { Problem } from "./problem.tsx";
 import { ProblemsPanel } from "./problems.tsx";
 import { Servers, useServers } from "./servers.tsx";
 import { Sidebar } from "./sidebar.tsx";
@@ -265,6 +266,12 @@ function Page(app: MainWindow) {
   const { workspace, files, servers, builds, jumps } = app;
   const { main, source } = app.page;
   const focusAfterwards = [source, main];
+  const { viewState } = files;
+
+  function closeNotice() {
+    flushSync(viewState.closeNotice);
+    restoreLostFocus(...focusAfterwards);
+  }
 
   function open(spot: Spot) {
     // The source takes the focus from what is around it.
@@ -274,7 +281,11 @@ function Page(app: MainWindow) {
 
   return (
     <>
-      <main ref={main} tabIndex={-1}>
+      <main
+        ref={main}
+        tabIndex={-1}
+        aria-busy={workspace && !viewState.isRestored}
+      >
         <Problems problems={app.problems} onRetry={app.retry} />
         {builds.unlisted && (
           <Problems problems={[builds.unlisted]} onRetry={builds.list} />
@@ -283,6 +294,12 @@ function Page(app: MainWindow) {
           <Problems
             problems={builds.models.problems}
             onRetry={builds.models.readAgain}
+          />
+        )}
+        {viewState.notice && (
+          <Problem
+            message={viewState.notice}
+            buttons={[{ label: "Close", onClick: closeNotice }]}
           />
         )}
         {app.listed && (
@@ -407,6 +424,8 @@ function OpenPage(
   if (selected) {
     return <SourcePage tab={selected} repositories={repositories} {...page} />;
   }
+  // What was open may still come.
+  if (!page.files.viewState.isRestored) return null;
   if (repositories.length > 0) {
     return (
       <EmptyPage title="No file is open">

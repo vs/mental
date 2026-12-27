@@ -20,10 +20,13 @@ import {
   noTabs,
   openLasting,
   openTemporary,
+  type Tab,
   type TabsState,
   tabId,
 } from "./state/tabs.ts";
 import { type Row, toggled } from "./state/tree.ts";
+import { joinedTabs, type Restored } from "./state/view-state.ts";
+import { useViewState } from "./view-state.ts";
 import { useVisits } from "./visits.ts";
 
 type FolderRow = Pick<Row, "path" | "name" | "open">;
@@ -39,7 +42,7 @@ export function useOpenFiles(
   listWorkspaces: () => void,
 ) {
   const { listings, libraries } = useLists(host);
-  const { readChanged, forgetContents, closeLibraryFiles, ...tabs } = useTabs(
+  const { readChanged, forgetContents, keepFiles, ...tabs } = useSavedTabs(
     host,
     shown,
   );
@@ -68,6 +71,7 @@ export function useOpenFiles(
   function relist(repository: string): void {
     libraries.dropAnswer(repository);
     if (listings.wasAsked(repository)) listAndRead(repository);
+    else readChanged({ repository, paths: [""] });
   }
 
   function followWorkspaces(change: Payload<"workspace.changed">): void {
@@ -78,7 +82,7 @@ export function useOpenFiles(
     }
     for (const repository of change.located) {
       relist(repository);
-      closeLibraryFiles(repository);
+      keepFiles((file) => !isLibraryFileOf(repository, file));
     }
   }
   useHostEvents(host, followChange, showUnwatched, followWorkspaces);
@@ -209,28 +213,41 @@ function useFolders<T>(
   };
 }
 
-function useTabs(host: Host, shown: Workspace | undefined) {
-  const [tabsOf, setTabsOf] = useState<ReadonlyMap<string, TabsState>>(
-    new Map(),
+/** The tabs, as they were left at the start. */
+function useSavedTabs(host: Host, shown: Workspace | undefined) {
+  const { restore, history, ...tabs } = useTabs(host, shown);
+  const { keepFiles, spotOf } = tabs;
+  const { changed, ...viewState } = useViewState(
+    host,
+    shown?.id,
+    { tabs: tabs.tabs, history, spotOf },
+    { restore, keepFiles },
   );
-  const { keepOnly, ...held } = useContents(host);
+  return {
+    ...tabs,
+    viewState,
+    setSpot(spot: Spot): void {
+      tabs.setSpot(spot);
+      changed();
+    },
+  };
+}
+
+function useTabs(host: Host, shown: Workspace | undefined) {
+  const { tabsIn, setTabsIn, show, ...held } = useTabsOfAll(host);
   const workspace = shown?.id ?? "";
   const added = shown?.repositories.map(({ id }) => id) ?? [];
   const isAdded = ({ repository }: OpenFile) => added.includes(repository);
-  const tabs = keepTabs(tabsOf.get(workspace) ?? noTabs, isAdded);
+  const tabs = keepTabs(tabsIn(workspace), isAdded);
   const selected = tabs.tabs.find(({ id }) => id === tabs.selected);
-  const everyTab = [...tabsOf.values()].flatMap((each) => each.tabs);
+  const setTabs = (next: TabsState) => setTabsIn(workspace, next);
 
-  function setTabs(next: TabsState): void {
-    const after = new Map(tabsOf).set(workspace, next);
-    setTabsOf(after);
-    const open = [...after.values()].flatMap((each) => each.tabs);
-    keepOnly(new Set(open.map(({ id }) => id)));
-    const wereOpen = new Set(everyTab.map(({ id }) => id));
-    next.tabs.filter(({ id }) => !wereOpen.has(id)).forEach(held.read);
-  }
+  const showWaiting = useEffectEvent(show);
+  useEffect(() => {
+    if (selected?.waits) showWaiting(selected);
+  }, [selected]);
 
-  const { dropPlaces, leaveFor, ...visits } = useVisits({
+  const { dropPlaces, leaveFor, restore, ...visits } = useVisits({
     workspace,
     isAdded,
     here: () => selected && held.spotOf(selected),
@@ -253,20 +270,78 @@ function useTabs(host: Host, shown: Workspace | undefined) {
     openTemporary: (file: OpenFile) => choose(openTemporary(tabs, file), file),
     openLasting: (file: OpenFile) => choose(openLasting(tabs, file), file),
     close: ({ id }: { id: string }) => choose(closeTab(tabs, id)),
-    /** Their paths start at the folder that the repository had. */
-    closeLibraryFiles(repository: string): void {
-      const isKept = (file: OpenFile) =>
-        file.repository !== repository || !isLibraryFile(file);
-      dropPlaces(isKept);
-      setTabsOf(
-        (held) =>
-          new Map([...held].map(([id, each]) => [id, keepTabs(each, isKept)])),
-      );
+    restore(id: string, before: Restored): void {
+      held.restore(id, before);
+      restore(id, before);
     },
-    readChanged(change: Payload<"files.changed">): void {
-      everyTab.filter((tab) => isChanged(tab, change)).forEach(held.read);
+    /** Closes the others in every workspace, and forgets their places. */
+    keepFiles(isKept: (file: OpenFile) => boolean): void {
+      dropPlaces(isKept);
+      held.keepFiles(isKept);
     },
   };
+}
+
+/** The tabs of every workspace, whose files are read once they are shown. */
+function useTabsOfAll(host: Host) {
+  const [tabsOf, setTabsOf] = useState<ReadonlyMap<string, TabsState>>(
+    new Map(),
+  );
+  const { keepOnly, setSpotIfNone, ...held } = useContents(host);
+  const readTabs = [...tabsOf.values()]
+    .flatMap(({ tabs }) => tabs)
+    .filter(isRead);
+
+  return {
+    ...held,
+    tabsIn: (workspace: string) => tabsOf.get(workspace) ?? noTabs,
+    setTabsIn(workspace: string, next: TabsState): void {
+      const after = new Map(tabsOf).set(workspace, next);
+      setTabsOf(after);
+      const open = [...after.values()].flatMap(({ tabs }) => tabs);
+      keepOnly(new Set(open.map(({ id }) => id)));
+      const known = new Set(readTabs.map(({ id }) => id));
+      next.tabs
+        .filter((tab) => isRead(tab) && !known.has(tab.id))
+        .forEach(held.read);
+    },
+    /** A tab that waited to be shown. */
+    show(tab: Tab): void {
+      setTabsOf((all) => withRead(all, tab.id));
+      held.read(tab);
+    },
+    restore(workspace: string, before: Restored): void {
+      before.spots.forEach(setSpotIfNone);
+      setTabsOf((all) => {
+        const now = all.get(workspace) ?? noTabs;
+        return new Map(all).set(workspace, joinedTabs(before.tabs, now));
+      });
+    },
+    keepFiles: (isKept: (file: OpenFile) => boolean) =>
+      setTabsOf(
+        (all) =>
+          new Map([...all].map(([id, each]) => [id, keepTabs(each, isKept)])),
+      ),
+    readChanged: (change: Payload<"files.changed">) =>
+      readTabs.filter((tab) => isChanged(tab, change)).forEach(held.read),
+  };
+}
+
+const isRead = ({ waits }: Tab) => !waits;
+
+/** With the tab no longer waiting to be shown. */
+function withRead(
+  tabsOf: ReadonlyMap<string, TabsState>,
+  id: string,
+): ReadonlyMap<string, TabsState> {
+  const read = ({ waits, ...tab }: Tab): Tab =>
+    tab.id === id || !waits ? tab : { ...tab, waits };
+  return new Map(
+    [...tabsOf].map(([workspace, state]) => [
+      workspace,
+      { ...state, tabs: state.tabs.map(read) },
+    ]),
+  );
 }
 
 /** What each open tab holds and where its view was left, by tab id. */
@@ -279,6 +354,10 @@ function useContents(host: Host) {
     spotOf: (file: OpenFile): Spot => spots.get(tabId(file)) ?? startOf(file),
     setSpot(spot: Spot): void {
       spots.set(tabId(spot.place), spot);
+    },
+    setSpotIfNone(spot: Spot): void {
+      const id = tabId(spot.place);
+      if (!spots.has(id)) spots.set(id, spot);
     },
     read({ repository, path }: OpenFile): void {
       contents.ask(tabId({ repository, path }), () =>
@@ -300,6 +379,10 @@ function useContents(host: Host) {
 function startOf({ repository, path }: OpenFile): Spot {
   return { place: { repository, path, line: 0, column: 0 }, scrollTop: 0 };
 }
+
+/** Its path starts at the folder that the repository has. */
+const isLibraryFileOf = (repository: string, file: OpenFile) =>
+  file.repository === repository && isLibraryFile(file);
 
 function isChanged(
   tab: OpenFile,

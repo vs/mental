@@ -237,13 +237,21 @@ function replaceText(view: EditorView, text: string): void {
   scrollTo(view, top + scrollTop - first.top);
 }
 
-/** Gives where the cursor is then. */
+/**
+ * Gives where the cursor is then. A selection that reached beyond the text is
+ * dropped: what is there now isn't what was selected.
+ */
 function selectAt(view: EditorView, { place, anchor = place }: Spot): number {
   const { doc } = view.state;
   const head = positionOf(place, doc);
-  view.dispatch({ selection: { anchor: positionOf(anchor, doc), head } });
+  const isWhole = isInside(anchor, doc) && isInside(place, doc);
+  const from = isWhole ? positionOf(anchor, doc) : head;
+  view.dispatch({ selection: { anchor: from, head } });
   return head;
 }
+
+const isInside = ({ line, column }: Point, doc: Text) =>
+  line < doc.lines && column <= doc.line(line + 1).length;
 
 function scrollTo(view: EditorView, top: number): void {
   measureNow(view);

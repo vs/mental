@@ -239,7 +239,7 @@ async function launchWithShared() {
   const page = await app.firstWindow();
   await page.getByRole("button", { name: "shared", exact: true }).click();
   await page.getByRole("treeitem", { name: "pyproject.toml" }).waitFor();
-  return { app, page, quit: follow(app.process(), dataFolder) };
+  return { app, page, dataFolder, quit: follow(app.process(), dataFolder) };
 }
 
 test("the built app runs its own ty for an open file, and ends it", async () => {
@@ -474,7 +474,7 @@ function shown({ app, BrowserWindow }: typeof Electron) {
 }
 
 test("F27 closes a tab, not the window", async () => {
-  const { app, page } = await launchWithShared();
+  const { app, page, dataFolder } = await launchWithShared();
   for (const name of ["pyproject.toml", "uv.lock"]) {
     await page.getByRole("treeitem", { name }).dblclick();
   }
@@ -505,6 +505,11 @@ test("F27 closes a tab, not the window", async () => {
   const ended = app.waitForEvent("close");
   await pressInApp(page, "W", { withShift: true });
   await ended;
+
+  const next = await (await launchApp(dataFolder)).firstWindow();
+  await next.getByText("No file is open").waitFor();
+  expect(await next.getByRole("tab").count()).toBe(0);
+  expect(await next.getByRole("alert").allTextContents()).toEqual([""]);
 });
 
 /**

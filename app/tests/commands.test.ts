@@ -354,6 +354,7 @@ test("a build is canceled only once that counts, and shown once there is one", (
  * run a command do something of their own around it.
  */
 const PARTS: Record<string, string[]> = {
+  "app.tsx": ["closeNotice"],
   // The build that runs can't be canceled again, and a double click counts once.
   "build.tsx": ["() => {}", "onFirstClick(command.run)"],
   "choices.tsx": ["() => onChoose(each)"],

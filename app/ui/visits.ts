@@ -10,6 +10,7 @@ import {
   type Spot,
   visit,
 } from "./state/history.ts";
+import { joinedHistory, type Restored } from "./state/view-state.ts";
 
 /** Where the user was in each workspace, and the ways back and forward. */
 export function useVisits(shown: {
@@ -47,6 +48,7 @@ export function useVisits(shown: {
   }
 
   return {
+    history,
     /** The newest place that a jump, back or forward went to. */
     arrived,
     canGoBack: back(history, here()) !== undefined,
@@ -57,6 +59,11 @@ export function useVisits(shown: {
     /** For a file that opens by other ways than these, or one that closes. */
     leaveFor: (to: Spot | undefined) =>
       record(to ? visit(history, here(), to) : leave(history, here())),
+    /** `before` is what was saved, without what was visited since. */
+    restore: (id: string, before: Restored) =>
+      setHistoryOf((held) =>
+        new Map(held).set(id, joinedHistory(before, held.get(id) ?? noHistory)),
+      ),
     dropPlaces(isKept: (place: Place) => boolean): void {
       const now = here();
       const kept = (id: string, each: History) =>

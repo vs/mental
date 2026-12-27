@@ -1,0 +1,552 @@
+import { expect, test, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import type {
+  OpenFile,
+  Params,
+  Reply,
+  Repository,
+  SavedPlace,
+  SavedTab,
+  ViewState,
+  Workspace,
+} from "../../host/contract.ts";
+import {
+  type LiveAnswers,
+  missingSvcLive,
+  services,
+  shared,
+  tools,
+} from "../support/recorded-host.ts";
+import {
+  button,
+  type Disk,
+  panel,
+  row,
+  showApp,
+  shownTab,
+  tab,
+} from "../support/shown-files.tsx";
+import {
+  ABOVE_FIRST_LINE,
+  fileOf,
+  firstVisibleLine,
+  LINE_HEIGHT,
+  lineOf,
+  lines,
+  scroller,
+  selection,
+} from "../support/source.ts";
+import { stateOf } from "../support/view-state.ts";
+import { switchable, workspaceList } from "../support/workspace-list.ts";
+
+const core: Repository = {
+  ...shared,
+  id: "6f0f2f0e-55a5-4c0e-9a55-0f7e35a1c006",
+  name: "core",
+  path: "/code/core",
+};
+const both: Workspace[] = [
+  { ...services, repositories: [shared] },
+  { ...tools, repositories: [core] },
+];
+const long = fileOf(lines(1, 400));
+const disk: Disk = {
+  "a.py": long,
+  "b.py": long,
+  "c.py": long,
+  "lib.rs": long,
+};
+
+const names = () =>
+  page
+    .getByRole("tab")
+    .elements()
+    .map(({ textContent }) => textContent);
+const BACK = "{Control>}-{/Control}";
+const nothingOpen = page.getByRole("heading", { name: "No file is open" });
+/** What the page says of the files that were open. */
+const said = () =>
+  page
+    .getByRole("main")
+    .getByRole("alert")
+    .elements()
+    .map(({ textContent }) => textContent)
+    .join("");
+const topOf = (line: number) => ABOVE_FIRST_LINE + (line - 1) * LINE_HEIGHT;
+
+const placeAt = (path: string, line: number): SavedPlace => ({
+  repository: shared.id,
+  path,
+  line: line - 1,
+  column: 0,
+  scrollTop: topOf(line),
+});
+const tabAt = (path: string, line: number): SavedTab => ({
+  ...placeAt(path, line),
+  lasting: true,
+});
+
+interface Restart {
+  states?: Record<string, ViewState>;
+  files?: Disk;
+  answers?: Partial<LiveAnswers>;
+}
+
+/** Shows the app as after a start, and collects what it asks for unpressed. */
+function restart({ states = {}, files = disk, answers = {} }: Restart) {
+  const read: string[] = [];
+  const kept: Params<"servers.keep">["servers"][] = [];
+  const saved: Params<"view.save">[] = [];
+  const host = showApp({
+    ...switchable(both),
+    "view.read": ({ workspace }) => ({
+      ok: true,
+      value: states[workspace] ?? null,
+    }),
+    "view.save": (asked) => {
+      saved.push(asked);
+      return { ok: true, value: undefined };
+    },
+    "servers.keep": ({ servers }) => {
+      kept.push(servers);
+      return { ok: true, value: undefined };
+    },
+    "files.read": ({ path }) => {
+      read.push(path);
+      return textOf(files, path);
+    },
+    "files.list": () => ({ ok: true, value: Object.keys(files) }),
+    ...answers,
+  });
+  return { host, read, kept, saved };
+}
+
+function textOf(files: Disk, path: string): Reply<never> {
+  const held = files[path];
+  const value =
+    typeof held === "string"
+      ? { kind: "text", text: held, highlight: true }
+      : (held ?? { kind: "deleted" });
+  return { ok: true, value: value as never };
+}
+
+async function switchTo(from: string, to: string) {
+  await button(`Workspace: ${from}`).click();
+  await page.getByRole("menuitemradio", { name: new RegExp(`^${to}`) }).click();
+}
+
+/** Longer than a change waits before it is saved. */
+const saveIsOver = () => new Promise((resolve) => setTimeout(resolve, 1_000));
+
+const threeTabs: ViewState = {
+  format: 1,
+  tabs: [
+    tabAt("c.py", 50),
+    {
+      ...tabAt("a.py", 100),
+      line: 101,
+      column: 4,
+      anchor: { line: 100, column: 0 },
+    },
+    { ...tabAt("b.py", 200), lasting: false },
+  ],
+  active: 1,
+  history: {
+    places: [placeAt("b.py", 300), placeAt("a.py", 100), placeAt("c.py", 60)],
+    at: 1,
+  },
+};
+
+test("restores the tabs of a workspace", async () => {
+  const inTools: ViewState = {
+    ...stateOf([
+      { ...tabAt("lib.rs", 20), repository: core.id },
+      { ...tabAt("b.py", 30), repository: core.id, lasting: false },
+    ]),
+    active: 1,
+  };
+  const { read, kept } = restart({
+    states: { [services.id]: threeTabs, [tools.id]: inTools },
+  });
+  await expect.poll(names).toEqual(["c.py", "a.py", "b.py"]);
+  await expect.element(shownTab).toHaveAccessibleName("a.py");
+  await expect.element(tab("a.py")).not.toHaveClass("temporary");
+  await expect.element(tab("b.py")).toHaveClass("temporary");
+  await expect.poll(firstVisibleLine).toBe("line_100 = 100");
+  expect(selection()).toEqual({
+    text: "line_101 = 101\nline",
+    endsAtStart: false,
+  });
+  expect(read).toEqual(["a.py"]);
+  expect(said()).toBe("");
+
+  await button("Back").click();
+  await expect.element(shownTab).toHaveAccessibleName("b.py");
+  await expect.poll(firstVisibleLine).toBe("line_300 = 300");
+  expect(read).toEqual(["a.py", "b.py"]);
+  await button("Forward").click();
+  await expect.poll(firstVisibleLine).toBe("line_100 = 100");
+  await button("Forward").click();
+  await expect.element(shownTab).toHaveAccessibleName("c.py");
+  await expect.poll(firstVisibleLine).toBe("line_60 = 60");
+  await expect.element(button("Forward")).toBeDisabled();
+
+  await switchTo("Services", "Tools");
+  await expect.poll(names).toEqual(["lib.rs", "b.py"]);
+  await expect.poll(firstVisibleLine).toBe("line_30 = 30");
+  await expect.element(tab("b.py")).toHaveClass("temporary");
+  await expect
+    .poll(() => kept.at(-1))
+    .toEqual([{ repository: core.id, language: "python" }]);
+  expect(read).toEqual(["a.py", "b.py", "c.py", "b.py"]);
+  await switchTo("Tools", "Services");
+  await expect.poll(names).toEqual(["c.py", "a.py", "b.py"]);
+  await expect.poll(firstVisibleLine).toBe("line_60 = 60");
+});
+
+test("a restored tab is read and gets its server once it is shown", async () => {
+  const trusted = { ...shared, languages: ["python", "rust"], trusted: true };
+  const { read, kept } = restart({
+    states: {
+      [services.id]: stateOf([tabAt("a.py", 5), tabAt("lib.rs", 9)]),
+    },
+    answers: switchable([
+      { ...services, repositories: [trusted as Repository] },
+    ]),
+  });
+  const python = { repository: shared.id, language: "python" };
+  await expect.poll(() => kept.at(-1)).toEqual([python]);
+  expect(read).toEqual(["a.py"]);
+  await tab("lib.rs").click();
+  await expect.poll(firstVisibleLine).toBe("line_9 = 9");
+  await expect
+    .poll(() => kept.at(-1))
+    .toEqual([python, { repository: shared.id, language: "rust" }]);
+  expect(
+    kept.flat().filter(({ language }) => language === "rust"),
+  ).toHaveLength(1);
+  expect(read).toEqual(["a.py", "lib.rs"]);
+});
+
+test("a restored tab that isn't shown is read when it is kept or its neighbor closes", async () => {
+  const { host, read } = restart({
+    states: {
+      [services.id]: stateOf([
+        tabAt("a.py", 1),
+        tabAt("b.py", 7),
+        { ...tabAt("c.py", 8), lasting: false },
+      ]),
+    },
+  });
+  await expect.poll(firstVisibleLine).toBe("line_1 = 1");
+  host.tell("files.changed", { repository: shared.id, paths: [""] });
+  await expect.poll(() => read).toEqual(["a.py", "a.py"]);
+  await button("Close a.py").click();
+  await expect.poll(firstVisibleLine).toBe("line_7 = 7");
+  expect(read.slice(2)).toEqual(["b.py"]);
+  await tab("c.py").dblClick();
+  await expect.poll(firstVisibleLine).toBe("line_8 = 8");
+  await expect.element(tab("c.py")).not.toHaveClass("temporary");
+  expect(read.slice(3)).toEqual(["c.py"]);
+});
+
+test("no tab was left open, and nothing is said of it", async () => {
+  const { saved } = restart({
+    states: { [services.id]: stateOf([]) },
+  });
+  await expect.element(nothingOpen).toBeVisible();
+  expect(said()).toBe("");
+  await saveIsOver();
+  expect(saved).toEqual([]);
+});
+
+test("what changes is saved within a second, with no text of a file", async () => {
+  const { saved } = restart({});
+  await button("shared").click();
+  await row("a.py").dblClick();
+  await expect.element(panel).toMatchTextContent("line_1 = 1");
+  await row("b.py").click();
+  await expect.element(shownTab).toHaveAccessibleName("b.py");
+  await expect.poll(() => saved.length).toBeGreaterThan(0);
+  await expect
+    .poll(() => saved.at(-1))
+    .toMatchObject({
+      workspace: services.id,
+      state: {
+        tabs: [
+          { path: "a.py", lasting: true },
+          { path: "b.py", lasting: false },
+        ],
+        active: 1,
+      },
+    });
+  const before = saved.length;
+  await lineOf(3).click({ scroll: "none", position: { x: 2, y: 10 } });
+  await expect
+    .poll(() => saved.at(-1)?.state.tabs[1], { timeout: 1_000 })
+    .toMatchObject({ line: 2 });
+  scroller().scrollTop = topOf(100);
+  await expect
+    .poll(() => saved.at(-1)?.state.tabs[1]?.scrollTop, { timeout: 1_000 })
+    .toBeCloseTo(topOf(100), 0);
+  expect(saved.length).toBeLessThanOrEqual(before + 4);
+  expect(JSON.stringify(saved)).not.toContain("line_");
+});
+
+test("a switch and the end of the page save at once, each in its workspace", async () => {
+  const { saved } = restart({});
+  await button("shared").click();
+  await row("a.py").dblClick();
+  await expect.element(shownTab).toHaveAccessibleName("a.py");
+  await switchTo("Services", "Tools");
+  await expect.element(nothingOpen).toBeVisible();
+  const last = (workspace: string) =>
+    saved.findLast((each) => each.workspace === workspace)?.state;
+  expect(last(services.id)?.tabs).toMatchObject([{ path: "a.py" }]);
+  await button("core").click();
+  await row("b.py").dblClick();
+  await expect.element(shownTab).toHaveAccessibleName("b.py");
+  window.dispatchEvent(new PageTransitionEvent("pagehide"));
+  expect(last(tools.id)?.tabs).toMatchObject([
+    { path: "b.py", repository: core.id },
+  ]);
+  expect(last(services.id)?.tabs).toMatchObject([{ path: "a.py" }]);
+  const { length } = saved;
+  window.dispatchEvent(new PageTransitionEvent("pagehide"));
+  expect(saved).toHaveLength(length);
+});
+
+test("a state that comes late is shown in its workspace, under what was opened", async () => {
+  const late = Promise.withResolvers<Reply<ViewState | null>>();
+  const { saved } = restart({
+    answers: {
+      "view.read": ({ workspace }) =>
+        workspace === services.id ? late.promise : { ok: true, value: null },
+    },
+  });
+  await button("shared").click();
+  await expect.element(row("a.py")).toBeVisible();
+  await expect.element(nothingOpen).not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("main"))
+    .toHaveAttribute("aria-busy", "true");
+  await row("lib.rs").click();
+  await expect.element(shownTab).toHaveAccessibleName("lib.rs");
+  window.dispatchEvent(new PageTransitionEvent("pagehide"));
+  await switchTo("Services", "Tools");
+  await expect.element(nothingOpen).toBeVisible();
+  expect(saved).toEqual([]);
+  late.resolve({ ok: true, value: threeTabs });
+  await saveIsOver();
+  expect(names()).toEqual([]);
+  await switchTo("Tools", "Services");
+  await expect.poll(names).toEqual(["c.py", "a.py", "lib.rs"]);
+  await expect.element(shownTab).toHaveAccessibleName("lib.rs");
+  await button("Back").click();
+  await expect.element(shownTab).toHaveAccessibleName("a.py");
+  await expect.poll(firstVisibleLine).toBe("line_100 = 100");
+});
+
+const goneOf = (...paths: string[]) => ({
+  "files.gone": ({ files }: { files: OpenFile[] }) => ({
+    ok: true as const,
+    value: files.filter(({ path }) => paths.includes(path)),
+  }),
+});
+
+test("files that are gone are left out, and it says which were open", async () => {
+  const { saved } = restart({
+    states: { [services.id]: threeTabs },
+    answers: goneOf("a.py"),
+  });
+  await expect.poll(names).toEqual(["c.py", "b.py"]);
+  await expect.element(shownTab).toHaveAccessibleName("b.py");
+  await expect.poll(said).toContain("a.py");
+  await expect
+    .poll(() => saved.at(-1)?.state.history.places.map(({ path }) => path))
+    .not.toContain("a.py");
+  await button("Close").click();
+  await expect.poll(said).toBe("");
+});
+
+test.each([
+  ["the source", threeTabs, ".source"],
+  ["the page, with no tab left", stateOf([tabAt("a.py", 1)]), "main"],
+])(
+  "closing what is said of files that are gone gives the focus to %s",
+  async (_, state, holder) => {
+    restart({ states: { [services.id]: state }, answers: goneOf("a.py") });
+    await expect.poll(said).toContain("a.py");
+    (button("Close").element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(said).toBe("");
+    expect(document.activeElement?.closest(holder)).toBeTruthy();
+  },
+);
+
+test("of many files that are gone it names a few", async () => {
+  const paths = ["1.py", "2.py", "3.py", "4.py", "5.py"];
+  restart({
+    states: {
+      [services.id]: {
+        ...stateOf(paths.map((path) => tabAt(path, 1))),
+        history: { places: [placeAt("6.py", 1)], at: 0 },
+      },
+    },
+    answers: goneOf(...paths, "6.py"),
+  });
+  await expect.element(nothingOpen).toBeVisible();
+  await expect.poll(said).toContain("1.py, 2.py, 3.py, 2 more");
+});
+
+test("a place that is gone leaves the ways back with nothing said", async () => {
+  restart({
+    states: { [services.id]: threeTabs },
+    answers: {
+      ...goneOf("b.py"),
+      "view.read": () => ({
+        ok: true,
+        value: { ...threeTabs, tabs: threeTabs.tabs.slice(0, 2) },
+      }),
+    },
+  });
+  await expect.poll(names).toEqual(["c.py", "a.py"]);
+  await expect.element(button("Back")).toBeDisabled();
+  await expect.element(button("Forward")).toBeEnabled();
+  expect(said()).toBe("");
+});
+
+test.each([
+  ["is refused", async () => refusal("The disk is slow.")],
+  [
+    "is broken off",
+    async () => {
+      throw new Error("no answer");
+    },
+  ],
+])("no file is left out when the question %s", async (_, answer) => {
+  restart({
+    states: { [services.id]: threeTabs },
+    answers: { "files.gone": answer },
+  });
+  await expect.poll(firstVisibleLine).toBe("line_100 = 100");
+  expect(names()).toEqual(["c.py", "a.py", "b.py"]);
+  expect(said()).toBe("");
+});
+
+function refusal(message: string): Reply<never> {
+  return { ok: false, error: { category: "unavailable", message } };
+}
+
+test.each([
+  ["is refused", async () => refusal("The state is refused.")],
+  [
+    "is broken off",
+    async () => {
+      throw new Error("The state is refused.");
+    },
+  ],
+])("the workspace opens empty when its state %s", async (_, answer) => {
+  restart({ answers: { "view.read": answer } });
+  await expect.element(nothingOpen).toBeVisible();
+  await expect.poll(said).toContain("The state is refused.");
+});
+
+test("a save that is refused is sent again with the next change", async () => {
+  const sent: ViewState[] = [];
+  restart({
+    answers: {
+      "view.save": ({ state }) => {
+        sent.push(state);
+        return sent.length === 1 ? refusal("") : { ok: true, value: undefined };
+      },
+    },
+  });
+  await button("shared").click();
+  await row("a.py").dblClick();
+  await expect.poll(() => sent.length).toBe(1);
+  await button("Close a.py").click();
+  await expect.poll(() => sent.at(-1)?.tabs).toEqual([]);
+  expect(sent).toHaveLength(2);
+});
+
+test("in a file that is shorter now, the cursor is at the nearest place", async () => {
+  restart({
+    states: { [services.id]: threeTabs },
+    files: { ...disk, "a.py": fileOf(lines(1, 40)), "b.py": "" },
+  });
+  await expect.element(lineOf(40)).toBeInViewport();
+  await vi.waitFor(() =>
+    expect(selection()).toEqual({ text: "", endsAtStart: false }),
+  );
+  await button("Back").click();
+  await expect.element(shownTab).toHaveAccessibleName("b.py");
+  await vi.waitFor(() => expect(selection().text).toBe(""));
+  await button("Forward").click();
+  await expect.element(lineOf(40)).toBeInViewport();
+});
+
+test("a file that can't be shown now keeps its tab and its place", async () => {
+  const { saved } = restart({
+    states: { [services.id]: threeTabs },
+    files: { ...disk, "a.py": { kind: "not-text" } },
+  });
+  await expect.element(shownTab).toHaveAccessibleName("a.py");
+  await tab("c.py").click();
+  await expect.poll(firstVisibleLine).toBe("line_50 = 50");
+  await expect
+    .poll(() => saved.at(-1)?.state.tabs[1])
+    .toEqual(threeTabs.tabs[1]);
+});
+
+test("the tabs of a missing repository stay until it is located", async () => {
+  const lost = { ...missingSvcLive };
+  let repository: Repository = lost;
+  const answers: Partial<LiveAnswers> = {
+    "workspace.list": () =>
+      workspaceList([{ ...services, repositories: [shared, repository] }]),
+    "files.read": ({ path }) =>
+      repository.state === "missing"
+        ? refusal("The folder of svc-live can't be found.")
+        : textOf(disk, path),
+  };
+  const { host } = restart({
+    states: {
+      [services.id]: stateOf([{ ...tabAt("a.py", 70), repository: lost.id }]),
+    },
+    answers,
+  });
+  await expect.element(panel).toMatchTextContent("can't be found");
+  repository = { ...lost, state: "present" };
+  host.tell("workspace.changed", { dropped: [], located: [lost.id] });
+  await expect.poll(firstVisibleLine).toBe("line_70 = 70");
+});
+
+test("a repository that is removed takes its tabs with it", async () => {
+  const other = { ...core };
+  let repositories = [shared, other];
+  const { host, saved } = restart({
+    states: {
+      [services.id]: stateOf([
+        tabAt("a.py", 5),
+        { ...tabAt("b.py", 6), repository: other.id },
+      ]),
+    },
+    answers: {
+      "workspace.list": () => workspaceList([{ ...services, repositories }]),
+    },
+  });
+  await expect.poll(names).toEqual(["a.py", "b.py"]);
+  repositories = [shared];
+  host.tell("workspace.changed", { dropped: [other.id], located: [] });
+  await expect.poll(names).toEqual(["a.py"]);
+  await expect.poll(() => saved.at(-1)?.state.tabs).toHaveLength(1);
+});
+
+test("the keys go back after a restore without a click", async () => {
+  restart({ states: { [services.id]: threeTabs } });
+  await expect.poll(firstVisibleLine).toBe("line_100 = 100");
+  (document.activeElement as HTMLElement).blur();
+  await userEvent.keyboard(BACK);
+  await expect.element(shownTab).toHaveAccessibleName("b.py");
+});

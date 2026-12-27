@@ -30,6 +30,7 @@ import { languageOf } from "./highlight.ts";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
 import { Problem } from "./problem.tsx";
 import { type Refusal, useRefusal, useRefusals } from "./refusal.ts";
+import type { Tab } from "./state/tabs.ts";
 import { StateText } from "./state-text.tsx";
 import { LANGUAGE_NAMES } from "./wording.ts";
 
@@ -41,13 +42,13 @@ export type KnownServers = ReturnType<typeof useServers>;
 export function useServers(
   host: Host,
   workspace: Workspace | undefined,
-  files: OpenFile[],
+  tabs: Tab[],
 ) {
   const [statuses, setStatuses] = useState<ServerStatus[]>([]);
   const { refusal, ask } = useRefusal();
   const actions = useServerActions(host, statuses);
   const repositories = workspace?.repositories;
-  const needed = JSON.stringify(neededServers(files, repositories ?? []));
+  const needed = JSON.stringify(neededServers(tabs, repositories ?? []));
   const keep = (servers: Server[]) =>
     ask(() => host.request("servers.keep", { servers }));
 
@@ -104,10 +105,10 @@ function useServerActions(host: Host, statuses: ServerStatus[]) {
 }
 
 /** Those that the open files need and that may run, each once. */
-function neededServers(files: OpenFile[], repositories: Repository[]) {
+function neededServers(tabs: Tab[], repositories: Repository[]) {
   return repositories.flatMap(({ id, languages, state, trusted }) => {
-    const opened = files
-      .filter(({ repository }) => repository === id)
+    const opened = tabs
+      .filter(({ repository, waits }) => repository === id && !waits)
       .map(({ path }) => languageOf(path));
     return languages
       .filter((language) => opened.includes(language))

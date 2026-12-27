@@ -1,4 +1,4 @@
-import type { Place } from "../../host/contract.ts";
+import { MOST_SAVED_PLACES, type Place } from "../../host/contract.ts";
 
 export type Point = Pick<Place, "line" | "column">;
 
@@ -26,8 +26,6 @@ export interface History {
 }
 
 export const noHistory: History = { spots: [], at: -1 };
-
-const LONGEST = 200;
 
 /**
  * Records that the user came from one place, or from no file, to another, and
@@ -117,7 +115,7 @@ export function keepSpots(
 }
 
 function latest(spots: Spot[], at: number): History {
-  const dropped = Math.max(spots.length - LONGEST, 0);
+  const dropped = Math.max(spots.length - MOST_SAVED_PLACES, 0);
   return { spots: spots.slice(dropped), at: at - dropped };
 }
 

@@ -475,6 +475,10 @@ input:focus {
   border-radius: 6px;
 }
 
+main > .unlisted {
+  margin: 8px 16px;
+}
+
 .unlisted > :not(svg) {
   grid-column: 2;
 }
