@@ -20,7 +20,7 @@ import {
 } from "../servers/messages.ts";
 import type { WorkspaceRepository } from "../trust.ts";
 import { DISK_MS, type Navigation, symbolsOf, uriOf } from "./asked.ts";
-import { originalsOf } from "./copies.ts";
+import { originalOf } from "./copies.ts";
 import {
   type Declared,
   declaredBy,
@@ -125,7 +125,9 @@ async function questionsAbout(
   const isNear = ({ repository }: { repository: string }) =>
     repository === file.repository || repository === asker;
   // No server says where a parameter is in another copy of its file.
-  const near = questions.filter((each) => isNear(each) && !each.isByName);
+  const near = questions.filter(
+    (each) => isNear(each) && each.match === "exact",
+  );
   const users = planUsages(place, { ...facts, unsearched: new Set() });
   return {
     questions: near,
@@ -143,9 +145,8 @@ async function hasOriginal(
   file: OpenedFile,
   surroundings: Surroundings,
 ): Promise<boolean> {
-  const originals = await originalsOf(file, surroundings).catch(asFailure);
   // One that can't be opened is there all the same.
-  return originals instanceof Failure || originals.found.length > 0;
+  return (await originalOf(file, surroundings).catch(asFailure)) !== null;
 }
 
 /** Several declarations can say the same. */
@@ -157,8 +158,7 @@ function eachOnce(problems: UsagePlan["problems"]): UsagePlan["problems"] {
 
 /** What one search has found so far, in all repositories. */
 export class Collected {
-  /** By place, whether it was found directly. */
-  readonly #places = new Map<string, boolean>();
+  readonly #places = new Map<string, Usage["match"]>();
   readonly #tell: (usages: Usage[]) => void;
   #room: number;
 
@@ -173,9 +173,9 @@ export class Collected {
   }
 
   /** Whether it says more than what was found at the place before. */
-  isNew(place: Place, isByName: boolean): boolean {
-    const isDirect = this.#places.get(keyOf(place));
-    return isDirect === undefined || !(isDirect || isByName);
+  isNew(place: Place, match: Usage["match"]): boolean {
+    const known = this.#places.get(keyOf(place));
+    return !known || (known !== "exact" && match === "exact");
   }
 
   /** Gives how many of them the search has no room for. */
@@ -183,12 +183,12 @@ export class Collected {
     const told: Usage[] = [];
     let omitted = 0;
     for (const usage of usages) {
-      const { place, matchedByName } = usage;
-      if (!this.isNew(place, matchedByName)) continue;
+      const { place, match } = usage;
+      if (!this.isNew(place, match)) continue;
       const isKnown = this.#places.has(keyOf(place));
       if (!isKnown && this.#room === 0) omitted += this.omit([place]);
       else {
-        this.#places.set(keyOf(place), !matchedByName);
+        this.#places.set(keyOf(place), match);
         if (!isKnown) this.#room -= 1;
         told.push(usage);
       }
@@ -202,7 +202,7 @@ export class Collected {
   /** Counts each place once, and never tells of it. */
   omit(places: Place[]): number {
     const before = this.#places.size;
-    for (const place of places) this.#places.set(keyOf(place), true);
+    for (const place of places) this.#places.set(keyOf(place), "exact");
     return this.#places.size - before;
   }
 }
@@ -297,12 +297,12 @@ export class RepositorySearch {
 
   async #declarationIn(
     { server, limitMs }: Asking,
-    { file: asked, isByName, declared }: Question,
+    { file: asked, match, declared }: Question,
   ): Promise<{ file: OpenedFile; position: Position }> {
     if (asked.path === declared.file.path) return declared;
     const { language } = this.#plan;
     const file = await fileAt(asked, language, this.#surroundings);
-    if (!isByName) return { file, position: declared.position };
+    if (match === "exact") return { file, position: declared.position };
     const { path } = declared;
     if (path instanceof Failure) throw path;
     const position = findByNamePath(
@@ -323,7 +323,7 @@ export class RepositorySearch {
    */
   async #take(
     answer: Location[],
-    { isByName, declared }: Question,
+    { match, declared }: Question,
     signal: AbortSignal,
     isCounted: boolean,
   ): Promise<{ uri: string; path: string; text: string }[]> {
@@ -338,7 +338,7 @@ export class RepositorySearch {
     for (const [uri, located] of [...byUri].sort(([one], [other]) =>
       one < other ? -1 : 1,
     )) {
-      const at = await this.#newIn(uri, located, isByName);
+      const at = await this.#newIn(uri, located, match);
       signal.throwIfAborted();
       if (!at) continue;
       const { file, asNamed, found } = at;
@@ -352,7 +352,7 @@ export class RepositorySearch {
         uncounted.push({ uri, path: asNamed, text });
         continue;
       }
-      ready = ready.concat(usagesIn(text, found, isByName));
+      ready = ready.concat(usagesIn(text, found, match));
       if (ready.length >= MOST_USAGES_AT_ONCE) flush();
     }
     flush();
@@ -360,7 +360,7 @@ export class RepositorySearch {
   }
 
   /** What a file has that the search didn't know, if it searches there. */
-  async #newIn(uri: string, located: Location[], isByName: boolean) {
+  async #newIn(uri: string, located: Location[], match: Usage["match"]) {
     const at = await this.#repositoryFile(uri);
     if (!at) return null;
     const { repository, path, file, asNamed } = at;
@@ -376,7 +376,7 @@ export class RepositorySearch {
       }))
       .filter(
         ({ place }) =>
-          !this.#isDeclaration(place) && this.#collected.isNew(place, isByName),
+          !this.#isDeclaration(place) && this.#collected.isNew(place, match),
       );
     return found.length > 0 ? { file, asNamed, found } : null;
   }
@@ -436,7 +436,11 @@ function isMiscounted(text: string, found: Located[], name: string): boolean {
 }
 
 /** Leaves out what the text, which can be newer than the answer, hasn't. */
-function usagesIn(text: string, found: Located[], isByName: boolean): Usage[] {
+function usagesIn(
+  text: string,
+  found: Located[],
+  match: Usage["match"],
+): Usage[] {
   const lines = linesOf(text);
   return found.flatMap(({ place, range }) => {
     const line = lines[place.line];
@@ -444,6 +448,6 @@ function usagesIn(text: string, found: Located[], isByName: boolean): Usage[] {
     const isOneLine = range.end.line === range.start.line;
     const end = isOneLine ? range.end.character : line.length;
     const around = lineAround(line, place.column, end);
-    return [{ place, ...around, matchedByName: isByName }];
+    return [{ place, ...around, match }];
   });
 }

@@ -655,7 +655,7 @@ test("a jump that lands in the same file closes a signature asked for by key", a
   await userEvent.keyboard("{F12}");
   await askByKey();
   await expect.element(tip).toBeVisible();
-  resolve({ ok: true, value: [{ ...declared, matchedByName: false }] });
+  resolve({ ok: true, value: [declared] });
   await expect.poll(cursorLine).toBe("line_9 = 9");
   expect(scroller().scrollTop).toBe(0);
   await expect.element(tip).not.toBeInTheDocument();

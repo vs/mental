@@ -316,7 +316,7 @@ test("repositories of the same name are called by their paths", async () => {
     "links.list": () => ({
       ok: true,
       value: {
-        found: [{ from: second.id, to: shared.id, by: "path" }],
+        found: [{ from: second.id, to: shared.id }],
         problems: [],
       },
     }),

@@ -19,7 +19,7 @@ import {
   usageRows,
 } from "../ui/state/usages.ts";
 
-const link = (from: string, to: string): Link => ({ from, to, by: "name" });
+const link = (from: string, to: string): Link => ({ from, to });
 const facts = (some: Partial<WorkspaceFacts>): WorkspaceFacts => ({
   links: [],
   installed: new Map(),
@@ -36,13 +36,17 @@ const { repository, path } = inShared;
 const direct = (asked: string, file = { repository, path }) => ({
   repository: asked,
   file,
-  isByName: false,
+  match: "exact",
 });
 const copy = (path: string, isSame = false) => ({ path, isSame });
-const byName = (asked: string, copy: string) => ({
+const inCopy = (
+  asked: string,
+  copy: string,
+  match: Usage["match"] = "copy",
+) => ({
   repository: asked,
   file: { repository: asked, path: copy },
-  isByName: true,
+  match,
 });
 
 describe("the usages of an added repository's name", () => {
@@ -68,8 +72,8 @@ describe("the usages of an added repository's name", () => {
     ]);
     expect(planUsages(inShared, facts({ links, installed }))).toEqual([
       direct("shared"),
-      byName("a", "/a/shared/client.py"),
-      byName("a", "/a/old/client.py"),
+      inCopy("a", "/a/shared/client.py"),
+      inCopy("a", "/a/old/client.py"),
       direct("b"),
     ]);
   });
@@ -100,84 +104,85 @@ test("the usages of a library's name are asked of each that has the library", ()
   ).toEqual([
     direct("b", { repository: "b", path: "/lib/1.0/a.rs" }),
     direct("a", { repository: "a", path: "/a/lib/1.0/a.rs" }),
-    byName("c", "/lib/0.9/a.rs"),
+    inCopy("c", "/lib/0.9/a.rs", "name"),
   ]);
 });
 
 const usage = (
   some: Partial<Usage["place"]>,
-  matchedByName = false,
+  match: Usage["match"] = "exact",
 ): Usage => ({
   place: { repository: "a", path: "a.py", line: 0, column: 0, ...some },
-  line: matchedByName ? "copy" : "own",
-  name: { from: 0, to: 3 },
-  matchedByName,
+  line: match,
+  name: { from: 0, to: 4 },
+  match,
 });
 
-describe("found usages", () => {
-  test("are grouped by repository and file as they came, sorted in a file", () => {
-    const later = usage({ line: 4 });
-    const other = usage({ repository: "b" });
-    const same = usage({ line: 1, column: 9 });
-    const earlier = usage({ line: 1, column: 2 });
-    const second = usage({ path: "0.py" });
-    const groups = mergeUsages([later, other, same, second, earlier]);
-    expect(groups).toEqual([
-      {
-        repository: "a",
-        files: [
-          { path: "a.py", usages: [earlier, same, later] },
-          { path: "0.py", usages: [second] },
-        ],
-      },
-      { repository: "b", files: [{ path: "a.py", usages: [other] }] },
-    ]);
-  });
+test("found usages are grouped by repository and file as they came, sorted in a file", () => {
+  const later = usage({ line: 4 });
+  const other = usage({ repository: "b" });
+  const same = usage({ line: 1, column: 9 });
+  const earlier = usage({ line: 1, column: 2 });
+  const second = usage({ path: "0.py" });
+  const groups = mergeUsages([later, other, same, second, earlier]);
+  expect(groups).toEqual([
+    {
+      repository: "a",
+      files: [
+        { path: "a.py", usages: [earlier, same, later] },
+        { path: "0.py", usages: [second] },
+      ],
+    },
+    { repository: "b", files: [{ path: "a.py", usages: [other] }] },
+  ]);
+});
 
-  test.each([
-    ["first", [usage({}), usage({}, true)]],
-    ["last", [usage({}, true), usage({})]],
-  ])("one found directly %s counts before one matched by name", (_, found) => {
-    expect(mergeUsages(found)).toEqual([
-      { repository: "a", files: [{ path: "a.py", usages: [usage({})] }] },
-    ]);
-  });
+test.each([
+  ["first", [usage({}), usage({}, "copy")]],
+  ["last", [usage({}, "name"), usage({})]],
+])("an exact one that comes %s counts before another", (_, found) => {
+  expect(mergeUsages(found)).toEqual([
+    { repository: "a", files: [{ path: "a.py", usages: [usage({})] }] },
+  ]);
+});
 
-  const places = fc.record({
-    repository: fc.constantFrom("a", "b", "__proto__"),
-    path: fc.constantFrom("a.py", "b/a.py", "constructor"),
-    line: fc.nat(3),
-    column: fc.nat(3),
-  });
+const places = fc.record({
+  repository: fc.constantFrom("a", "b", "__proto__"),
+  path: fc.constantFrom("a.py", "b/a.py", "constructor"),
+  line: fc.nat(3),
+  column: fc.nat(3),
+});
 
-  test("are each listed once, whatever comes in which order", async () => {
-    await fc.assert(
-      fc.property(fc.array(fc.tuple(places, fc.boolean())), (given) => {
-        const found = given.map(([place, isCopy]) => usage(place, isCopy));
-        const listed = mergeUsages(found).flatMap(({ repository, files }) =>
-          files.flatMap(({ path, usages }) => {
-            const order = usages.map(
-              ({ place }) => place.line * 10 + place.column,
-            );
-            expect(order).toEqual(order.toSorted((a, b) => a - b));
-            for (const { place } of usages) {
-              expect(place).toMatchObject({ repository, path });
-            }
-            return usages;
-          }),
-        );
-        const keys = listed.map(({ place }) => JSON.stringify(place)).sort();
-        const all = found.map(({ place }) => JSON.stringify(place));
-        expect(keys).toEqual([...new Set(all)].sort());
-        for (const { place, matchedByName } of listed) {
-          const same = found.filter(
-            (each) => JSON.stringify(each.place) === JSON.stringify(place),
+const matches = fc.constantFrom<Usage["match"][]>("exact", "copy", "name");
+
+test("found usages are each listed once, whatever comes in which order", async () => {
+  await fc.assert(
+    fc.property(fc.array(fc.tuple(places, matches)), (given) => {
+      const found = given.map(([place, match]) => usage(place, match));
+      const listed = mergeUsages(found).flatMap(({ repository, files }) =>
+        files.flatMap(({ path, usages }) => {
+          const order = usages.map(
+            ({ place }) => place.line * 10 + place.column,
           );
-          expect(matchedByName).toBe(same.every((each) => each.matchedByName));
-        }
-      }),
-    );
-  });
+          expect(order).toEqual(order.toSorted((a, b) => a - b));
+          for (const { place } of usages) {
+            expect(place).toMatchObject({ repository, path });
+          }
+          return usages;
+        }),
+      );
+      const keys = listed.map(({ place }) => JSON.stringify(place)).sort();
+      const all = found.map(({ place }) => JSON.stringify(place));
+      expect(keys).toEqual([...new Set(all)].sort());
+      for (const { place, match } of listed) {
+        const same = found.filter(
+          (each) => JSON.stringify(each.place) === JSON.stringify(place),
+        );
+        const isExact = same.some((each) => each.match === "exact");
+        expect(match).toBe(isExact ? "exact" : same[0]?.match);
+      }
+    }),
+  );
 });
 
 describe("what a search has collected", () => {
@@ -187,19 +192,21 @@ describe("what a search has collected", () => {
     return { collected, told };
   };
 
-  test("is told again only when found directly after a match by name", () => {
+  test("is told again only when an exact one comes after another", () => {
     const { collected, told } = collect(10);
-    const [direct, byName] = [usage({}), usage({}, true)];
-    for (const each of [byName, byName, direct, direct, byName]) {
+    const exact = usage({});
+    const inCopy = usage({}, "copy");
+    const byName = usage({}, "name");
+    for (const each of [inCopy, inCopy, byName, exact, exact, inCopy, byName]) {
       expect(collected.add([each])).toBe(0);
     }
-    expect(told).toEqual([[byName], [direct]]);
+    expect(told).toEqual([[inCopy], [exact]]);
   });
 
   test("takes no more room when it is told again", () => {
     const { collected, told } = collect(2);
     const [first, second, third] = [0, 1, 2].map((line) => usage({ line }));
-    collected.add([usage({}, true)]);
+    collected.add([usage({}, "copy")]);
     collected.add([first as Usage]);
     expect(collected.isFullWith(0)).toBe(false);
     expect(collected.isFullWith(1)).toBe(true);
@@ -303,59 +310,63 @@ test("what a server answers is places the app can read, or a failure that names 
   );
 });
 
-describe("the rows of the list", () => {
-  const byName = (isByName: boolean) => (isByName ? " by name" : "");
-  function shown(row: UsageRow): string {
-    if (row.kind === "repository") return `${row.repository} ${row.count}`;
-    if (row.kind === "file") return `${row.path}${byName(row.isByName)}`;
-    const { path, line } = row.usage.place;
-    return `${row.position} ${path}:${line}${byName(row.isMarked)}`;
-  }
+const marked = (match: Usage["match"]) =>
+  match === "exact" ? "" : ` ${match}`;
+function shown(row: UsageRow): string {
+  if (row.kind === "repository") return `${row.repository} ${row.count}`;
+  if (row.kind === "file") return `${row.path}${marked(row.match)}`;
+  const { path, line } = row.usage.place;
+  return `${row.position} ${path}:${line}${marked(row.match)}`;
+}
 
-  test("are each repository, its files and their usages", () => {
-    const rows = usageRows(
-      mergeUsages([
-        usage({}),
-        usage({ line: 1 }, true),
-        usage({ path: "b.py" }, true),
-        usage({ path: "b.py", line: 1 }, true),
-        usage({ repository: "b" }),
-      ]),
-    );
-    expect(rows.map(shown)).toEqual([
-      "a 4",
-      "a.py",
-      "1 a.py:0",
-      "2 a.py:1 by name",
-      "b.py by name",
-      "3 b.py:0",
-      "4 b.py:1",
-      "b 1",
-      "a.py",
-      "5 a.py:0",
-    ]);
-    expect(new Set(rows.map(({ key }) => key)).size).toBe(rows.length);
-  });
+test("the rows of the list are each repository, its files and their usages", () => {
+  const rows = usageRows(
+    mergeUsages([
+      usage({}),
+      usage({ line: 1 }, "copy"),
+      usage({ line: 2 }, "name"),
+      usage({ path: "b.py" }, "copy"),
+      usage({ path: "b.py", line: 1 }, "copy"),
+      usage({ path: "c.py" }, "name"),
+      usage({ repository: "b" }),
+    ]),
+  );
+  expect(rows.map(shown)).toEqual([
+    "a 6",
+    "a.py",
+    "1 a.py:0",
+    "2 a.py:1 copy",
+    "3 a.py:2 name",
+    "b.py copy",
+    "4 b.py:0",
+    "5 b.py:1",
+    "c.py name",
+    "6 c.py:0",
+    "b 1",
+    "a.py",
+    "7 a.py:0",
+  ]);
+  expect(new Set(rows.map(({ key }) => key)).size).toBe(rows.length);
+});
 
-  test.each([
-    [2, "ArrowDown", 3],
-    [3, "ArrowDown", 6],
-    [6, "ArrowDown", 6],
-    [6, "ArrowUp", 3],
-    [2, "ArrowUp", 2],
-    [2, "PageDown", 6],
-    [6, "PageUp", 2],
-    [3, "Home", 2],
-    [3, "End", 6],
-    [3, "a", undefined],
-  ])("from row %i, %s goes to %s", (from, key, to) => {
-    const rows = usageRows(
-      mergeUsages([usage({}), usage({ line: 1 }), usage({ repository: "b" })]),
-    );
-    expect(usageAfterKey(rows, from, key, 2)).toBe(to);
-  });
+test.each([
+  [2, "ArrowDown", 3],
+  [3, "ArrowDown", 6],
+  [6, "ArrowDown", 6],
+  [6, "ArrowUp", 3],
+  [2, "ArrowUp", 2],
+  [2, "PageDown", 6],
+  [6, "PageUp", 2],
+  [3, "Home", 2],
+  [3, "End", 6],
+  [3, "a", undefined],
+])("from row %i, %s goes to %s", (from, key, to) => {
+  const rows = usageRows(
+    mergeUsages([usage({}), usage({ line: 1 }), usage({ repository: "b" })]),
+  );
+  expect(usageAfterKey(rows, from, key, 2)).toBe(to);
+});
 
-  test("have none to go to while there is no usage", () => {
-    expect(usageAfterKey([], -1, "ArrowDown", 2)).toBeUndefined();
-  });
+test("the rows of the list have none to go to while there is no usage", () => {
+  expect(usageAfterKey([], -1, "ArrowDown", 2)).toBeUndefined();
 });

@@ -1,7 +1,6 @@
 import type { Language, Links } from "../host/contract.ts";
 import { asFailure } from "./failure.ts";
 import { pythonPackages } from "./libraries/python.ts";
-import { normalized } from "./libraries/python-project.ts";
 import type { LanguagePackages } from "./libraries/reading.ts";
 import { rustPackages } from "./libraries/rust.ts";
 import { answerWithin } from "./limit.ts";
@@ -26,30 +25,15 @@ export function linksOf(
   );
 }
 
-/**
- * The links by packages of one language, as `linksOf` last found them. What a
- * repository that can't be read has counts as one package of its own name.
- */
+/** The links by packages of one language, as `linksOf` last found them. */
 export function lastLinksOf(
   repositories: WorkspaceRepository[],
   language: Language,
 ): Promise<Links> {
   return linksFrom(
     repositories,
-    ({ languages, state }) =>
-      state === "missing" || languages.includes(language) ? [language] : [],
-    async (repository) => {
-      const { name, path, state } = repository;
-      const known = language === "python" ? normalized(name) : name;
-      const unread = [{ name: known, path, needs: [] }];
-      const isReadable =
-        state === "present" && readableLanguages(repository).includes(language);
-      if (!isReadable) return { packages: unread, problems: [] };
-      return packagesOf(repository, language).catch((error: unknown) => ({
-        packages: unread,
-        problems: [asFailure(error)],
-      }));
-    },
+    (each) => readableLanguages(each).filter((read) => read === language),
+    packagesOf,
   );
 }
 
@@ -114,7 +98,7 @@ const keyOf = ({ id, path }: WorkspaceRepository, language: Language) =>
   `${language} ${id} ${path}`;
 
 /** Cargo, which says what is in a Rust repository, runs only in a trusted one. */
-export function readableLanguages({
+function readableLanguages({
   languages,
   trusted,
 }: WorkspaceRepository): Language[] {
@@ -128,15 +112,7 @@ async function factsOf(
 ): Promise<{ facts: RepositoryFacts; problems: Links["problems"] }> {
   const { id, name } = repository;
   const found = await Promise.all(
-    languages.map(async (language) => {
-      const { packages, problems } = await orProblem(
-        read(repository, language),
-      );
-      return {
-        packages: packages.map((each) => ({ ...each, language })),
-        problems,
-      };
-    }),
+    languages.map((language) => orProblem(read(repository, language))),
   );
   return {
     facts: { repository, packages: found.flatMap(({ packages }) => packages) },
@@ -152,7 +128,7 @@ async function factsOf(
 
 async function orProblem(
   read: Promise<LanguagePackages>,
-): Promise<LanguagePackages> {
+): Promise<Pick<LanguagePackages, "packages" | "problems">> {
   try {
     return await read;
   } catch (error) {

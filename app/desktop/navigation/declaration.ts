@@ -19,7 +19,7 @@ import {
   symbolsOf,
   uriOf,
 } from "./asked.ts";
-import { originalsOf } from "./copies.ts";
+import { originalOf } from "./copies.ts";
 import {
   type OpenedFile,
   openedAt,
@@ -81,7 +81,7 @@ export function declarationsAt(
       const declared = await answerWithin(answerMs, serverIsSlow, () =>
         declaredAt(server, document, { definition, goneMs }, surroundings),
       );
-      return withOriginals(server, declared, surroundings, matchMs);
+      return withOriginal(server, declared, surroundings, matchMs);
     };
   };
   return converseAbout(app, place, prepare, by);
@@ -173,7 +173,7 @@ function openable(
 }
 
 /** One that can't be matched in time still opens, as the installed copy. */
-async function withOriginals(
+async function withOriginal(
   server: Conversation,
   { declared, refusal }: Answer,
   surroundings: Surroundings,
@@ -182,14 +182,15 @@ async function withOriginals(
   const found = await Promise.all(
     declared.map((each) =>
       answerWithin(matchMs, matchIsSlow, () =>
-        originals(server, each, surroundings, matchMs),
-      ).catch((error: unknown) => [
-        { ...direct(each), problem: asFailure(error).message },
-      ]),
+        original(server, each, surroundings, matchMs),
+      ).catch((error: unknown) => ({
+        ...direct(each),
+        problem: asFailure(error).message,
+      })),
     ),
   );
   const places = new Map(
-    found.flat().map((each) => [JSON.stringify(each.place), each]),
+    found.map((each) => [JSON.stringify(each.place), each]),
   );
   const [first, ...others] = places.values();
   if (!first || !refusal) return [...places.values()];
@@ -198,34 +199,27 @@ async function withOriginals(
   return [{ ...first, problem }, ...others];
 }
 
-async function originals(
+async function original(
   server: Conversation,
   copy: Declared,
   surroundings: Surroundings,
   limitMs: number,
-): Promise<Found[]> {
-  const { found, problems } = await originalsOf(copy.file, surroundings);
-  const places: Found[] = [];
-  if (found.length > 0) {
-    const path = namePath(
-      await symbolsOf(server, copy.file, limitMs),
-      copy.position,
-    );
-    for (const file of found) {
-      const position = path
-        ? findByNamePath(await symbolsOf(server, file, limitMs), path)
-        : startOf(copy.position);
-      if (!position) continue;
-      places.push({
-        place: placeAt(file, position),
-        matchedByName: true,
-        installedCopy: placeAt(copy.file, copy.position),
-        problem: null,
-      });
-    }
-  }
-  if (places.length > 0) return places;
-  return [{ ...direct(copy), problem: problems[0]?.message ?? null }];
+): Promise<Found> {
+  const file = await originalOf(copy.file, surroundings);
+  if (!file) return direct(copy);
+  const path = namePath(
+    await symbolsOf(server, copy.file, limitMs),
+    copy.position,
+  );
+  const position = path
+    ? findByNamePath(await symbolsOf(server, file, limitMs), path)
+    : startOf(copy.position);
+  if (!position) return direct(copy);
+  return {
+    place: placeAt(file, position),
+    installedCopy: placeAt(copy.file, copy.position),
+    problem: null,
+  };
 }
 
 /** A module's own declaration is the start of its file. */
@@ -236,7 +230,6 @@ function startOf(position: Position): Position | null {
 function direct({ file, position }: Declared): Found {
   return {
     place: placeAt(file, position),
-    matchedByName: false,
     installedCopy: null,
     problem: null,
   };

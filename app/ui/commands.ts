@@ -58,7 +58,7 @@ export interface MainState {
   };
   /** Only while a tab shows a file's text. */
   reader: Reader | null;
-  /** Of the declaration in front, if it was matched by name. */
+  /** Of the declaration in front, if it was found through one. */
   installedCopy: Place | null | undefined;
   onGoTo(place: Place): void;
   builds: Builds;

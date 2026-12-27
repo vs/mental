@@ -5,12 +5,16 @@ type Finished = Payload<"usages.finished">;
 
 /** A usage in one line, with its name in brackets. */
 export function shortly(
-  { place, line, name, matchedByName }: Usage,
+  { place, line, name, match }: Usage,
   nameOf: (repository: string) => string,
 ): string {
   const { from, to } = name;
   const marked = `${line.slice(0, from)}[${line.slice(from, to)}]${line.slice(to)}`;
-  const how = matchedByName ? " (matched by name)" : "";
+  const how = {
+    exact: "",
+    copy: " (through an installed copy)",
+    name: " (matched by name)",
+  }[match];
   return `${nameOf(place.repository)} ${place.path}:${place.line}:${place.column} ${marked}${how}`;
 }
 

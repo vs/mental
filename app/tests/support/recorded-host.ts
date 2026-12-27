@@ -103,9 +103,7 @@ export const recorded: Answers = {
   }),
   "navigation.declaration": (place) => ({
     ok: true,
-    value: [
-      { place, matchedByName: false, installedCopy: null, problem: null },
-    ],
+    value: [{ place, installedCopy: null, problem: null }],
   }),
   "navigation.hover": () => ({ ok: true, value: "class Client" }),
   "usages.find": () => ({

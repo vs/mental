@@ -1,6 +1,7 @@
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { filePath } from "../../host/contract.ts";
+import { isInside } from "../access.ts";
 import { asFailure, Failure } from "../failure.ts";
 import { type Environment, environmentIn } from "./python-environment.ts";
 import type { Reader } from "./reading.ts";
@@ -88,6 +89,8 @@ export interface PythonProject {
   needed: string[];
   /** The names of all the libraries the repository itself asks for. */
   direct: string[];
+  /** All that `uv.lock` has for its own packages, by name, if there is one. */
+  locked: string[] | undefined;
   /** The repository's own package, and those that `uv.lock` has in folders. */
   packages: PythonPackage[];
   /** Where `uv.lock`, or without it the project, has libraries, by name. */
@@ -102,17 +105,21 @@ export async function pythonProject(
 ): Promise<PythonProject> {
   const pyproject = await readPyproject(folder, reader);
   const { root, lock } = await rootOf(folder, pyproject, reader);
-  const locked = (lock?.package ?? []).flatMap((each) => {
+  const inFolders = (lock?.package ?? []).flatMap((each) => {
     const path = localFolder(each, root);
     if (path === undefined) return [];
     return [{ name: each.name, path, needs: lockedNames(each) }];
   });
-  const lockedHere = locked.find(({ path }) => path === folder);
+  const lockedHere = inFolders.find(({ path }) => path === folder);
   const own = lockedHere ?? {
     name: pyproject?.project?.name,
     path: folder,
     needs: declaredNames(pyproject),
   };
+  const packages = [own, ...inFolders.filter((each) => each !== own)];
+  const ownNeeds = packages
+    .filter(({ path }) => isInside(folder, path))
+    .flatMap(({ needs }) => needs);
   return {
     folder,
     root,
@@ -120,10 +127,11 @@ export async function pythonProject(
       !lock && Boolean(pyproject?.project ?? pyproject?.tool?.uv?.workspace),
     needed: neededNames(pyproject),
     direct: own.needs,
-    packages: [own, ...locked.filter((each) => each !== own)],
+    locked: lock && withTheirNeeds(ownNeeds, lock),
+    packages,
     localPaths: new Map([
       ...(lockedHere ? [] : declaredPaths(folder, pyproject)),
-      ...locked.map(({ name, path }) => [name, path] as const),
+      ...inFolders.map(({ name, path }) => [name, path] as const),
     ]),
     environment: await environmentIn(join(root, ".venv"), folder, reader),
   };
@@ -232,6 +240,18 @@ function lockedNames(own: Locked): string[] {
   ]
     .flat()
     .map(({ name }) => name);
+}
+
+/** Two versions of a library can be locked, each with its own needs. */
+function withTheirNeeds(names: string[], lock: Lock): string[] {
+  const byName = Map.groupBy(lock.package, ({ name }) => name);
+  const reached = new Set(names.map(normalized));
+  for (const name of reached) {
+    for (const each of byName.get(name) ?? []) {
+      for (const need of lockedNames(each)) reached.add(need);
+    }
+  }
+  return [...reached];
 }
 
 function declaredNames(file: Pyproject | undefined): string[] {

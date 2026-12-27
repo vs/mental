@@ -89,7 +89,7 @@ test("both hosts keep the contract", async () => {
     const start = { path: "src/shared/client.py", line: 0, column: 6 };
     const place = { repository, ...start };
     expect(await ask("navigation.declaration", place)).toEqual([
-      { place, matchedByName: false, installedCopy: null, problem: null },
+      { place, installedCopy: null, problem: null },
     ]);
     expect(await ask("navigation.hover", place)).toContain("Client");
     const search = randomUUID();

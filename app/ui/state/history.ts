@@ -10,7 +10,7 @@ export interface Spot {
    * large to keep with each place, the place is in the text that the file has.
    */
   text?: string | undefined;
-  /** For a place that was matched by name, the declaration in the copy. */
+  /** For a place found through an installed copy, the declaration there. */
   installedCopy?: Place | null | undefined;
 }
 

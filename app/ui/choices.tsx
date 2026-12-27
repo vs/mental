@@ -48,8 +48,8 @@ export function Choices(props: {
               {fileName(each.place.path)}:{each.place.line + 1}
             </span>
             <small>{folderOf(each.place)}</small>
-            {each.matchedByName && (
-              <small className="warning">Matched by name</small>
+            {each.installedCopy && (
+              <small className="warning">Through an installed copy</small>
             )}
             {each.problem && <small className="warning">{each.problem}</small>}
           </button>

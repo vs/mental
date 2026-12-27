@@ -9,8 +9,8 @@ export interface UsageGroup {
 
 /**
  * Lists each place once. Repositories and files stay in the order they came in,
- * so that what comes later is added below; a file's usages are sorted. One that
- * was found directly counts before one that was matched by name.
+ * so that what comes later is added below; a file's usages are sorted. An exact
+ * one counts before another at its place.
  */
 export function mergeUsages(found: Usage[]): UsageGroup[] {
   const groups = new Map<string, Map<string, Map<string, Usage>>>();
@@ -19,7 +19,7 @@ export function mergeUsages(found: Usage[]): UsageGroup[] {
     const files = entry(groups, repository, () => new Map());
     const usages = entry(files, path, () => new Map());
     const at = `${line}:${column}`;
-    if (!usages.has(at) || !usage.matchedByName) usages.set(at, usage);
+    if (!usages.has(at) || usage.match === "exact") usages.set(at, usage);
   }
   return [...groups].map(([repository, files]) => ({
     repository,
@@ -39,16 +39,16 @@ export type UsageRow = { key: string } & (
   | {
       kind: "file";
       path: string;
-      /** Whether all in it were matched by name. */
-      isByName: boolean;
+      /** What all in it have in common, `exact` if they differ. */
+      match: Usage["match"];
     }
   | {
       kind: "usage";
       usage: Usage;
       /** The place among all usages, from 1. */
       position: number;
-      /** Whether it was matched by name, and others in its file weren't. */
-      isMarked: boolean;
+      /** `exact` too if the file's heading says how it was matched. */
+      match: Usage["match"];
     }
 );
 
@@ -59,9 +59,12 @@ export function usageRows(groups: UsageGroup[]): UsageRow[] {
     const count = files.reduce((sum, { usages }) => sum + usages.length, 0);
     rows.push({ kind: "repository", key: repository, repository, count });
     for (const { path, usages } of files) {
-      const isByName = usages.every(({ matchedByName }) => matchedByName);
+      const common =
+        (["copy", "name"] as const).find((each) =>
+          usages.every(({ match }) => match === each),
+        ) ?? "exact";
       const file = `${repository} ${path}`;
-      rows.push({ kind: "file", key: file, path, isByName });
+      rows.push({ kind: "file", key: file, path, match: common });
       for (const usage of usages) {
         const { line, column } = usage.place;
         position += 1;
@@ -70,7 +73,7 @@ export function usageRows(groups: UsageGroup[]): UsageRow[] {
           key: `${file} ${line}:${column}`,
           usage,
           position,
-          isMarked: usage.matchedByName && !isByName,
+          match: usage.match === common ? "exact" : usage.match,
         });
       }
     }

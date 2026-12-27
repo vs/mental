@@ -1,5 +1,5 @@
 import { isAbsolute } from "node:path";
-import type { Link, Place } from "../../host/contract.ts";
+import type { Link, Place, Usage } from "../../host/contract.ts";
 import { dependentsOf } from "../links.ts";
 
 /** A repository's own file of the package that a declaration is in. */
@@ -23,8 +23,8 @@ export interface WorkspaceFacts {
 export interface UsageQuestion {
   repository: string;
   file: Pick<Place, "repository" | "path">;
-  /** Whether the declaration has to be looked for in the file by its name. */
-  isByName: boolean;
+  /** Unless it is exact, the declaration is looked for in the file by name. */
+  match: Usage["match"];
 }
 
 /**
@@ -46,13 +46,13 @@ export function planUsages(
       const copies = installed.get(each) ?? [];
       if (!isLibrary && copies.length === 0) {
         return [
-          { repository: each, file: { repository, path }, isByName: false },
+          { repository: each, file: { repository, path }, match: "exact" },
         ];
       }
       return copies.map((copy) => ({
         repository: each,
         file: { repository: each, path: copy.path },
-        isByName: !(isLibrary && copy.isSame),
+        match: isLibrary ? (copy.isSame ? "exact" : "name") : "copy",
       }));
     });
 }

@@ -49,7 +49,7 @@ const core: Repository = {
 const goBack = button("Back");
 const goForward = button("Forward");
 const choices = page.getByRole("menu", { name: /^Declarations of/ });
-const byName = page.getByText("Matched by name");
+const throughCopy = page.getByText("Through an installed copy");
 const installed = button("Open the installed copy");
 const alert = panel.getByRole("alert");
 
@@ -61,7 +61,6 @@ const placeIn = (path: string, line: number, column = 0): Place => ({
 });
 const direct = (path: string, line: number): Found => ({
   place: placeIn(path, line),
-  matchedByName: false,
   installedCopy: null,
   problem: null,
 });
@@ -822,37 +821,36 @@ test.each([
 
 const matched: Found = {
   ...direct("b.py", 150),
-  matchedByName: true,
   installedCopy: placeIn("/code/shared/.venv/lib/b.py", 40),
 };
 
-test("a place matched by name says so, and opens the installed copy", async () => {
+test("a place found through an installed copy says so, and opens the installed copy", async () => {
   await showJumps(
     { "a.py:5": found(matched) },
     { ...fourFiles(), "/code/shared/.venv/lib/b.py": long() },
   );
   await open("a.py");
-  await expect.element(byName).not.toBeInTheDocument();
+  await expect.element(throughCopy).not.toBeInTheDocument();
   await pressName(5);
-  await expect.element(byName).toBeVisible();
+  await expect.element(throughCopy).toBeVisible();
   await expectCursorAt(150);
   await clickInPlace("line_152 = 152");
-  await expect.element(byName).toBeVisible();
+  await expect.element(throughCopy).toBeVisible();
 
   await installed.click();
   await expect
     .element(shownTab)
     .toHaveAccessibleName(/read-only library code$/);
-  await expect.element(byName).not.toBeInTheDocument();
+  await expect.element(throughCopy).not.toBeInTheDocument();
   await expect.element(source("b.py")).toHaveFocus();
   await expectCursorAt(40);
 
   await goBack.click();
-  await expect.element(byName).toBeVisible();
+  await expect.element(throughCopy).toBeVisible();
   await expectCursorAt(152);
   await goBack.click();
   await expect.element(shownTab).toHaveAccessibleName("a.py");
-  await expect.element(byName).not.toBeInTheDocument();
+  await expect.element(throughCopy).not.toBeInTheDocument();
 });
 
 test("the mark goes when a jump comes to the file without a match", async () => {
@@ -862,11 +860,11 @@ test("the mark goes when a jump comes to the file without a match", async () => 
   });
   await open("a.py");
   await pressName(5);
-  await expect.element(byName).toBeVisible();
+  await expect.element(throughCopy).toBeVisible();
   await expectCursorAt(150);
   await userEvent.keyboard("{F12}");
   await expectCursorAt(20);
-  await expect.element(byName).not.toBeInTheDocument();
+  await expect.element(throughCopy).not.toBeInTheDocument();
 });
 
 test("what is wrong with a place is said where the jump goes", async () => {
@@ -906,7 +904,7 @@ test("several declarations are listed, and one is chosen by keyboard", async () 
   await expect.element(items.first()).toHaveFocus();
   expect(items.elements().map(({ textContent }) => textContent)).toEqual([
     "client.py:12shared/src/one",
-    "client.py:7shared/src/twoMatched by name",
+    "client.py:7shared/src/twoThrough an installed copy",
     "c.py:300sharedNot all is known.",
   ]);
   const { left, top } = choices.element().getBoundingClientRect();
@@ -996,7 +994,7 @@ test.each(["light", "dark"] as const)(
     await expect.element(alert).toBeVisible();
     expectReadable();
     await pressName(5);
-    await expect.element(byName).toBeVisible();
+    await expect.element(throughCopy).toBeVisible();
     await expectCursorAt(150);
     await userEvent.keyboard("{F12}");
     await expect.element(choices).toBeVisible();

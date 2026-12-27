@@ -116,7 +116,6 @@ function twoWorkspaces(): RecordedHost {
             line: 0,
             column: 6,
           },
-          matchedByName: false,
           installedCopy: null,
           problem: null,
         },
@@ -345,7 +344,6 @@ async function jumpFromAToB(answers: Partial<LiveAnswers> = {}) {
       value: [
         {
           place: { repository: shared.id, path: "b.py", line: 0, column: 0 },
-          matchedByName: false,
           installedCopy: null,
           problem: null,
         },

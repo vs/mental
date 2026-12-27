@@ -90,8 +90,6 @@ const link = z.strictObject({
   /** The ID of the repository that depends on the other. */
   from: z.uuid(),
   to: z.uuid(),
-  /** `name` is a guess: a package with the name of one that `to` has. */
-  by: z.enum(["path", "name"]),
 });
 
 const links = z.strictObject({
@@ -153,8 +151,12 @@ const usage = z.strictObject({
   line: z.string(),
   /** Where the name is in `line`, in UTF-16 code units. */
   name: z.strictObject({ from: z.int().min(0), to: z.int().min(0) }),
-  /** Whether the server was asked about an installed copy of the declaration. */
-  matchedByName: z.boolean(),
+  /**
+   * Whether the server was asked about the declaration itself, about it in a
+   * copy installed from its repository, or about its name in another version of
+   * its library.
+   */
+  match: z.enum(["exact", "copy", "name"]),
 });
 
 const whyNot = {
@@ -166,15 +168,14 @@ const whyNot = {
 const found = z.strictObject({
   place,
   /**
-   * Whether it is a guess: the module and qualified name, in an added
-   * repository, of a declaration in an installed copy of it.
+   * The declaration in a copy installed from an added repository, if that is
+   * where it was found. `place` is then the same module and qualified name in
+   * the repository.
    */
-  matchedByName: z.boolean(),
-  /** The declaration in the copy, for one that was matched by name. */
   installedCopy: place.nullable(),
   /**
-   * Why the app couldn't tell whether an added repository has it. The first of
-   * several also says why another declaration can't be opened.
+   * Why the installed copy opens and not the repository that it is from. The
+   * first of several also says why another declaration can't be opened.
    */
   problem: z.string().nullable(),
 });
@@ -495,8 +496,8 @@ export const events = {
     error: hostError,
   }),
   /**
-   * Usages in added repositories, and none in a library. One that was matched
-   * by name can come again as one that wasn't, which counts.
+   * Usages in added repositories, and none in a library. One that wasn't exact
+   * can come again as one that is, which counts.
    */
   "usages.found": z.strictObject({
     search,

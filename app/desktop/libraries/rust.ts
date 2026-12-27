@@ -12,11 +12,11 @@ import { foldersAroundHome, identityOf } from "./home.ts";
 import {
   canonicalPath,
   filesIn,
-  type InstalledCopy,
   type InstalledFile,
   jsonText,
   type LanguageLibraries,
   type LanguagePackages,
+  type Need,
   type Problem,
   standing,
   Unlisted,
@@ -140,24 +140,11 @@ export function notInLibraries(
   });
 }
 
-/**
- * The crate that Cargo keeps a file of, `null` for any other file: one of the
- * standard library, or of a crate that is used from its own folder. The file
- * is one that `rustLibraryFile` found.
- */
-export function rustCopy(
-  repository: WorkspaceRepository,
-  path: string,
-): InstalledCopy | null {
-  const found = rustSource(repository, path);
-  if (!found || found.standard || found.local) return null;
-  const { name, version, file } = found;
-  return { name, version, file, localPath: null };
-}
-
 /** A file of a library, by the library and the file's path in its folder. */
 export interface RustFile
-  extends Pick<Source, "name" | "version" | "standard" | "local"> {
+  extends Pick<Source, "name" | "version" | "standard"> {
+  /** The library's folder, if it's used from its own. */
+  localPath: string | null;
   file: string;
 }
 
@@ -173,13 +160,14 @@ export function rustSource(
   const holder = innermost(path, sources, ({ root }) => root);
   if (!holder) return null;
   const { name, version, standard, local, root } = holder;
-  return { name, version, standard, local, file: relative(root, path) };
+  const localPath = local ? root : null;
+  return { name, version, standard, localPath, file: relative(root, path) };
 }
 
 /** The same file in each version of the library that the repository uses. */
 export async function rustInstalled(
   repository: WorkspaceRepository,
-  { name, standard, local, file }: Omit<RustFile, "version">,
+  { name, standard, localPath, file }: Omit<RustFile, "version">,
 ): Promise<InstalledFile[]> {
   const { sources, problems } = await sourcesOf(repository);
   const [first] = problems;
@@ -188,7 +176,8 @@ export async function rustInstalled(
     throw new Failure({ category: "not-found", message }, command);
   }
   const found = sources
-    .filter((each) => each.standard === standard && each.local === local)
+    .filter((each) => each.standard === standard)
+    .filter((each) => (each.local ? each.root : null) === localPath)
     .filter((each) => standard || each.name === name)
     .map(async ({ root, version }) => {
       const path = await canonicalPath(join(root, file));
@@ -258,24 +247,25 @@ async function libraryRoot(
 export async function rustPackages(
   repository: WorkspaceRepository,
 ): Promise<LanguagePackages> {
-  const { packages, resolve } = await cargoMetadata(repository);
+  const metadata = await cargoMetadata(repository);
+  const { packages, resolve } = metadata;
   const described = new Map(
     await Promise.all(
       packages.map(async ({ id, name, source, manifest_path }) => {
         const folder = dirname(manifest_path);
         const path = source === null ? await standing(folder) : null;
-        return [id, { name, path }] as const;
+        return [id, { name, path } satisfies Need] as const;
       }),
     ),
   );
-  type Described = { name: string; path: string | null };
-  const packageOf = (id: string) => described.get(id) as Described;
+  const packageOf = (id: string) => described.get(id) as Need;
   return {
     packages: resolve.nodes.flatMap(({ id, deps }) => {
       const { name, path } = packageOf(id);
       if (path === null) return [];
       return [{ name, path, needs: deps.map(({ pkg }) => packageOf(pkg)) }];
     }),
+    uses: [...neededIn(repository, metadata).needed].map(packageOf),
     problems: [],
   };
 }
@@ -283,14 +273,29 @@ export async function rustPackages(
 /** What the packages in the repository's folder need, themselves left out. */
 async function cratesOf(repository: WorkspaceRepository): Promise<Source[]> {
   const metadata = await cargoMetadata(repository);
-  const { packages, workspace_members, resolve } = metadata;
+  const { direct, needed } = neededIn(repository, metadata);
+  return metadata.packages
+    .filter(({ id }) => needed.has(id))
+    .map(({ id, name, version, source, manifest_path }) => ({
+      name,
+      version,
+      direct: direct.has(id),
+      standard: false,
+      local: source === null,
+      root: dirname(manifest_path),
+    }));
+}
+
+/** The IDs of those packages, and which of them are needed directly. */
+function neededIn(
+  { path }: WorkspaceRepository,
+  { packages, workspace_members, resolve }: CargoMetadata,
+): { direct: Set<string>; needed: Set<string> } {
   const folders = new Map(
     packages.map(({ id, manifest_path }) => [id, dirname(manifest_path)]),
   );
   const own = new Set(
-    workspace_members.filter((id) =>
-      isInside(repository.path, folders.get(id) as string),
-    ),
+    workspace_members.filter((id) => isInside(path, folders.get(id) as string)),
   );
   const needs = new Map(
     resolve.nodes.map(({ id, deps }) => [id, deps.map(({ pkg }) => pkg)]),
@@ -299,16 +304,8 @@ async function cratesOf(repository: WorkspaceRepository): Promise<Source[]> {
   const direct = new Set([...own].flatMap(needsOf));
   const needed = new Set(own);
   for (const id of needed) for (const need of needsOf(id)) needed.add(need);
-  return packages
-    .filter(({ id }) => needed.has(id) && !own.has(id))
-    .map(({ id, name, version, source }) => ({
-      name,
-      version,
-      direct: direct.has(id),
-      standard: false,
-      local: source === null,
-      root: folders.get(id) as string,
-    }));
+  for (const id of own) needed.delete(id);
+  return { direct, needed };
 }
 
 /** Neither downloads anything nor changes a file of the repository. */

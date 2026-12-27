@@ -57,12 +57,16 @@ const source = page.getByRole("textbox", { name: /^Source of/ });
 
 const usage = (
   line: number,
-  { path = "report.py", repository = shared.id, matchedByName = false } = {},
+  {
+    path = "report.py",
+    repository = shared.id,
+    match = "exact",
+  }: Partial<Pick<Usage["place"], "path" | "repository"> & Usage> = {},
 ): Usage => ({
   place: { repository, path, line: line - 1, column: 5 },
   line: `x = 🎉 Client(${line})`,
   name: { from: 7, to: 13 },
-  matchedByName,
+  match,
 });
 
 type Search = Params<"usages.find">;
@@ -143,7 +147,7 @@ test("lists usages by repository and file as they come", async () => {
   await expect.element(status).toHaveTextContent("Still searching svc-copy…");
   tellFound(
     host,
-    usage(2, { repository: copying.id, path: "main.py", matchedByName: true }),
+    usage(2, { repository: copying.id, path: "main.py", match: "copy" }),
   );
   tellFinished(host, copying.id);
   await expect.element(status).toHaveTextContent("3 usages in 2 repositories.");
@@ -156,13 +160,13 @@ test("lists usages by repository and file as they come", async () => {
     "1x = 🎉 Client(1)",
     "3x = 🎉 Client(3)",
     "svc-copy1",
-    "main.pyMatched by name",
+    "main.pyThrough an installed copy",
     "2x = 🎉 Client(2)",
   ]);
   expect(optionLabels()).toEqual([
     "x = 🎉 Client(1), report.py line 1, shared",
     "x = 🎉 Client(3), report.py line 3, shared",
-    "x = 🎉 Client(2), main.py line 2, svc-copy, matched by name",
+    "x = 🎉 Client(2), main.py line 2, svc-copy, through an installed copy",
   ]);
   expect(
     [...list.element().querySelectorAll("mark")].map(
@@ -194,13 +198,21 @@ test.each([true, false])(
   },
 );
 
-test("marks the one usage of a file that was matched by name", async () => {
+test("marks how each usage was matched if a file has several ways", async () => {
   const host = await search();
-  tellFound(host, usage(1), usage(2, { matchedByName: true }));
-  await expect.element(options.nth(1)).toMatchTextContent("Matched by name");
-  await expect
-    .element(options.nth(0))
-    .not.toMatchTextContent("Matched by name");
+  tellFound(
+    host,
+    usage(1),
+    usage(2, { match: "copy" }),
+    usage(3, { match: "name" }),
+  );
+  await expect.element(options).toHaveLength(3);
+  expect(options.elements().map(({ textContent }) => textContent)).toEqual([
+    "1x = 🎉 Client(1)",
+    "2x = 🎉 Client(2)Through an installed copy",
+    "3x = 🎉 Client(3)Matched by name",
+  ]);
+  expect(optionLabels().at(-1)).toMatch(/, matched by name$/);
 });
 
 test("names repositories of one name by their folders", async () => {
@@ -324,6 +336,21 @@ test("says once what goes wrong twice in a repository", async () => {
   tellFinished(host, copying.id, { problem });
   await expect.element(again).toBeVisible();
   await expect.element(panel.getByText(problem.message)).toHaveLength(2);
+});
+
+test("names a repository that isn't searched when nothing else is found", async () => {
+  const message = "svc-copy depends on a package named shared.";
+  const host = await search(
+    asking({
+      searching: [shared.id],
+      problems: [{ repository: copying.id, message, command: null }],
+    }),
+  );
+  tellFinished(host);
+  await expect.element(status).toHaveTextContent("No usages found.");
+  await expect
+    .element(panel.getByRole("article", { name: "svc-copy" }))
+    .toMatchTextContent(message);
 });
 
 test("names each repository that couldn't be searched, and why", async () => {
@@ -563,7 +590,7 @@ describe("the look", () => {
         ],
       }),
     );
-    tellFound(host, usage(1), usage(2, { matchedByName: true }));
+    tellFound(host, usage(1), usage(2, { match: "copy" }));
     tellFinished(host, shared.id, {
       problem: { message: "ty ended.", command: null },
       omitted: 2,

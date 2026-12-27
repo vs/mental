@@ -5,7 +5,7 @@ import type { LocalPackage } from "./libraries/reading.ts";
 export interface RepositoryFacts {
   repository: Repository;
   /** Also those of other repositories that its files describe. */
-  packages: (LocalPackage & { language: string })[];
+  packages: LocalPackage[];
 }
 
 /**
@@ -21,27 +21,12 @@ export function findLinks(facts: RepositoryFacts[]): Link[] {
       .filter(({ path }) => closest(path) === repository)
       .map((each) => ({ ...each, owner: repository.id })),
   );
-  const ownersOf = (language: string, name: string) =>
-    owned
-      .filter((each) => each.language === language && each.name === name)
-      .map(({ owner }) => owner);
 
   const found = new Map<string, Link>();
-  const add = (link: Link) => {
-    const pair = `${link.from} ${link.to}`;
-    if (link.from === link.to || found.get(pair)?.by === "path") return;
-    found.set(pair, link);
-  };
-  for (const { owner: from, language, needs } of owned) {
-    for (const { name, path } of needs) {
-      const holder = closest(path);
-      if (holder) {
-        add({ from, to: holder.id, by: "path" });
-        continue;
-      }
-      const owners = ownersOf(language, name);
-      if (owners.includes(from)) continue;
-      for (const to of owners) add({ from, to, by: "name" });
+  for (const { owner: from, needs } of owned) {
+    for (const { path } of needs) {
+      const to = closest(path)?.id;
+      if (to && to !== from) found.set(`${from} ${to}`, { from, to });
     }
   }
   return [...found]

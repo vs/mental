@@ -127,20 +127,25 @@ export async function pythonPackages({
   path: folder,
 }: Repository): Promise<LanguagePackages> {
   const reader = new Reader();
-  const { packages, localPaths, environment } = await pythonProject(
-    folder,
-    reader,
-  );
-  const asked = new Set(packages.flatMap(({ needs }) => needs).map(normalized));
+  const { packages, locked, direct, localPaths, environment } =
+    await pythonProject(folder, reader);
   const installed = environment
     ? (await infosIn(environment.sitePackages)).map((info) =>
         join(environment.sitePackages, info),
       )
     : [];
+  const nameOf = (info: string) => normalized(nameIn(basename(info)));
+  const used = new Set(
+    locked ?? [...direct.map(normalized), ...installed.map(nameOf)],
+  );
+  const asked = new Set([
+    ...used,
+    ...packages.flatMap(({ needs }) => needs).map(normalized),
+  ]);
   const folders = new Map(localPaths);
   const problems: Problem[] = [];
   for (const info of installed) {
-    const name = normalized(nameIn(basename(info)));
+    const name = nameOf(info);
     if (!asked.has(name)) continue;
     const from = await installedFrom(info, reader).catch(asFailure);
     if (from instanceof Failure) problems.push(from);
@@ -148,21 +153,19 @@ export async function pythonPackages({
       problems.push(uvReinstalls(from.broken));
     else if (from.localPath !== undefined) folders.set(name, from.localPath);
   }
-  const placed = async (path: string | undefined) =>
-    path === undefined ? null : standing(path);
+  const placed = async (name: string) => ({
+    name,
+    path: await standingOrNull(folders.get(name)),
+  });
   return {
     packages: await Promise.all(
       packages.map(async ({ name, path, needs }) => ({
         name: name === undefined ? null : normalized(name),
         path: await standing(path),
-        needs: await Promise.all(
-          needs.map(normalized).map(async (each) => ({
-            name: each,
-            path: await placed(folders.get(each)),
-          })),
-        ),
+        needs: await Promise.all(needs.map(normalized).map(placed)),
       })),
     ),
+    uses: await Promise.all([...used].map(placed)),
     problems,
   };
 }
@@ -339,27 +342,42 @@ export async function pythonCopy(
   const file = relative(sitePackages, path);
   const info = await infoOf(file, sitePackages, reader);
   if (info === undefined) return null;
-  const name = normalized(nameIn(info));
-  const from = await installedFrom(join(sitePackages, info), reader);
-  const localPath = from.localPath ?? localPaths.get(name);
   return {
-    name,
+    name: normalized(nameIn(info)),
     version: versionIn(info),
     file,
-    localPath: localPath === undefined ? null : await standing(localPath),
+    localPath: await localPathOf(join(sitePackages, info), localPaths, reader),
   };
 }
 
+/** What the installer says goes before what the project's files say. */
+async function localPathOf(
+  info: string,
+  localPaths: PythonProject["localPaths"],
+  reader: Reader,
+): Promise<string | null> {
+  const { localPath } = await installedFrom(info, reader);
+  const name = normalized(nameIn(basename(info)));
+  return standingOrNull(localPath ?? localPaths.get(name));
+}
+
+const standingOrNull = async (path: string | undefined) =>
+  path === undefined ? null : standing(path);
+
 /**
- * The first of these files that an installed package of the name has, if one
- * has any. Without an environment it throws how to make one.
+ * The first of these files that an installed package has which is the wanted
+ * one. Without an environment it throws how to make one.
  */
 export async function pythonInstalled(
   { path: repository }: Repository,
-  { name, files }: { name: string; files: string[] },
+  files: string[],
+  isWanted: (copy: Pick<InstalledCopy, "name" | "localPath">) => boolean,
 ): Promise<InstalledFile[]> {
   const reader = new Reader();
-  const { root, environment } = await pythonProject(repository, reader);
+  const { root, environment, localPaths } = await pythonProject(
+    repository,
+    reader,
+  );
   if (!environment) {
     const { message, command } = await whyNone(join(root, ".venv"));
     throw new Failure({ category: "unavailable", message }, command);
@@ -369,7 +387,11 @@ export async function pythonInstalled(
     const path = join(sitePackages, file);
     if (!(await canonicalPath(path))) continue;
     const info = await infoOf(file, sitePackages, reader);
-    if (info && normalized(nameIn(info)) === name) {
+    if (!info) continue;
+    const name = normalized(nameIn(info));
+    const folder = join(sitePackages, info);
+    const localPath = await localPathOf(folder, localPaths, reader);
+    if (isWanted({ name, localPath })) {
       return [{ path, version: versionIn(info) }];
     }
   }
@@ -385,8 +407,7 @@ async function listed(
   const byKey = new Map<string, Library>();
   for (const { name, version, files, localPath } of installed) {
     const known = normalized(name);
-    const path = localPath ?? localPaths.get(known);
-    const local = path === undefined ? null : await standing(path);
+    const local = await standingOrNull(localPath ?? localPaths.get(known));
     if (local === folder) continue;
     byKey.set(`${known} ${version}`, {
       name,

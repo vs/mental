@@ -33,12 +33,8 @@ const copy: Repository = {
 const all = [copy, shared, missingSvcLive];
 const workspace = { ...services, repositories: all };
 
-const to = ({ id }: Repository, by: Link["by"]): Link => ({
-  from: shared.id,
-  to: id,
-  by,
-});
-const both = [to(missingSvcLive, "name"), to(copy, "path")];
+const to = ({ id }: Repository): Link => ({ from: shared.id, to: id });
+const both = [to(missingSvcLive), to(copy)];
 
 const found = (
   links: Link[],
@@ -75,10 +71,10 @@ const shownLinks = () =>
 const waiting = page.getByRole("status").getByText("Finding links");
 const alert = page.getByRole("navigation").getByRole("alert");
 
-test("links are in the order of the repositories, and a guess says so", async () => {
+test("links are in the order of the repositories", async () => {
   await showLinks(() => found(both));
   await expect.element(links).toBeVisible();
-  expect(shownLinks()).toEqual(["svc-copy", "svc-live linked by name"]);
+  expect(shownLinks()).toEqual(["svc-copy", "svc-live"]);
   await expect
     .element(links.getByRole("listitem").first())
     .toHaveAttribute("title", "/code/svc-copy");
@@ -89,7 +85,7 @@ test("links are in the order of the repositories, and a guess says so", async ()
 });
 
 test("a repository with no link has no list of them", async () => {
-  await showLinks(() => found([to(copy, "path")]));
+  await showLinks(() => found([to(copy)]));
   await expect.element(links).toBeVisible();
   await button("svc-copy").click();
   await expect.element(button("Libraries of svc-copy")).toBeVisible();
@@ -99,7 +95,7 @@ test("a repository with no link has no list of them", async () => {
 });
 
 test("links are found again when a dependency file changes, and not else", async () => {
-  let now = [to(copy, "path")];
+  let now = [to(copy)];
   const { host, asked } = await showLinks(() => found(now));
   await expect.element(links).toBeVisible();
   now = both;
@@ -171,10 +167,10 @@ test("the newest links win, and changes meanwhile are asked for once", async () 
   await expect.element(waiting).toBeVisible();
   expect(asked()).toBe(1);
   for (let turn = 0; turn < 5; turn += 1) tellChanged(host, "uv.lock");
-  replies[0]?.(found([to(copy, "path")]));
+  replies[0]?.(found([to(copy)]));
   await expect.poll(asked).toBe(2);
-  replies[1]?.(found([to(missingSvcLive, "name")]));
-  await expect.poll(shownLinks).toEqual(["svc-live linked by name"]);
+  replies[1]?.(found([to(missingSvcLive)]));
+  await expect.poll(shownLinks).toEqual(["svc-live"]);
   expect(asked()).toBe(2);
 });
 
@@ -199,7 +195,7 @@ test("another workspace shows its own links", async () => {
   await showLinks(() => found(both), {
     ...switchable([workspace, others]),
     "links.list": ({ workspace }) =>
-      found(workspace === tools.id ? [to(other, "path")] : both),
+      found(workspace === tools.id ? [to(other)] : both),
   });
   await expect.element(links).toBeVisible();
   await button("Workspace: Services").click();
@@ -227,7 +223,7 @@ test("no links are asked for once no workspace is open", async () => {
 test("a repository whose links can't be found says why, open or not", async () => {
   await showLinks(() =>
     found(
-      [to(copy, "path")],
+      [to(copy)],
       [
         {
           repository: copy.id,
@@ -250,7 +246,7 @@ test("a search for links that fails can be tried again, and keeps the old", asyn
     ok: false,
     error: { category: "unavailable", message: "The disk is slow." },
   };
-  let reply = found([to(copy, "path")]);
+  let reply = found([to(copy)]);
   const { host } = await showLinks(() => reply);
   await expect.element(links).toBeVisible();
   reply = slow;
@@ -321,7 +317,7 @@ test.each(["light", "dark"])(
     });
     await expect.element(links).toBeVisible();
     const texts = textsInSight();
-    expect(texts.map(({ text }) => text)).toContain(" linked by name");
+    expect(texts.map(({ text }) => text)).toContain("svc-live");
     expect(texts.filter(({ contrast }) => contrast < 4.5)).toEqual([]);
     const list = links.element();
     const sidebar = page.getByRole("navigation").element();

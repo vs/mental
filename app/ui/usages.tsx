@@ -316,18 +316,18 @@ function Row(props: {
       tabIndex={-1}
       className={isActive ? "usage active" : "usage"}
     >
-      <UsageLine usage={row.usage} isMarked={row.isMarked} />
+      <UsageLine usage={row.usage} match={row.match} />
     </div>
   );
 }
 
-function spoken({ line, place, matchedByName }: Usage, labels: Labels): string {
+function spoken({ line, place, match }: Usage, labels: Labels): string {
   const at = `${fileName(place.path)} line ${place.line + 1}`;
   return [
     line,
     at,
     labels.get(place.repository),
-    ...(matchedByName ? ["matched by name"] : []),
+    ...(match === "exact" ? [] : [marks[match].toLowerCase()]),
   ].join(", ");
 }
 
@@ -347,14 +347,20 @@ function Heading(props: {
   return (
     <>
       <span title={row.path}>{row.path}</span>
-      {row.isByName && <ByName />}
+      <Mark match={row.match} />
     </>
   );
 }
 
-const ByName = () => <small className="warning">Matched by name</small>;
+const marks = {
+  copy: "Through an installed copy",
+  name: "Matched by name",
+};
 
-function UsageLine({ usage, isMarked }: { usage: Usage; isMarked: boolean }) {
+const Mark = ({ match }: Pick<Usage, "match">) =>
+  match !== "exact" && <small className="warning">{marks[match]}</small>;
+
+function UsageLine({ usage, match }: { usage: Usage } & Pick<Usage, "match">) {
   const { line, name, place } = usage;
   return (
     <>
@@ -364,7 +370,7 @@ function UsageLine({ usage, isMarked }: { usage: Usage; isMarked: boolean }) {
         <mark>{line.slice(name.from, name.to)}</mark>
         {line.slice(name.to)}
       </code>
-      {isMarked && <ByName />}
+      <Mark match={match} />
     </>
   );
 }

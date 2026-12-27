@@ -164,7 +164,8 @@ async function openSearch(
 
 const inReport = "shared src/shared/report.py:2:9 client = [Client]()";
 const inLive = "svc-live main.py:3:9 client = [Client]()";
-const inCopy = "svc-copy main.py:2:9 client = [Client]() (matched by name)";
+const inCopy =
+  "svc-copy main.py:2:9 client = [Client]() (through an installed copy)";
 
 const three = (): Record<string, ServerPlan> => ({
   shared: finding([
@@ -392,12 +393,11 @@ test.each(belongsElsewhere)(
   },
 );
 
-test("a search from a package without a name asks for no installed copy of it", async () => {
+test("a search from a package without a name finds its copy by the path", async () => {
   await writeFile(join(fixture.shared, "pyproject.toml"), "[tool.other]\n");
   await rm(join(fixture.shared, "uv.lock"));
-  await rm(join(fixture.svcLive, ".venv"), { recursive: true });
   const { usages, problems } = await (await openSearch(three())).whole();
-  expect(usages.sort()).toEqual([inReport, inLive].sort());
+  expect(usages.sort()).toEqual([inReport, inCopy, inLive].sort());
   expect(problems).toEqual([]);
 });
 
@@ -433,36 +433,31 @@ test.each([
   const { root, svcCopy } = fixture;
   const middle = join(root, "Middle");
   await mkdir(middle);
-  const depending = async (name: string, source: string) => {
-    const folder = join(root, name);
-    await mkdir(folder);
-    await writeFile(
-      join(folder, "pyproject.toml"),
-      `[project]\nname = "${name}"\nversion = "1"\ndependencies = ["middle"]\n`,
-    );
-    await writeFile(
-      join(folder, "uv.lock"),
-      `version = 1\n[[package]]\nname = "middle"\nversion = "1"\nsource = { ${source} }\n[[package]]\nname = "${name}"\nversion = "1"\nsource = { virtual = "." }\ndependencies = [{ name = "middle" }]\n`,
-    );
-    await cp(join(svcCopy, ".venv"), join(folder, ".venv"), {
-      recursive: true,
-    });
-  };
-  await depending("by-path", 'editable = "../Middle"');
-  await depending("by-name", 'registry = "https://pypi.org/simple"');
-  const names = ["shared", "Middle", "by-path", "by-name"];
+  const user = join(root, "user");
+  await mkdir(user);
+  await writeFile(
+    join(user, "pyproject.toml"),
+    `[project]\nname = "user"\nversion = "1"\ndependencies = ["middle"]\n`,
+  );
+  await writeFile(
+    join(user, "uv.lock"),
+    `version = 1\n[[package]]\nname = "middle"\nversion = "1"\nsource = { editable = "../Middle" }\n[[package]]\nname = "user"\nversion = "1"\nsource = { virtual = "." }\ndependencies = [{ name = "middle" }]\n`,
+  );
+  await cp(join(svcCopy, ".venv"), join(user, ".venv"), {
+    recursive: true,
+  });
+  const names = ["shared", "Middle", "user"];
   const { whole } = await openSearch(
     {
       ...three(),
-      "by-path": finding([]),
-      "by-name": finding([]),
+      user: finding([]),
       Middle: finding([]),
     },
     { folders: names.map((name) => join(root, name)) },
   );
   await spoil(middle);
   const { searching, problems } = await whole();
-  expect(searching).toEqual(["by-name", "by-path", "shared"]);
+  expect(searching).toEqual(["shared", "user"]);
   expect(problems).toEqual([
     {
       name: "Middle",

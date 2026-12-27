@@ -28,12 +28,10 @@ import { desktopHandlers } from "../desktop/handlers.ts";
 import { librariesOf } from "../desktop/libraries/index.ts";
 import {
   cargoMetadata,
-  rustCopy,
   rustInstalled,
   rustSource,
 } from "../desktop/libraries/rust.ts";
 import { factsAbout } from "../desktop/navigation/usage-facts.ts";
-import { linksOf } from "../desktop/repository-links.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import type { Libraries, Repository } from "../host/contract.ts";
 import { type Fixture, makeFixture } from "./support/fixture.ts";
@@ -604,33 +602,6 @@ test("metadata without its resolved packages is an error that says where", async
   );
 });
 
-test("a crate from a registry links to a repository of exactly its name", async () => {
-  const { base } = fixture;
-  const other = {
-    ...repository,
-    id: "6f0f2f0e-55a5-4c0e-9a55-0f7e35a1c002",
-    path: base,
-  };
-  const linksWhenNeeded = async (needed: string) => {
-    await cargoLists(
-      toolCrate(needed),
-      { id: "base_x@1", at: registry("base_x") },
-      { id: "Base_x", at: registry("Base_x") },
-      { id: "base-x", at: registry("base-x") },
-      { id: "base_x@2", at: base, source: null },
-      { id: "vendored", at: join(base, "vendor/vendored") },
-    );
-    return linksOf([repository, other].map(unchangingRepository));
-  };
-  expect(await linksWhenNeeded("base_x@1")).toEqual({
-    found: [{ from: repository.id, to: other.id, by: "name" }],
-    problems: [],
-  });
-  for (const needed of ["Base_x", "base-x", "vendored"]) {
-    expect(await linksWhenNeeded(needed)).toEqual({ found: [], problems: [] });
-  }
-});
-
 test("a library's file opens without Cargo, also while a manifest is broken", async () => {
   const file = join(registry("one"), "src/lib.rs");
   await put(file, "pub fn one() {}");
@@ -651,23 +622,27 @@ test("a library's file opens without Cargo, also while a manifest is broken", as
   expect(await runs()).toBe(2);
 });
 
-test("only a crate that Cargo keeps is a copy, named as its package", async () => {
+test("a file is of a crate that Cargo keeps or of one in a folder, named as its package", async () => {
   await cargoLists(
     toolCrate("rand@1", "base"),
     { id: "rand@1", at: registry("rand-1") },
     { id: "base", at: fixture.base, source: null },
   );
   await libraries();
-  const copyOf = (path: string) =>
-    rustCopy(unchangingRepository(repository), path);
-  expect(copyOf(join(registry("rand-1"), "src/lib.rs"))).toEqual({
-    version: "1.0.0",
+  const holderOf = (path: string) =>
+    rustSource(unchangingRepository(repository), path);
+  const file = { version: "1.0.0", standard: false, file: "src/lib.rs" };
+  expect(holderOf(join(registry("rand-1"), "src/lib.rs"))).toEqual({
+    ...file,
     name: "rand",
-    file: "src/lib.rs",
     localPath: null,
   });
-  expect(copyOf(join(fixture.base, "src/lib.rs"))).toBeNull();
-  expect(copyOf(join(standard(), "core/src/lib.rs"))).toBeNull();
+  expect(holderOf(join(fixture.base, "src/lib.rs"))).toEqual({
+    ...file,
+    name: "base",
+    localPath: fixture.base,
+  });
+  expect(holderOf(join(fixture.tool, "src/main.rs"))).toBeNull();
 });
 
 test("a file is of the innermost crate around it, in whatever order Cargo names them", async () => {
@@ -714,10 +689,30 @@ test("a file whose crate left the libraries while its usages were looked for say
   );
 });
 
+test("nobody is asked for a package around a file that is in no crate", async () => {
+  const at = join(fixture.tool, "crates/one");
+  await cargoLists({ id: "one", at, source: null, member: true });
+  const unchanging = unchangingRepository(repository);
+  const document = {
+    path: join(fixture.tool, "common.rs"),
+    language: "rust",
+    text: "",
+  } as const;
+  expect(
+    await factsAbout(
+      { repository: unchanging.id, path: "common.rs", document },
+      { repository: unchanging, around: [unchanging], caches: fixture.root },
+    ),
+  ).toMatchObject({ facts: { links: [] }, problems: [] });
+});
+
 test("a library's file is in each version that has it", async () => {
   const at = (version: string) => registry(`rand-${version}`);
+  const local = join(fixture.root, "rand");
+  await put(join(local, "src/new.rs"));
   await cargoLists(
-    toolCrate("rand@1", "rand@2", "rand@3"),
+    toolCrate("rand@1", "rand@2", "rand@3", "rand@4"),
+    { id: "rand@4", at: local, source: null, version: "4" },
     ...["1", "2", "3"].map((version) => ({
       id: `rand@${version}`,
       at: at(version),
@@ -726,15 +721,19 @@ test("a library's file is in each version that has it", async () => {
   );
   for (const version of ["1", "3"]) await put(join(at(version), "src/new.rs"));
   await mkdir(at("2"), { recursive: true });
-  const wanted = { name: "rand", standard: false, local: false };
-  expect(
-    await rustInstalled(unchangingRepository(repository), {
+  const wanted = { name: "rand", standard: false };
+  const installed = (localPath: string | null) =>
+    rustInstalled(unchangingRepository(repository), {
       ...wanted,
+      localPath,
       file: "src/new.rs",
-    }),
-  ).toEqual([
+    });
+  expect(await installed(null)).toEqual([
     { path: join(at("1"), "src/new.rs"), version: "1" },
     { path: join(at("3"), "src/new.rs"), version: "3" },
+  ]);
+  expect(await installed(local)).toEqual([
+    { path: join(local, "src/new.rs"), version: "4" },
   ]);
 });
 

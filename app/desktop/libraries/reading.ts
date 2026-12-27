@@ -23,8 +23,16 @@ export interface LocalPackage {
   /** As its language compares names; `null` if it has none. */
   name: string | null;
   path: string;
-  /** What it asks for itself, with the folder of what is used from one. */
-  needs: { name: string; path: string | null }[];
+  /** What it asks for itself. */
+  needs: Need[];
+}
+
+/** A package that another asks for. */
+export interface Need {
+  /** As its language compares names. */
+  name: string;
+  /** Its folder, if it is used from one. */
+  path: string | null;
 }
 
 /** A library's file where one repository has it installed. */
@@ -49,6 +57,8 @@ export interface InstalledCopy {
 /** What one language gives a repository, itself and its neighbors. */
 export interface LanguagePackages {
   packages: LocalPackage[];
+  /** All that the repository's own packages need, also through others. */
+  uses: Need[];
   problems: Problem[];
 }
 

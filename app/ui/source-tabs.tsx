@@ -134,7 +134,7 @@ export function SourcePage(props: SourcePageProps) {
       ref={page}
       controls={controls}
       trail={trailOf(tab, repositories)}
-      remark={spotOf(tab).installedCopy && <MatchedByName />}
+      remark={spotOf(tab).installedCopy && <ThroughCopy />}
       aria-busy={answer === undefined}
       tabIndex={isText ? -1 : 0}
     >
@@ -212,11 +212,11 @@ const controls = (
   </>
 );
 
-/** For a declaration that was looked for by name: it is a guess. */
-function MatchedByName() {
+/** For a declaration that was found in a copy installed from its repository. */
+function ThroughCopy() {
   return (
     <>
-      <span className="warning">Matched by name</span>
+      <span className="warning">Through an installed copy</span>
       <TextCommandButton id="source.installed-copy" />
     </>
   );

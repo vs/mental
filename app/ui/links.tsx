@@ -61,10 +61,9 @@ export function RepositoryLinks(props: {
   const { answer } = links;
   const found = answer?.value?.found.filter(({ from }) => from === id) ?? [];
   const problems = answer?.value?.problems ?? [];
-  const shown = repositories.flatMap((other) => {
-    const link = found.find(({ to }) => to === other.id);
-    return link ? [{ ...other, by: link.by }] : [];
-  });
+  const shown = repositories.filter((other) =>
+    found.some(({ to }) => to === other.id),
+  );
   return (
     <>
       <div role="status">
@@ -72,13 +71,10 @@ export function RepositoryLinks(props: {
       </div>
       {open && shown.length > 0 && (
         <ul className="links" aria-label={`Links of ${name}`}>
-          {shown.map(({ id, name, path, by }) => (
+          {shown.map(({ id, name, path }) => (
             <li key={id} title={path}>
               <Link size={14} />
-              <span>
-                {name}
-                {by === "name" && <small> linked by name</small>}
-              </span>
+              <span>{name}</span>
             </li>
           ))}
         </ul>

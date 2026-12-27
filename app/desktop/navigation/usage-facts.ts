@@ -1,10 +1,10 @@
 import { isAbsolute, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { Language, Link, Result } from "../../host/contract.ts";
+import type { Language, Result } from "../../host/contract.ts";
 import { innermost, isInside } from "../access.ts";
 import { asFailure, Failure } from "../failure.ts";
 import { pythonCopy, pythonInstalled } from "../libraries/python.ts";
-import type { InstalledFile } from "../libraries/reading.ts";
+import type { InstalledFile, LocalPackage } from "../libraries/reading.ts";
 import {
   notInLibraries,
   rustInstalled,
@@ -80,6 +80,7 @@ async function factsOfRepository(
   const { id } = repository;
   const { language } = declaring.document;
   const last = await lastLinksOf(around, language);
+  const holder = await packageAround(repository, declaring);
   const beside = overlapping(repository, able);
   const known = [id, ...dependentsOf([...last.found, ...beside], id)];
   const unknown = idsOf(
@@ -87,28 +88,32 @@ async function factsOfRepository(
       (each) => !known.includes(each.repository),
     ),
   );
-  // What depends on one of these can depend on the declaring one through it.
-  const assumed = Array.from(
-    unknown,
-    (from): Link => ({ from, to: id, by: "path" }),
+  const unlinked = await withoutPathTo(
+    holder,
+    able.filter((each) => each.id !== id && !unknown.has(each.id)),
+    language,
   );
+  const unasked = new Set([...unknown, ...idsOf(unlinked)]);
+  // What depends on one of these can depend on the declaring one through it.
+  const assumed = Array.from(unasked, (from) => ({ from, to: id }));
   const links = [...last.found, ...assumed];
   const dependents = dependentsOf(links, id);
   const { installed, problems } = await copiesIn(
     able.filter(
-      (each) => dependents.includes(each.id) && !unknown.has(each.id),
+      (each) => dependents.includes(each.id) && !unasked.has(each.id),
     ),
-    await packageLookup(repository, declaring, language),
+    language === "python" ? copyLookup(holder) : async () => [],
   );
   const refusals = [...refused, ...problems];
   return {
     facts: {
       links: [...links, ...beside],
       installed,
-      unsearched: new Set([...unknown, ...idsOf(refusals)]),
+      unsearched: new Set([...unasked, ...idsOf(refusals)]),
     },
     problems: [
       ...refusals,
+      ...unlinked,
       ...last.problems.filter(
         (each) => each.repository === id || unknown.has(each.repository),
       ),
@@ -157,41 +162,91 @@ export function refusalOf(
 function overlapping(
   { id, path }: WorkspaceRepository,
   others: WorkspaceRepository[],
-): Link[] {
+): WorkspaceFacts["links"] {
   return others
     .filter(
       (each) =>
         each.id !== id &&
         (isInside(each.path, path) || isInside(path, each.path)),
     )
-    .map((each) => ({ from: each.id, to: id, by: "path" }));
+    .map((each) => ({ from: each.id, to: id }));
 }
 
-/** Where an installed package of an added repository has its file. */
-async function packageLookup(
+/** A package of a repository, and a file's path in it. */
+interface Holder extends LocalPackage {
+  file: string;
+}
+
+/** The package that a file of an added repository is in. */
+async function packageAround(
   repository: WorkspaceRepository,
-  { path }: OpenedFile,
-  language: Language,
-): Promise<Lookup> {
+  { path, document }: OpenedFile,
+): Promise<Holder | null> {
+  const listed = await packagesOf(repository, document.language).catch(
+    asFailure,
+  );
+  if (listed instanceof Failure) return null;
   const file = join(repository.path, path);
-  const listed = await packagesOf(repository, language).catch(asFailure);
-  const packages = listed instanceof Failure ? [] : listed.packages;
-  const holder = innermost(file, packages, (each) => each.path);
-  const name = holder?.name;
-  if (!holder || !name) return async () => [];
-  const inPackage = relative(holder.path, file);
-  if (language === "rust") {
-    const wanted = { name, standard: false, local: false, file: inPackage };
-    return async (each) => byName(await rustInstalled(each, wanted));
-  }
-  const files = namesOf(inPackage.replace(/^src\//, ""));
-  return async (each) => byName(await pythonInstalled(each, { name, files }));
+  const holder = innermost(file, listed.packages, (each) => each.path);
+  return holder ? { ...holder, file: relative(holder.path, file) } : null;
 }
 
-const byName = (installed: InstalledFile[]): Copy[] =>
-  installed.map(({ path }) => ({ path, isSame: false }));
+/**
+ * Those that use a package of the same name from elsewhere, which can be the
+ * same code. Only a path to the repository would say so.
+ */
+async function withoutPathTo(
+  holder: Holder | null,
+  repositories: WorkspaceRepository[],
+  language: Language,
+): Promise<Problems> {
+  if (!holder?.name) return [];
+  const { name, path } = holder;
+  const found = await Promise.all(
+    repositories.map(async (each) => {
+      const listed = await packagesOf(each, language).catch(asFailure);
+      if (listed instanceof Failure) return [];
+      const named = listed.uses.filter((use) => use.name === name);
+      const isKnown = named.some(
+        (use) =>
+          use.path !== null &&
+          (use.path === path || isInside(each.path, use.path)),
+      );
+      return named.length === 0 || isKnown
+        ? []
+        : [unlinkedTo(name, path, each)];
+    }),
+  );
+  return found.flat();
+}
 
-/** Where a repository has a library's file, whatever version it uses. */
+const unlinkedTo = (
+  name: string,
+  path: string,
+  repository: WorkspaceRepository,
+): Problems[number] => ({
+  repository: repository.id,
+  message: `${repository.name} depends on a package named ${name}, but not by a path to ${path}, so its usages aren't searched. To include them, have it depend on that folder by path, then search again.`,
+  command: null,
+});
+
+/** Where uv has installed a copy of the package from its folder. */
+function copyLookup(holder: Holder | null): Lookup {
+  if (!holder) return async () => [];
+  const files = namesOf(holder.file.replace(/^src\//, ""));
+  const isWanted = ({ localPath }: { localPath: string | null }) =>
+    localPath === holder.path;
+  return async (repository) =>
+    (await pythonInstalled(repository, files, isWanted)).map(({ path }) => ({
+      path,
+      isSame: false,
+    }));
+}
+
+/**
+ * Where a repository has a library's file, whatever version it uses. A library
+ * of the same name from another folder, or from none, is another one.
+ */
 async function libraryLookup(
   declaring: OpenedFile,
   surroundings: Surroundings,
@@ -239,13 +294,22 @@ async function libraryOf(
   }
   if (isInside(stubsIn(caches), path)) {
     const version = "ty's own";
-    return { version, find: async () => [{ path, version }] };
+    const found = [{ path, version }];
+    return { version, find: async () => found };
   }
   const copy = await pythonCopy(repository, path);
   if (copy) {
-    const { name, version } = copy;
+    const { name, version, localPath } = copy;
     const files = namesOf(copy.file);
-    return { version, find: (each) => pythonInstalled(each, { name, files }) };
+    return {
+      version,
+      find: (each) =>
+        pythonInstalled(
+          each,
+          files,
+          (found) => found.name === name && found.localPath === localPath,
+        ),
+    };
   }
   throw new Failure({
     category: "validation",

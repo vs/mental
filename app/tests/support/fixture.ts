@@ -11,8 +11,10 @@ export interface Fixture {
   shared: string;
   /** Depends on `shared` as editable, and on `alib`, which needs `blib`. */
   svcLive: string;
-  /** Depends on `shared` as an installed copy. */
+  /** Depends on `shared` by path, which uv installs a copy of. */
   svcCopy: string;
+  /** Depends on a published `shared`, which only has the name of the other. */
+  svcIndex: string;
   /** A Rust library. */
   base: string;
   /** A Rust program that depends on `base` by path. */
@@ -136,19 +138,66 @@ function uvLock(packages: string[]): string {
 
 const REGISTRY = 'registry = "https://pypi.org/simple"';
 
+const SHARED_MODULES: Files = {
+  "shared/__init__.py": "",
+  "shared/client.py": SHARED_CLIENT,
+};
+
+function svcCopyIn(root: string, pythonHome: string): Files {
+  return under("svc-copy", {
+    "pyproject.toml": pyproject(
+      "svc-copy",
+      ["shared"],
+      '\n[tool.uv.sources]\nshared = { path = "../shared" }\n',
+    ),
+    "uv.lock": uvLock([
+      locked("shared", "1.0.0", 'directory = "../shared"', []),
+      locked("svc-copy", "1.0.0", 'virtual = "."', ["shared"]),
+    ]),
+    "main.py": USES_CLIENT,
+    ...environment(pythonHome, [
+      {
+        name: "shared",
+        version: "1.0.0",
+        requires: [],
+        inSitePackages: SHARED_MODULES,
+        directUrl: {
+          url: pathToFileURL(join(root, "shared")).href,
+          dir_info: { editable: false },
+        },
+      },
+    ]),
+  });
+}
+
+function svcIndexIn(pythonHome: string): Files {
+  return under("svc-index", {
+    "pyproject.toml": pyproject("svc-index", ["shared"]),
+    "uv.lock": uvLock([
+      locked("shared", "1.0.0", REGISTRY, []),
+      locked("svc-index", "1.0.0", 'virtual = "."', ["shared"]),
+    ]),
+    "main.py": USES_CLIENT,
+    ...environment(pythonHome, [
+      {
+        name: "shared",
+        version: "1.0.0",
+        requires: [],
+        inSitePackages: SHARED_MODULES,
+      },
+    ]),
+  });
+}
+
 function pythonRepositories(root: string): Files {
   const pythonHome = join(root, "python", "bin");
-  const sharedCopy: Files = {
-    "shared/__init__.py": "",
-    "shared/client.py": SHARED_CLIENT,
-  };
   return {
     [`python/bin/python${PYTHON}`]: "",
     [`python/lib/python${PYTHON}/os.py`]: 'name: str = "posix"\n',
     ...under("shared", {
       "pyproject.toml": pyproject("shared", []),
       "uv.lock": uvLock([locked("shared", "1.0.0", 'editable = "."', [])]),
-      ...under("src", sharedCopy),
+      ...under("src", SHARED_MODULES),
       "src/shared/report.py": USES_CLIENT,
     }),
     ...under("svc-live", {
@@ -179,22 +228,8 @@ function pythonRepositories(root: string): Files {
         },
       ]),
     }),
-    ...under("svc-copy", {
-      "pyproject.toml": pyproject("svc-copy", ["shared"]),
-      "uv.lock": uvLock([
-        locked("shared", "1.0.0", REGISTRY, []),
-        locked("svc-copy", "1.0.0", 'virtual = "."', ["shared"]),
-      ]),
-      "main.py": USES_CLIENT,
-      ...environment(pythonHome, [
-        {
-          name: "shared",
-          version: "1.0.0",
-          requires: [],
-          inSitePackages: sharedCopy,
-        },
-      ]),
-    }),
+    ...svcCopyIn(root, pythonHome),
+    ...svcIndexIn(pythonHome),
   };
 }
 
@@ -238,6 +273,7 @@ export async function makeFixture(folder = ""): Promise<Fixture> {
     shared: join(root, "shared"),
     svcLive: join(root, "svc-live"),
     svcCopy: join(root, "svc-copy"),
+    svcIndex: join(root, "svc-index"),
     base: join(root, "base"),
     tool: join(root, "tool"),
     remove: () => rm(made, { recursive: true }),

@@ -88,7 +88,6 @@ async function openStandIn(
 
 const own = (repository: string, path = "main.py", line = 0, column = 6) => ({
   place: { repository, path, line, column },
-  matchedByName: false,
   installedCopy: null,
   problem: null,
 });
@@ -338,9 +337,10 @@ describe("a copy that can't be matched in time or at all", () => {
   });
 });
 
-test("a copy isn't looked for in a repository on a disk that doesn't answer", async () => {
+test("a copy opens itself and says why if its repository's disk doesn't answer", async () => {
   const { ask, repository } = await openStandIn(answers([location(copy)]), {
     folderMs: 500,
+    matchMs: 500,
   });
   const never = new Promise<never>(() => {});
   const silent = await silentFolders();
@@ -353,7 +353,8 @@ test("a copy isn't looked for in a repository on a disk that doesn't answer", as
     vi.mocked(fs.realpath).mockReset();
     vi.mocked(fs.open).mockReset();
   });
-  expect(await ask()).toEqual([own(repository, copy)]);
+  const problem = expect.stringContaining("wasn't found within 0.5 s");
+  expect(await ask()).toEqual([{ ...own(repository, copy), problem }]);
 });
 
 test("a definition that doesn't come is an error once the time is over", async () => {
