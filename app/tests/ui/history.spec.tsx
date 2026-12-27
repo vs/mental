@@ -3,6 +3,7 @@ import { page, userEvent } from "vitest/browser";
 import type {
   Found,
   HostError,
+  Params,
   Place,
   Reply,
   Repository,
@@ -168,7 +169,170 @@ test("F7 goes back and forward", async () => {
   await pressName(158);
   await expect.element(shownTab).toHaveAccessibleName("d.py");
   await isEnabled(goForward, false);
-  await isEnabled(goBack, true);
+
+  await row("a.py").click();
+  await expect.element(shownTab).toHaveAccessibleName("a.py");
+  await row("c.py").click();
+  await expect.element(shownTab).toHaveAccessibleName("c.py");
+  await goBack.click();
+  await expect.element(shownTab).toHaveAccessibleName("a.py");
+  await goBack.click();
+  await expect.element(shownTab).toHaveAccessibleName("d.py");
+  await expectCursorAt(20);
+});
+
+/** Goes back or forward to a file, and says whether each way leads on. */
+async function go(
+  where: typeof goBack,
+  path: string,
+  leadsOn: { back: boolean; forward: boolean },
+) {
+  await where.click();
+  await expect.element(shownTab).toHaveAccessibleName(path);
+  await isEnabled(goBack, leadsOn.back);
+  await isEnabled(goForward, leadsOn.forward);
+}
+const onlyBack = { back: true, forward: false };
+const onlyForward = { back: false, forward: true };
+const bothWays = { back: true, forward: true };
+
+async function openTabs(...paths: string[]) {
+  for (const path of paths) {
+    await row(path).dblClick();
+    await expect.element(source(path)).toBeVisible();
+  }
+}
+
+test.each<[string, () => Promise<unknown>]>([
+  ["from the sidebar", () => row("b.py").click()],
+  ["from the sidebar, for good", () => row("b.py").dblClick()],
+  ["by its tab", () => tab("b.py").click()],
+  ["by its tab, for good", () => tab("b.py").dblClick()],
+  [
+    "by a key in the tabs",
+    async () => {
+      shownTab.element().focus();
+      await userEvent.keyboard("{ArrowLeft}");
+    },
+  ],
+])("a file opened %s is one step", async (_, openIt) => {
+  await showJumps({});
+  await openTabs("b.py", "a.py");
+  await scrollToLine(200);
+  await clickInPlace("line_205 = 205");
+  const { scrollTop } = scroller();
+  await openIt();
+  await expect.element(shownTab).toHaveAccessibleName("b.py");
+  await isEnabled(goForward, false);
+  await go(goBack, "a.py", bothWays);
+  expect(scroller().scrollTop).toBe(scrollTop);
+  await expectCursorAt(205);
+  await go(goBack, "b.py", onlyForward);
+});
+
+test("two files visited in turn are a step each time", async () => {
+  await showJumps({});
+  await openTabs("a.py", "b.py");
+  await tab("a.py").click();
+  await tab("b.py").click();
+  await go(goBack, "a.py", bothWays);
+  await go(goBack, "b.py", bothWays);
+  await go(goBack, "a.py", onlyForward);
+});
+
+test("choosing the file that is shown is no step", async () => {
+  const { host, disk } = await showJumps({});
+  await open("a.py");
+  await clickInPlace("line_12 = 12");
+  await row("a.py").click();
+  await tab("a.py").dblClick();
+  disk["a.py"] = fileOf(["above = 1"], lines(1, 400));
+  tellChanged(host, "a.py");
+  await expect.element(page.getByText("above = 1")).toBeVisible();
+  await isEnabled(goBack, false);
+  await isEnabled(goForward, false);
+});
+
+test("files that took turns in the temporary tab come back in it", async () => {
+  await showJumps({});
+  await open("a.py", 70);
+  await open("b.py");
+  await open("c.py");
+  await go(goBack, "b.py", bothWays);
+  await go(goBack, "a.py", onlyForward);
+  expect(firstVisibleLine()).toBe("line_70 = 70");
+  expect(page.getByRole("tab").elements()).toHaveLength(1);
+  await expect.element(shownTab).toHaveClass("temporary");
+});
+
+test("after a close, back leads to the file closed, in a temporary tab", async () => {
+  await showJumps({});
+  await openTabs("a.py", "b.py", "c.py");
+  await scrollToLine(70);
+  await button("Close c.py").click();
+  await expect.element(shownTab).toHaveAccessibleName("b.py");
+  await isEnabled(goForward, false);
+  await go(goBack, "c.py", bothWays);
+  expect(firstVisibleLine()).toBe("line_70 = 70");
+  await expect.element(shownTab).toHaveClass("temporary");
+  await go(goForward, "b.py", onlyBack);
+});
+
+test("tabs closed one after another come back one after another", async () => {
+  await showJumps({});
+  await openTabs("a.py", "b.py", "c.py");
+  await button("Close c.py").click();
+  await button("Close b.py").click();
+  await expect.element(shownTab).toHaveAccessibleName("a.py");
+  await go(goBack, "b.py", bothWays);
+  await go(goBack, "c.py", bothWays);
+  await go(goBack, "b.py", bothWays);
+  await go(goBack, "a.py", onlyForward);
+});
+
+test("the file that shows after a close forgets nothing forward", async () => {
+  await showJumps({});
+  await openTabs("d.py", "a.py", "b.py", "c.py");
+  await go(goBack, "b.py", bothWays);
+  await go(goBack, "a.py", bothWays);
+  await button("Close d.py").click();
+  await isEnabled(goForward, true);
+  await button("Close a.py").click();
+  await expect.element(shownTab).toHaveAccessibleName("b.py");
+  await go(goForward, "c.py", onlyBack);
+  await go(goBack, "b.py", bothWays);
+  await go(goBack, "a.py", bothWays);
+});
+
+test("the menu offers back and forward when the buttons do", async () => {
+  const menus: Params<"menu.show">[] = [];
+  await showJumps({}, undefined, {
+    "menu.show": (menu) => {
+      menus.push(menu);
+      return { ok: true, value: undefined };
+    },
+  });
+  const inMenu = () =>
+    ["Back", "Forward"].map(
+      (title) =>
+        menus.at(-1)?.commands.find((command) => command.title === title)
+          ?.isEnabled,
+    );
+  const bothOffer = async (...offered: [boolean, boolean]) => {
+    await isEnabled(goBack, offered[0]);
+    await isEnabled(goForward, offered[1]);
+    await expect.poll(inMenu).toEqual(offered);
+  };
+  await expect.poll(inMenu).toEqual([false, false]);
+  await open("a.py");
+  await bothOffer(false, false);
+  await open("b.py");
+  await bothOffer(true, false);
+  await goBack.click();
+  await bothOffer(false, true);
+  await button("Close a.py").click();
+  await expect.element(panel).not.toBeInTheDocument();
+  await expect.poll(inMenu).toEqual([true, true]);
 });
 
 test("F12 jumps from the name at the cursor, and the source keeps the focus", async () => {
@@ -311,20 +475,6 @@ test("a place left is found again also while its tab stays open", async () => {
   await expectLeftAt(scrollTop);
 });
 
-test("leaving another file keeps the place of the last jump", async () => {
-  await readOn();
-  await row("c.py").click();
-  await expect.element(source("c.py")).toBeVisible();
-  await scrollToLine(40);
-  await tab("d.py").click();
-  await expect.element(source("d.py")).toBeVisible();
-  await goBack.click();
-  await expect.element(shownTab).toHaveAccessibleName("b.py");
-  await expectCursorAt(305);
-  await goForward.click();
-  await expect.element(shownTab).toHaveAccessibleName("d.py");
-});
-
 test.each([
   ["has colors, back finds the place in the text it was left in", true, 200],
   ["is too large for colors, back finds the line it was on", false, 198],
@@ -370,27 +520,15 @@ test("back in a large file that became shorter is at its end", async () => {
   await expect.element(page.getByText("line_100 = 100")).toBeInViewport();
 });
 
-test("a file chosen in the sidebar is no jump, and back and forward pass it", async () => {
-  await showJumps({
-    "a.py:5": found(direct("b.py", 150)),
-    "b.py:150": found(direct("c.py", 20)),
-  });
+test("a file chosen in the sidebar forgets what was forward", async () => {
+  await showJumps({ "a.py:5": found(direct("b.py", 150)) });
   await open("a.py");
   await pressName(5);
   await expectCursorAt(150);
-  await userEvent.keyboard("{F12}");
-  await expect.element(shownTab).toHaveAccessibleName("c.py");
-  await goBack.click();
-  await expect.element(shownTab).toHaveAccessibleName("b.py");
-  await open("d.py", 70);
-  await isEnabled(goForward, true);
-  await goBack.click();
-  await expect.element(shownTab).toHaveAccessibleName("b.py");
-  await goForward.click();
-  await expect.element(shownTab).toHaveAccessibleName("d.py");
-  expect(firstVisibleLine()).toBe("line_70 = 70");
-  await goForward.click();
-  await expect.element(shownTab).toHaveAccessibleName("c.py");
+  await go(goBack, "a.py", onlyForward);
+  await open("d.py");
+  await isEnabled(goForward, false);
+  await go(goBack, "a.py", onlyForward);
 });
 
 test("a file that is gone says so when back leads to it", async () => {
@@ -405,6 +543,23 @@ test("a file that is gone says so when back leads to it", async () => {
   await goBack.click();
   await expect.element(panel.getByText(/^This file was deleted/)).toBeVisible();
   await isEnabled(goForward, true);
+});
+
+test("a file that can't be read is a step too", async () => {
+  const message = "The disk is gone.";
+  await showJumps({}, undefined, {
+    "files.read": ({ path }) =>
+      path === "b.py"
+        ? { ok: false, error: { category: "unavailable", message } }
+        : { ok: true, value: { kind: "text", text: long(), highlight: true } },
+  });
+  await open("a.py");
+  await row("b.py").click();
+  await expect.element(alert.getByText(message)).toBeVisible();
+  await open("c.py");
+  await go(goBack, "b.py", bothWays);
+  await expect.element(alert.getByText(message)).toBeVisible();
+  await go(goBack, "a.py", onlyForward);
 });
 
 test("a file that can't be read says so when back leads to it", async () => {

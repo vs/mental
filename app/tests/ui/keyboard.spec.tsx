@@ -363,6 +363,8 @@ test("Back works with no tab open, and the source takes the focus", async () => 
   await press("{Delete}");
   await expect.element(panel).not.toBeInTheDocument();
   await press(BACK);
+  await expect.element(source("b.py")).toHaveFocus();
+  await press(BACK);
   await expect.element(source("a.py")).toHaveFocus();
   await press(FORWARD);
   await expect.element(source("b.py")).toHaveFocus();

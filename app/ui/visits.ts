@@ -8,11 +8,10 @@ import {
   leave,
   noHistory,
   type Spot,
-  update,
   visit,
 } from "./state/history.ts";
 
-/** Where jumps went in each workspace, and the ways back and forward. */
+/** Where the user was in each workspace, and the ways back and forward. */
 export function useVisits(shown: {
   workspace: string;
   isAdded: (place: Place) => boolean;
@@ -26,31 +25,35 @@ export function useVisits(shown: {
   );
   const [arrived, setArrived] = useState<Spot>();
   const history = keepSpots(historyOf.get(workspace) ?? noHistory, isAdded);
-  const left = leave(history, here());
+
+  function record(next: History): void {
+    setHistoryOf(new Map(historyOf).set(workspace, next));
+  }
 
   function arrive(next: History, spot: Spot): void {
-    setHistoryOf(new Map(historyOf).set(workspace, next));
+    record(next);
     setArrived(spot);
     open(spot);
   }
 
+  /** Only for a way that can be gone. */
   function move(step: typeof back): void {
-    const next = step(leave(history, here()));
+    const next = step(history, here()) as History;
     arrive(next, { ...(next.spots[next.at] as Spot) });
   }
 
   return {
     /** The newest place that a jump, back or forward went to. */
     arrived,
-    canGoBack: left.at > 0,
-    canGoForward: left.at < left.spots.length - 1,
+    canGoBack: back(history, here()) !== undefined,
+    canGoForward: forward(history, here()) !== undefined,
     goBack: () => move(back),
     goForward: () => move(forward),
     visit: (spot: Spot) => arrive(visit(history, here(), spot), spot),
-    /** For a file that is left by other ways than these. */
-    leaveFile(): void {
-      setHistoryOf(new Map(historyOf).set(workspace, update(history, here())));
-    },
+    /** For a file that opens by other ways than these. */
+    comeTo: (spot: Spot) => record(visit(history, here(), spot)),
+    /** For a file that is left with nowhere to go. */
+    leaveFile: () => record(leave(history, here())),
     dropPlaces(isKept: (place: Place) => boolean): void {
       setHistoryOf(
         (held) =>

@@ -8,7 +8,6 @@ import {
   leave,
   noHistory,
   type Spot,
-  update,
   visit,
 } from "../ui/state/history.ts";
 
@@ -32,27 +31,74 @@ const jumps = (first: Spot, ...others: Spot[]): History =>
 
 const current = ({ spots, at }: History) => spots[at];
 
-test("back and forward go through the places of the jumps", () => {
-  const start = jumps(a, b, c);
-  expect(current(start)).toBe(c);
-  expect(current(back(start))).toBe(b);
-  expect(current(back(back(start)))).toBe(a);
-  expect(current(forward(back(back(start))))).toBe(b);
+/** The history after one step from where it is, with that place as it was. */
+const wentBack = (history: History) => back(history, current(history));
+const wentForward = (history: History) => forward(history, current(history));
+const historyAt = (spots: Spot[], position: number): History => ({
+  spots,
+  at: position,
 });
 
-test("back at the start and forward at the end change nothing", () => {
-  const end = jumps(a, b);
-  expect(forward(end)).toEqual(end);
-  const start = back(end);
-  expect(back(start)).toEqual(start);
-  expect(back(noHistory)).toEqual(noHistory);
-  expect(forward(noHistory)).toEqual(noHistory);
+test("back and forward go through the places the user came to", () => {
+  const start = jumps(a, b, c);
+  expect(current(start)).toBe(c);
+  expect(wentBack(start)).toEqual(historyAt([a, b, c], 1));
+  expect(wentBack(historyAt([a, b, c], 1))).toEqual(historyAt([a, b, c], 0));
+  expect(wentForward(historyAt([a, b, c], 0))).toEqual(historyAt([a, b, c], 1));
+});
+
+test("there is no way back at the start, nor forward at the end", () => {
+  expect(wentForward(jumps(a, b))).toBeUndefined();
+  expect(wentBack(historyAt([a, b], 0))).toBeUndefined();
+  for (const now of [undefined, a]) {
+    expect(back(noHistory, now)).toBeUndefined();
+    expect(forward(noHistory, now)).toBeUndefined();
+  }
+});
+
+test("with no file shown, back leads to the one left last", () => {
+  expect(back(jumps(a, b), undefined)).toEqual(historyAt([a, b], 1));
+  expect(forward(jumps(a, b), undefined)).toBeUndefined();
+  expect(back(historyAt([a, b], 0), undefined)).toEqual(historyAt([a, b], 0));
+  expect(forward(historyAt([a, b], 0), undefined)).toEqual(
+    historyAt([a, b], 1),
+  );
+});
+
+test("back and forward keep the place they leave as it is left", () => {
+  const left = spot("b.py", 70, 900);
+  expect(back(historyAt([a, b, c], 1), left)).toEqual(
+    historyAt([a, left, c], 0),
+  );
+  expect(forward(historyAt([a, b, c], 1), left)).toEqual(
+    historyAt([a, left, c], 2),
+  );
+});
+
+test("a file that was only shown is between the places around it", () => {
+  expect(back(historyAt([a, b, c], 1), d)).toEqual(historyAt([a, b, d, c], 1));
+  expect(forward(historyAt([a, b, c], 1), d)).toEqual(
+    historyAt([a, b, d, c], 3),
+  );
+});
+
+test("a file shown that is the next one forward is that step", () => {
+  const left = spot("c.py", 70, 900);
+  expect(leave(historyAt([a, b, c], 1), left)).toEqual(
+    historyAt([a, b, left], 2),
+  );
+  expect(back(historyAt([a, b, c], 1), left)).toEqual(
+    historyAt([a, b, left], 1),
+  );
+  expect(forward(historyAt([a, b, c], 1), left)).toBeUndefined();
+});
+
+test("files visited in turn are a step each time", () => {
+  expect(jumps(a, b, a, b)).toEqual(historyAt([a, b, a, b], 3));
 });
 
 test("a jump forgets what was forward", () => {
-  const { spots, at } = visit(back(back(jumps(a, b, c))), a, d);
-  expect(spots).toEqual([a, d]);
-  expect(at).toBe(1);
+  expect(visit(historyAt([a, b, c], 0), a, d)).toEqual(historyAt([a, d], 1));
 });
 
 test.each([
@@ -75,35 +121,24 @@ test("a jump from nowhere adds only where it goes", () => {
   expect(visit(jumps(a, b), undefined, c).spots).toEqual([a, b, c]);
 });
 
+test("coming again from nowhere to the place left last adds nothing", () => {
+  const history = historyAt([a, b], 0);
+  expect(visit(history, undefined, { ...a, scrollTop: 40 })).toBe(history);
+  const further = spot("a.py", 9);
+  expect(visit(history, undefined, further).spots).toEqual([a, further]);
+});
+
 test("a place is kept as it was left", () => {
   const left = spot("b.py", 70, 900);
   expect(leave(jumps(a, b), left).spots).toEqual([a, left]);
   expect(visit(jumps(a, b), left, c).spots).toEqual([a, left, c]);
 });
 
-test("a file opened without a jump is left between the places around it", () => {
-  const history = back(jumps(a, b, c));
-  const strayed = leave(history, d);
-  expect(strayed.spots).toEqual([a, b, d, c]);
-  expect(current(strayed)).toBe(d);
-  expect(current(back(strayed))).toBe(b);
-  expect(current(forward(strayed))).toBe(c);
+test("a file that was only shown is kept once it is left", () => {
+  const history = historyAt([a, b, c], 1);
+  expect(leave(history, d)).toEqual(historyAt([a, b, d, c], 2));
+  expect(leave(noHistory, d)).toEqual(historyAt([d], 0));
   expect(visit(history, d, a).spots).toEqual([a, b, d, a]);
-});
-
-test("a place is kept as it is left without back or forward", () => {
-  const history = back(jumps(a, b, c));
-  const left = spot("b.py", 70, 900);
-  expect(update(history, left)).toEqual({ spots: [a, left, c], at: 1 });
-});
-
-test.each([
-  ["another file", jumps(a, b), c],
-  ["the file of an older place", jumps(a, b), spot("a.py", 9)],
-  ["nothing", jumps(a, b), undefined],
-  ["a file before any jump", noHistory, a],
-])("leaving %s changes no place", (_, history, left) => {
-  expect(update(history, left)).toBe(history);
 });
 
 test("nothing is left while nothing is shown", () => {
@@ -117,52 +152,66 @@ test.each([
   [201, 200, 1],
 ])("of %i places, the last %i are kept", (count, kept, first) => {
   const all = Array.from({ length: count }, (_, line) => spot("a.py", line));
-  const { spots, at } = jumps(...(all as [Spot, ...Spot[]]));
-  expect(spots).toHaveLength(kept);
-  expect(spots[0]).toBe(all[first]);
-  expect(at).toBe(kept - 1);
+  const history = jumps(...(all as [Spot, ...Spot[]]));
+  expect(history).toEqual(historyAt(all.slice(first), kept - 1));
 });
 
-test("a place left between 200 others drops the oldest", () => {
-  const all = Array.from({ length: 200 }, (_, line) => spot("a.py", line));
-  const strayed = leave(back(jumps(...(all as [Spot, ...Spot[]]))), b);
-  expect(strayed.spots).toHaveLength(200);
-  expect(strayed.spots[0]).toBe(all[1]);
-  expect(current(strayed)).toBe(b);
-  expect(current(forward(strayed))).toBe(all[199]);
-});
+test.each([
+  [198, 199, 0],
+  [199, 200, 0],
+  [200, 200, 1],
+])(
+  "a file left between %i others makes %i places, and %i are dropped",
+  (count, kept, first) => {
+    const all = Array.from({ length: count }, (_, line) => spot("a.py", line));
+    const left = leave(historyAt(all, count - 2), b);
+    expect(left).toEqual(
+      historyAt([...all.slice(first, -1), b, ...all.slice(-1)], kept - 2),
+    );
+  },
+);
 
 test("places that aren't kept are passed over", () => {
-  const history = back(jumps(a, b, c));
+  const history = historyAt([a, b, c], 1);
   const without = (...paths: string[]) =>
     keepSpots(history, ({ path }) => !paths.includes(path));
   expect(without()).toEqual(history);
-  expect(current(without("a.py"))).toBe(b);
-  expect(current(without("b.py"))).toBe(a);
-  expect(without("a.py", "b.py")).toEqual({ spots: [c], at: 0 });
+  expect(without("a.py")).toEqual(historyAt([b, c], 0));
+  expect(without("b.py")).toEqual(historyAt([a, c], 0));
   expect(without("a.py", "b.py", "c.py")).toEqual(noHistory);
+});
+
+test("what was forward stays so when all before it is dropped", () => {
+  const history = keepSpots(
+    historyAt([a, b, c], 1),
+    ({ path }) => path === "c.py",
+  );
+  expect(back(history, undefined)).toBeUndefined();
+  expect(forward(history, undefined)).toEqual(historyAt([c], 0));
+  expect(back(history, d)).toBeUndefined();
+  expect(forward(history, d)).toEqual(historyAt([d, c], 1));
 });
 
 const anySpot = fc
   .record({ path: fc.constantFrom("a", "b", "c"), line: fc.nat(2) })
   .map(({ path, line }) => spot(path, line));
+const anyNow = fc.option(anySpot, { nil: undefined });
 type Step = (history: History) => History;
 const anyStep: fc.Arbitrary<Step> = fc.oneof(
-  fc.constantFrom<Step>(back, forward),
-  fc.tuple(fc.option(anySpot, { nil: undefined }), anySpot).map(
+  fc.tuple(fc.constantFrom(back, forward), anyNow).map(
+    ([go, now]): Step =>
+      (history) =>
+        go(history, now) ?? history,
+  ),
+  fc.tuple(anyNow, anySpot).map(
     ([from, to]): Step =>
       (history) =>
         visit(history, from, to),
   ),
-  anySpot.map(
+  anyNow.map(
     (now): Step =>
       (history) =>
         leave(history, now),
-  ),
-  fc.option(anySpot, { nil: undefined }).map(
-    (now): Step =>
-      (history) =>
-        update(history, now),
   ),
   fc.constantFrom("a", "b").map(
     (gone): Step =>
@@ -170,21 +219,34 @@ const anyStep: fc.Arbitrary<Step> = fc.oneof(
         keepSpots(history, ({ path }) => path !== gone),
   ),
 );
+const anyHistory = fc
+  .array(anyStep, { maxLength: 700, size: "max" })
+  .map((steps) => steps.reduce((held, step) => step(held), noHistory));
 
-test("whatever is done, the user is at one of the last 200 places", async () => {
+test("whatever is done, at most 200 places are kept, and the user is at one", async () => {
   await fc.assert(
-    fc.property(fc.array(anyStep, { maxLength: 700, size: "max" }), (steps) => {
-      let history = noHistory;
-      for (const step of steps) {
-        history = step(history);
-        const { spots, at } = history;
-        expect(spots.length).toBeLessThanOrEqual(200);
-        expect(at).toBeGreaterThanOrEqual(0);
-        expect(at).toBeLessThan(Math.max(spots.length, 1));
-        if (at > 0) expect(forward(back(history))).toEqual(history);
-        if (at < spots.length - 1) {
-          expect(back(forward(history))).toEqual(history);
-        }
+    fc.property(anyHistory, anySpot, (history, now) => {
+      expect(history.spots.length).toBeLessThanOrEqual(200);
+      expect(history.at).toBeGreaterThanOrEqual(-1);
+      expect(history.at).toBeLessThan(history.spots.length);
+      const left = leave(history, now);
+      expect(left.spots.length).toBeLessThanOrEqual(200);
+      expect(current(left)).toBe(now);
+    }),
+    { numRuns: 60 },
+  );
+});
+
+test("back and then forward is where the user was, and the other way", async () => {
+  await fc.assert(
+    fc.property(anyHistory, anySpot, (history, now) => {
+      const left = leave(history, now);
+      for (const [go, comeBack] of [
+        [wentBack, wentForward],
+        [wentForward, wentBack],
+      ] as const) {
+        const gone = go(left);
+        if (gone) expect(comeBack(gone)).toEqual(left);
       }
     }),
     { numRuns: 60 },
@@ -193,16 +255,16 @@ test("whatever is done, the user is at one of the last 200 places", async () => 
 
 test("after any jump the user is where it went, and nothing is forward", async () => {
   await fc.assert(
-    fc.property(fc.array(anyStep), anySpot, anySpot, (steps, from, to) => {
-      const before = steps.reduce((held, step) => step(held), noHistory);
+    fc.property(anyHistory, anySpot, anySpot, (before, from, to) => {
       const after = visit(before, from, to);
       if (after === before) {
         expect(from.place).toEqual(to.place);
         return;
       }
       expect(current(after)).toBe(to);
-      expect(current(back(after))).toBe(from);
-      expect(after.at).toBe(after.spots.length - 1);
+      expect(current(wentBack(after) as History)).toBe(from);
+      expect(wentForward(after)).toBeUndefined();
     }),
+    { numRuns: 60 },
   );
 });

@@ -14,56 +14,67 @@ export interface Spot {
   installedCopy?: Place | null | undefined;
 }
 
-/** The places that jumps left and went to, and which one the user is at. */
+/** The places that the user came to, and which one the user is at. */
 export interface History {
   spots: Spot[];
-  /** 0 while there are none. */
+  /** -1 before the first. */
   at: number;
 }
 
-export const noHistory: History = { spots: [], at: 0 };
+export const noHistory: History = { spots: [], at: -1 };
 
 const LONGEST = 200;
 
-/** Records a jump from one place to another, and forgets what was forward. */
+/**
+ * Records that the user came from one place, or from no file, to another, and
+ * forgets what was forward.
+ */
 export function visit(
   history: History,
   from: Spot | undefined,
   to: Spot,
 ): History {
-  if (from && isSamePlace(from.place, to.place)) return history;
+  const last = from ?? history.spots[history.at];
+  if (last && isSamePlace(last.place, to.place)) return history;
   const { spots, at } = leave(history, from);
   const reached = [...spots.slice(0, at + 1), to];
   return latest(reached, reached.length - 1);
 }
 
 /**
- * Keeps where the user is now, before back or forward leaves it. A file that no
- * jump led to goes between the places around it.
+ * Keeps where the user is now, before it is left. A file that the user didn't
+ * come to, but that showed once another was closed, goes between the places
+ * around it, unless it is the next one.
  */
 export function leave(history: History, now: Spot | undefined): History {
   if (!now) return history;
   const { spots, at } = history;
-  const current = spots[at];
-  if (!current) return { spots: [now], at: 0 };
-  if (isSameFile(current.place, now.place)) return update(history, now);
+  const held = [at, at + 1].find((index) => {
+    const spot = spots[index];
+    return spot && isSameFile(spot.place, now.place);
+  });
+  if (held !== undefined) return { spots: spots.with(held, now), at: held };
   return latest(spots.toSpliced(at + 1, 0, now), at + 1);
 }
 
-/** Keeps where the user is now, if it is the file of the current place. */
-export function update(history: History, now: Spot | undefined): History {
-  const { spots, at } = history;
-  const current = spots[at];
-  const isCurrent = current && now && isSameFile(current.place, now.place);
-  return isCurrent ? { spots: spots.with(at, now), at } : history;
+/** The history one place back, if there is one. From no file, the last left. */
+export function back(
+  history: History,
+  now: Spot | undefined,
+): History | undefined {
+  return step(leave(history, now), now ? -1 : 0);
 }
 
-export function back({ spots, at }: History): History {
-  return { spots, at: Math.max(at - 1, 0) };
+/** The history one place forward, if there is one. */
+export function forward(
+  history: History,
+  now: Spot | undefined,
+): History | undefined {
+  return step(leave(history, now), 1);
 }
 
-export function forward({ spots, at }: History): History {
-  return { spots, at: Math.min(at + 1, Math.max(spots.length - 1, 0)) };
+function step({ spots, at }: History, by: number): History | undefined {
+  return spots[at + by] && { spots, at: at + by };
 }
 
 /** Leaves out the places that aren't kept. */
@@ -72,8 +83,7 @@ export function keepSpots(
   isKept: (place: Place) => boolean,
 ): History {
   const kept = (some: Spot[]) => some.filter(({ place }) => isKept(place));
-  const before = kept(spots.slice(0, at + 1)).length;
-  return { spots: kept(spots), at: Math.max(before - 1, 0) };
+  return { spots: kept(spots), at: kept(spots.slice(0, at + 1)).length - 1 };
 }
 
 function latest(spots: Spot[], at: number): History {
