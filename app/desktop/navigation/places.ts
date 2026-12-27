@@ -1,6 +1,7 @@
 import { extname, relative } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, fileURLToPathBuffer } from "node:url";
 import { filePath, type Language, type Place } from "../../host/contract.ts";
+import { nameFrom } from "../../host/raw-name.ts";
 import { asFailure, Failure } from "../failure.ts";
 import { readSource } from "../files/read.ts";
 import { pythonLibraryFile } from "../libraries/python.ts";
@@ -86,6 +87,16 @@ export async function openedAt(
 export function filePathOf(uri: string): string | undefined {
   try {
     return filePath.safeParse(fileURLToPath(uri)).data;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The path of a file whose name isn't UTF-8, `undefined` for any other. */
+export function rawPathOf(uri: string): string | undefined {
+  try {
+    const path = nameFrom(fileURLToPathBuffer(uri));
+    return path.isWellFormed() ? undefined : path;
   } catch {
     return undefined;
   }

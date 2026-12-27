@@ -1060,6 +1060,28 @@ test("a file with usages that can't be read beside others says so", async () => 
   ]);
 });
 
+test("a file with usages whose name isn't UTF-8 is counted among those not listed", async () => {
+  const { shared, root } = fixture;
+  const { range } = location(client);
+  const at = (path: string) => ({ uri: `file://${path}`, range });
+  const { whole } = await openSearch({
+    shared: finding([
+      location(join(shared, "src/shared/report.py"), 2, 9),
+      at(`${shared}/bad-%E9.py`),
+      at(`${shared}/d%E9/bad.py`),
+      at(`${shared}/.venv/lib/python3.12/site-packages/bad-%E9.py`),
+      at(`${root}/elsewhere/bad-%E9.py`),
+      at(`${shared}/no-name-%00.py`),
+      { uri: "https://localhost/bad-%E9.py", range },
+    ]),
+  });
+  const { usages, failed } = await whole();
+  expect(usages).toEqual([inReport]);
+  expect(failed).toEqual([
+    `shared: The usages in ${shared}/bad-\\xE9.py can't be shown, since its name isn't UTF-8. Rename the file, then search again. (1 more file can't be read.)`,
+  ]);
+});
+
 test("a file with usages that can't be read is counted once, whatever number of declarations it has them of", async () => {
   const { shared } = fixture;
   const file = join(shared, "a.py");

@@ -7,6 +7,7 @@ import {
   type Result,
   type Usage,
 } from "../../host/contract.ts";
+import { shownName } from "../../host/raw-name.ts";
 import { asFailure, Failure } from "../failure.ts";
 import { IN_LIBRARIES } from "../libraries/python.ts";
 import { standing } from "../libraries/reading.ts";
@@ -36,6 +37,7 @@ import {
   type OpenedFile,
   placeAt,
   type Surroundings,
+  rawPathOf,
 } from "./places.ts";
 import { planUsages, type UsageQuestion } from "./plan-usages.ts";
 import type { Asking } from "./searching.ts";
@@ -389,7 +391,10 @@ export class RepositorySearch {
     | null
   > {
     const asNamed = filePathOf(uri);
-    if (asNamed === undefined) return null;
+    if (asNamed === undefined) {
+      this.#noteRaw(uri);
+      return null;
+    }
     const file = await standing(asNamed);
     const holder = closestRepository(file, this.#plan.around);
     if (!holder || IN_LIBRARIES.test(asNamed) || IN_LIBRARIES.test(file)) {
@@ -401,6 +406,17 @@ export class RepositorySearch {
       file,
       asNamed,
     };
+  }
+
+  #noteRaw(uri: string): void {
+    const path = rawPathOf(uri);
+    if (path === undefined || IN_LIBRARIES.test(path)) return;
+    if (!closestRepository(path, this.#plan.around)) return;
+    const failure = new Failure({
+      category: "unavailable",
+      message: `The usages in ${shownName(path)} can't be shown, since its name isn't UTF-8. Rename the file, then search again.`,
+    });
+    this.#unread.set(uri, failure);
   }
 
   /** A server can name a file that is gone, from before it was told. */
