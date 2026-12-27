@@ -73,8 +73,8 @@ function hasInitials(title: string, asked: string): boolean {
 }
 
 function itemOf(command: Command) {
-  const { id, title, keys } = command;
-  const shortcut = keys !== null && shortcutText(keys);
+  const { id, title } = command;
+  const shortcut = shortcutText(command);
   return {
     key: id,
     value: command,

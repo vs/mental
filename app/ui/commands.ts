@@ -16,6 +16,8 @@ export interface Command {
   title: string;
   /** As Electron writes them: `CmdOrCtrl` is Cmd on macOS and Ctrl elsewhere. */
   keys: string | null;
+  /** Another shortcut on macOS, for `keys` that some keyboard layouts lack. */
+  macKeys?: string | undefined;
   isEnabled: boolean;
   run(): void;
 }
@@ -187,6 +189,7 @@ function historyCommands(history: MainState["history"]): Command[] {
       id: "history.back",
       title: "Back",
       keys: "Ctrl+-",
+      macKeys: "Ctrl+CmdOrCtrl+Left",
       isEnabled: history.canGoBack,
       run: history.goBack,
     },
@@ -194,6 +197,7 @@ function historyCommands(history: MainState["history"]): Command[] {
       id: "history.forward",
       title: "Forward",
       keys: "Ctrl+Shift+-",
+      macKeys: "Ctrl+CmdOrCtrl+Right",
       isEnabled: history.canGoForward,
       run: history.goForward,
     },

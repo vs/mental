@@ -7,7 +7,7 @@ export function SidebarToggle(props: {
   buttonRef: Ref<HTMLButtonElement>;
   shown: boolean;
 }) {
-  const { title, keys, run } = useCommand("sidebar.toggle");
+  const { title, keys, macKeys, run } = useCommand("sidebar.toggle");
   return (
     <button
       ref={props.buttonRef}
@@ -15,7 +15,7 @@ export function SidebarToggle(props: {
       className="icon-button"
       aria-label="Sidebar"
       aria-expanded={props.shown}
-      title={`${title} (${shortcutText(keys as string)})`}
+      title={`${title} (${shortcutText({ keys, macKeys })})`}
       onClick={run}
     >
       <PanelLeft size={18} />

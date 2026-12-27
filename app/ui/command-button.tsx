@@ -47,13 +47,13 @@ export function CommandButton(
   },
 ) {
   const { id, label, ...button } = props;
-  const { title, keys, isEnabled, run } = useCommand(id);
+  const { title, keys, macKeys, isEnabled, run } = useCommand(id);
   return (
     <IconButton
       label={label ?? title}
       disabled={!isEnabled}
       onClick={run}
-      {...(keys !== null && { shortcut: shortcutText(keys) })}
+      shortcut={shortcutText({ keys, macKeys })}
       {...button}
     />
   );

@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent } from "react";
 import type { Host, PageName } from "../host/contract.ts";
 import { brokenOff } from "./answers.ts";
 import { type Command, PICKERS } from "./commands.ts";
-import { isPressed } from "./shortcuts.ts";
+import { isPressed, shortcutsOf } from "./shortcuts.ts";
 
 const PICKER_COMMANDS: string[] = Object.values(PICKERS);
 
@@ -17,8 +17,8 @@ export function useCommands(
     if (command?.isEnabled && isReachable(id)) command.run();
   });
   const press = useEffectEvent((event: KeyboardEvent) => {
-    const pressed = commands.find(
-      ({ keys }) => keys !== null && isPressed(keys, event),
+    const pressed = commands.find((command) =>
+      shortcutsOf(command).some((keys) => isPressed(keys, event)),
     );
     if (!pressed) return;
     event.preventDefault();
@@ -40,11 +40,11 @@ export function useCommands(
   );
 
   const offered = JSON.stringify(
-    commands.map(({ id, title, keys, isEnabled }) => ({
-      id,
-      title,
-      keys,
-      isEnabled,
+    commands.map((command) => ({
+      id: command.id,
+      title: command.title,
+      keys: shortcutsOf(command)[0] ?? null,
+      isEnabled: command.isEnabled,
     })),
   );
   useEffect(() => {

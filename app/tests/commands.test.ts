@@ -133,7 +133,9 @@ function manageWindow(changes: Partial<ManageState> = {}) {
 const windows = { main: mainWindow, manage: manageWindow };
 
 const keysOf = (commands: Command[]) =>
-  commands.flatMap(({ keys }) => keys ?? []);
+  commands.flatMap(({ keys, macKeys }) =>
+    [keys, macKeys].flatMap((each) => each ?? []),
+  );
 const disabled = (commands: Command[]) =>
   commands.flatMap(({ title, isEnabled }) => (isEnabled ? [] : [title]));
 
@@ -168,6 +170,11 @@ const TAKEN = [
   "CmdOrCtrl+Alt+G",
   "F3",
   "Shift+F3",
+  ...["Left", "Right"].flatMap((arrow) =>
+    ["Ctrl", "Ctrl+Shift", "CmdOrCtrl", "CmdOrCtrl+Shift"].map(
+      (held) => `${held}+${arrow}`,
+    ),
+  ),
 ];
 
 test("no command takes a shortcut of macOS or of the source", () => {
@@ -176,6 +183,7 @@ test("no command takes a shortcut of macOS or of the source", () => {
   );
   expect(keys.filter((each) => TAKEN.includes(each))).toEqual([]);
   expect(keys).toContain("CmdOrCtrl+Shift+P");
+  expect(keys).toContain("Ctrl+CmdOrCtrl+Left");
 });
 
 test("each command of the main window does what its title says", () => {

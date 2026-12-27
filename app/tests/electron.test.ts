@@ -96,7 +96,9 @@ test("a menu item runs its command, and shares no shortcut", async () => {
       .sort()
       .join("+"),
   );
-  expect(onMac).toContain("-+Ctrl");
+  expect(onMac).toContain(
+    process.platform === "darwin" ? "Cmd+Ctrl+Left" : "-+Ctrl",
+  );
   expect(onMac).toContain("A+Cmd");
   expect(onMac).toEqual([...new Set(onMac)]);
 });

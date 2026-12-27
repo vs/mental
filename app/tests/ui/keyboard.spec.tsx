@@ -130,7 +130,7 @@ const WITH_SHORTCUTS = expect.arrayContaining([
   expect.stringMatching(/^Search files(⌘|Ctrl\+)P$/),
   "Go to declarationF12",
   expect.stringMatching(/^Find usages(⇧|Shift\+)F12$/),
-  expect.stringMatching(/^Forward(⌃⇧|Ctrl\+Shift\+)-$/),
+  expect.stringMatching(/^Forward(⌃⌘→ or ⌃⇧|Ctrl\+Shift\+)-$/),
   "Build the model of shared",
   "Switch to workspace Tools",
   "Manage workspaces…",
@@ -338,7 +338,7 @@ test("a held key runs its command once", async () => {
   await expect.poll(() => askedOf(host, "usages.find")).toHaveLength(1);
 });
 
-test("Back works with no tab open, and the source takes the focus", async () => {
+async function jumpFromAToB(answers: Partial<LiveAnswers> = {}) {
   await showFiles(TWO, {
     "navigation.declaration": () => ({
       ok: true,
@@ -351,11 +351,16 @@ test("Back works with no tab open, and the source takes the focus", async () => 
         },
       ],
     }),
+    ...answers,
   });
   await row("a.py").click();
   await expect.element(source("a.py")).toBeVisible();
   await press("{F12}");
   await expect.element(source("b.py")).toHaveFocus();
+}
+
+test("Back works with no tab open, and the source takes the focus", async () => {
+  await jumpFromAToB();
   shownTab.element().focus();
   await press("{Delete}");
   await expect.element(panel).not.toBeInTheDocument();
@@ -364,6 +369,11 @@ test("Back works with no tab open, and the source takes the focus", async () => 
   await press(FORWARD);
   await expect.element(source("b.py")).toHaveFocus();
 });
+
+function runOn(platform: string): void {
+  vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+  onTestFinished(() => void vi.restoreAllMocks());
+}
 
 /** A key as each layout reports it: by the letter it prints. */
 function pressAs(init: KeyboardEventInit): boolean {
@@ -389,8 +399,7 @@ test.each([
 ])(
   "a shortcut is the letter printed on the key: %s",
   async (_name, key, works) => {
-    vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
-    onTestFinished(() => void vi.restoreAllMocks());
+    runOn("MacIntel");
     await showFiles(TWO);
     expect(pressAs({ ...key, metaKey: true })).toBe(works);
     const files = page.getByRole("dialog", { name: "Search files" });
@@ -398,6 +407,71 @@ test.each([
     else await expect.element(files).not.toBeInTheDocument();
   },
 );
+
+const ARROWS = {
+  back: { key: "ArrowLeft", code: "ArrowLeft", keyCode: 37, metaKey: true },
+  forward: {
+    key: "ArrowRight",
+    code: "ArrowRight",
+    keyCode: 39,
+    metaKey: true,
+  },
+};
+
+/** The key that prints a minus stands elsewhere on each layout. */
+const minusAt = (code: string) => ({
+  back: { key: "-", code, keyCode: 189 },
+  forward: { key: "_", code, keyCode: 189, shiftKey: true },
+});
+
+test.each([
+  ["every layout, by the arrows", ARROWS],
+  ["U.S. and Russian, by the minus", minusAt("Minus")],
+  ["French, by the minus", minusAt("Equal")],
+  ["German, by the minus", minusAt("Slash")],
+])("Back and Forward have keys on %s", async (_name, { back, forward }) => {
+  runOn("MacIntel");
+  await jumpFromAToB();
+  expect(pressAs({ ...back, ctrlKey: true })).toBe(true);
+  await expect.element(source("a.py")).toHaveFocus();
+  expect(pressAs({ ...forward, ctrlKey: true })).toBe(true);
+  await expect.element(source("b.py")).toHaveFocus();
+});
+
+test.each([
+  ["MacIntel", "⌃⌘← or ⌃-", "Ctrl+CmdOrCtrl+Left"],
+  ["Linux x86_64", "Ctrl+-", "Ctrl+-"],
+])(
+  "on %s, Back is told of with the keys it has there",
+  async (platform, told, inMenu) => {
+    runOn(platform);
+    const menus: Params<"menu.show">[] = [];
+    await jumpFromAToB({
+      "menu.show": (menu) => {
+        menus.push(menu);
+        return { ok: true, value: undefined };
+      },
+    });
+    await expect
+      .element(button("Back"))
+      .toHaveAttribute("title", `Back (${told})`);
+    const back = menus.at(-1)?.commands.find(({ title }) => title === "Back");
+    expect(back?.keys).toBe(inMenu);
+    pressAs({ key: "p", keyCode: 80, ctrlKey: true, shiftKey: true });
+    pressAs({ key: "p", keyCode: 80, metaKey: true, shiftKey: true });
+    await expect.element(option(`Back, ${told}`)).toBeVisible();
+  },
+);
+
+test("the arrows with Control stay the system's where there is no Command key", async () => {
+  runOn("Linux x86_64");
+  await jumpFromAToB();
+  expect(pressAs({ ...ARROWS.back, ctrlKey: true })).toBe(false);
+  expect(pressAs({ ...ARROWS.back, ctrlKey: true, metaKey: false })).toBe(
+    false,
+  );
+  await expect.element(source("b.py")).toHaveFocus();
+});
 
 test("the page tells the menu its commands, and runs what it is told", async () => {
   const told: Params<"menu.show">[] = [];
