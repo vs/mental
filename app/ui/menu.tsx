@@ -55,6 +55,11 @@ export function MenuAt(
   );
 }
 
+export const isMenu = (element: Element) => element.matches("[role=menu]");
+
+export const isMenuOpen = () =>
+  document.querySelector("[role=menu]:popover-open") !== null;
+
 function open(
   { current: menu }: RefObject<HTMLElement | null>,
   { current: anchor }: RefObject<HTMLElement | null>,

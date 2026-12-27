@@ -164,6 +164,83 @@ test.each<[string, (at: number) => Promise<unknown>]>([
   await expect.element(tip).not.toBeInTheDocument();
 });
 
+const several: Reply<Found[]> = {
+  ok: true,
+  value: [30, 31].map((at) => ({
+    place: { repository: shared.id, path: "a.py", line: at, column: 0 },
+    installedCopy: null,
+    problem: null,
+  })),
+};
+const menu = page.getByRole("menu");
+
+test.each<[string, () => Promise<unknown>]>([
+  [
+    "a name's menu",
+    () =>
+      line(5).click({
+        button: "right",
+        position: { x: 20, y: 10 },
+        scroll: "none",
+      }),
+  ],
+  [
+    "a list of declarations",
+    () => putCursor(5).then(() => userEvent.keyboard("{F12}")),
+  ],
+])("a hover beside %s asks nothing until it is closed", async (_, open) => {
+  const { host } = await showNames(
+    { 20: signature("line_20: int") },
+    {},
+    { "navigation.declaration": () => several },
+  );
+  await open();
+  await expect.element(menu).toBeVisible();
+  await rest(20);
+  await pause(PAST_REST_MS);
+  expect(hovers(host)).toEqual([]);
+  await userEvent.keyboard("{Escape}");
+  await expect.element(menu).not.toBeInTheDocument();
+  await rest(20, 25);
+  await expect.element(tip).toHaveTextContent("line_20: int");
+});
+
+test("a list of declarations that comes late takes the place of a hover", async () => {
+  const jump = Promise.withResolvers<Reply<Found[]>>();
+  const { host } = await showNames(
+    { 7: signature("line_7: int") },
+    {},
+    { "navigation.declaration": () => jump.promise },
+  );
+  await putCursor(5);
+  await userEvent.keyboard("{F12}");
+  await rest(7);
+  await expect.element(tip).toHaveTextContent("line_7: int");
+  jump.resolve(several);
+  await expect.element(menu).toBeVisible();
+  await expect.element(tip).not.toBeInTheDocument();
+  expect(hovers(host)).toHaveLength(1);
+});
+
+test("an answer that a menu overtakes doesn't show", async () => {
+  const jump = Promise.withResolvers<Reply<Found[]>>();
+  const later = held();
+  const { host } = await showNames(
+    { 20: later.answer },
+    {},
+    { "navigation.declaration": () => jump.promise },
+  );
+  await putCursor(5);
+  await userEvent.keyboard("{F12}");
+  await rest(20);
+  await expect.poll(() => hovers(host)).toHaveLength(1);
+  jump.resolve(several);
+  await expect.element(menu).toBeVisible();
+  later.give("line_20: int");
+  await pause(200);
+  await expect.element(tip).not.toBeInTheDocument();
+});
+
 test("an old answer doesn't show at a new place", async () => {
   const later = held();
   const { host } = await showNames({

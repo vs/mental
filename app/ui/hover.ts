@@ -13,6 +13,7 @@ import {
 import type { Reply } from "../host/contract.ts";
 import { MODIFIERS } from "./last-input.ts";
 import { measureNow } from "./measure-now.ts";
+import { isMenu, isMenuOpen } from "./menu.tsx";
 import { type Name, nameAt } from "./names.ts";
 
 const HOVER_MS = 300;
@@ -114,7 +115,10 @@ function signatureUnder(
   return hoverTooltip(
     async ({ state }, position, side) => {
       const isQuiet =
-        pointer.isOver || state.field(askedByKey) || !actions().isServerReady();
+        pointer.isOver ||
+        isMenuOpen() ||
+        state.field(askedByKey) ||
+        !actions().isServerReady();
       const name = isQuiet ? undefined : nameAt(state, position, side);
       pointer.awaited = name;
       if (!name) return null;
@@ -210,6 +214,13 @@ function endings(
     "mousedown",
     ({ target }) => {
       if (!isInTooltip(view, target as Node)) putAway(view);
+    },
+    everywhere,
+  );
+  document.addEventListener(
+    "beforetoggle",
+    ({ target, newState }) => {
+      if (newState === "open" && isMenu(target as Element)) putAway(view);
     },
     everywhere,
   );
