@@ -7,7 +7,9 @@ import {
   Menu,
   session,
 } from "electron";
+import { join } from "node:path";
 import { Failure } from "./failure.ts";
+import { removeLeftovers } from "./files/atomic.ts";
 import { endFollowing, reportAllAsChanged } from "./files/follow.ts";
 import { desktopHandlers } from "./handlers.ts";
 import { endPrograms } from "./programs.ts";
@@ -16,6 +18,7 @@ import { startShell } from "./shell.ts";
 import { AppWindows } from "./windows.ts";
 import { WorkspaceStore } from "./workspaces.ts";
 
+const dataFolder = app.getPath("userData");
 const windows = new AppWindows({
   app,
   BaseWindow,
@@ -24,7 +27,7 @@ const windows = new AppWindows({
   dialog,
 });
 const { handlers, showFirst, stop } = desktopHandlers(
-  new WorkspaceStore(app.getPath("userData")),
+  new WorkspaceStore(dataFolder),
   windows,
 );
 
@@ -42,8 +45,21 @@ const askWhenStuck: AskWhenStuck = (paths, signal) =>
   windows.askAboutSave(paths, signal);
 quitWithoutDisk(app, stopWork, askWhenStuck);
 
+/** Called once no other copy of the app writes in the data folder. */
+const openAsLeft = async () => {
+  void clearUp();
+  await showFirst();
+};
+
+/** One by one: each read that a dead disk holds has a thread of Node's. */
+async function clearUp(): Promise<void> {
+  for (const folder of ["", "workspaces", "builds"]) {
+    await removeLeftovers(join(dataFolder, folder));
+  }
+}
+
 // Electron gets ready only once this file has run, so nothing awaits here.
-startShell({ app, ipcMain, session }, windows, handlers, showFirst).catch(
+startShell({ app, ipcMain, session }, windows, handlers, openAsLeft).catch(
   async (error: unknown) => {
     const reason =
       error instanceof Failure

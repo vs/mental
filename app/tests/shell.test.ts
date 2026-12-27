@@ -960,11 +960,19 @@ test("the preload script exposes request and on, and nothing else", async () => 
 });
 
 async function runMain(started: Promise<void>) {
+  return (await runMainToShow(started)).given;
+}
+
+async function runMainToShow(started = Promise.resolve()) {
   const startShell = vi.fn((..._given: unknown[]) => started);
   vi.doMock("electron", () => electron.parts);
   vi.doMock("../desktop/shell.ts", () => ({ startShell }));
   await import("../desktop/main.ts");
-  return startShell.mock.calls[0]?.[2] as Handlers;
+  const [, , given, showFirst] = startShell.mock.calls[0] ?? [];
+  return {
+    given: given as Handlers,
+    showFirst: showFirst as () => Promise<void>,
+  };
 }
 
 /** Adds a folder to a new workspace, each time, from Manage Workspaces. */
@@ -1110,3 +1118,23 @@ async function expectBox(shown: string) {
   );
   expect(electron.parts.app.exit).toHaveBeenCalledWith(1);
 }
+
+test("the start clears up what killed writes left, once no other copy runs", async () => {
+  const id = "6f0f2f0e-55a5-4c0e-9a55-0f7e35a1c001";
+  const left = ["", "workspaces", "builds"].map((folder) =>
+    join(root, folder, `a.json.${id}.tmp`),
+  );
+  await mkdir(join(root, "workspaces"));
+  await mkdir(join(root, "builds"));
+  for (const path of left) await writeFile(path, "");
+  const { showFirst } = await runMainToShow();
+  const isThere = (path: string) =>
+    readFile(path).then(
+      () => true,
+      () => false,
+    );
+  const areThere = () => Promise.all(left.map(isThere));
+  expect(await areThere(), "before the lock").toEqual([true, true, true]);
+  await showFirst();
+  await expect.poll(areThere, SYSTEM_WAIT).toEqual([false, false, false]);
+});
