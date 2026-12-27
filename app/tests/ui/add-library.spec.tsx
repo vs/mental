@@ -178,6 +178,15 @@ test("a refused folder says why, and the libraries are listed again", async () =
   await expect.poll(listings).toBe(3);
 });
 
+async function leadsNowhereOnceAdded(tellAdded: () => void) {
+  tellAdded();
+  await expect.element(entries).not.toBeInTheDocument();
+  await expect.element(section).toHaveFocus();
+  await expect
+    .element(button("report"))
+    .toHaveAttribute("aria-expanded", "false");
+}
+
 test("a folder that was refused and is added elsewhere leads nowhere", async () => {
   const { listings, tellAdded } = await showLibraries([report], {
     "workspace.addLibrary": () => ({ ok: false, error: refused }),
@@ -185,12 +194,7 @@ test("a folder that was refused and is added elsewhere leads nowhere", async () 
   await add.click();
   await expect.poll(listings).toBe(2);
   await expect.element(add).toHaveFocus();
-  tellAdded();
-  await expect.element(entries).not.toBeInTheDocument();
-  await expect.element(section).toHaveFocus();
-  await expect
-    .element(button("report"))
-    .toHaveAttribute("aria-expanded", "false");
+  await leadsNowhereOnceAdded(tellAdded);
 });
 
 test("a double click adds one folder, though the next one takes its place", async () => {
@@ -227,7 +231,8 @@ test("a second press while the first is under way asks nothing", async () => {
       return { ok: false, error: refused };
     },
   });
-  await add.dblClick();
+  await add.click();
+  await userEvent.keyboard("{Enter}");
   answer.resolve();
   await expect.element(page.getByText(refused.message)).toBeVisible();
   expect(asked).toHaveLength(1);
@@ -237,12 +242,7 @@ test("a folder that another window adds takes the focus nowhere far", async () =
   const { tellAdded } = await showLibraries([report]);
   await userEvent.keyboard("{Tab}");
   await expect.element(add).toHaveFocus();
-  tellAdded();
-  await expect.element(entries).not.toBeInTheDocument();
-  await expect.element(section).toHaveFocus();
-  await expect
-    .element(button("report"))
-    .toHaveAttribute("aria-expanded", "false");
+  await leadsNowhereOnceAdded(tellAdded);
 });
 
 test("the focus stays where the user took it meanwhile", async () => {
