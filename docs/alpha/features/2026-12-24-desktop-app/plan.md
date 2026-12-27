@@ -304,7 +304,7 @@ Built after Task 17 (app-look) and before Task 7 (repository-links).
 
 ## Rework 1
 
-From the user's answers of 2026-12-27 to Q188 (watches in a process of their own) and Q36 (the app starts where it was left). Later answers of that day are built by R5 (Q143, a menu on a name) R6 (Q186 and Q187, licenses and paths in the package), R7 (Q17 and Q189, adding folders), R8 (Q94, short paths), R9 (Q157, builds without a time limit), R10 (Q100, Q101, Q130, Q132 and Q195, connections by path only), R11 (Q24, names that aren't UTF-8), R12 (Q112, a stuck save), R13 (Q56, members only), R14 (Q191, problems that stay closed), R15 (Q54, large environments), R16 (Q71, tokens), R17 (Q98, links to click), R18 (Q190, short names), R19 (Q176, initials), R20 (Q137, every file in the history), R21 (Q170, a late Cancel), R22 (Q93, used names), R23 (Q50, adding a library's folder) and R24 (Q180, keys on every layout); Q124 changed only the design language. They are built in the order R1, R7, R8, R9, R21, R22, R13, R14, R19, R24, R10, R11, R15, R16, R17, R18, R23, R20, R5, R6, R12, R2, R3, R4, so that later code uses the new words and R2 finds the quit path finished. Task R1 stands alone; R3 uses R2's file format and quit path, and R4 fills in the rest of R3's state. The Global constraints hold. No new dependency.
+From the user's answers of 2026-12-27 to Q188 (watches in a process of their own) and Q36 (the app starts where it was left). Later answers of that day are built by R5 (Q143, a menu on a name) R6 (Q186 and Q187, licenses and paths in the package), R7 (Q17 and Q189, adding folders), R8 (Q94, short paths), R9 (Q157, builds without a time limit), R10 (Q100, Q101, Q130, Q132 and Q195, connections by path only), R11 (Q24, names that aren't UTF-8), R12 (Q112, a stuck save), R13 (Q56, members only), R14 (Q191, problems that stay closed), R15 (Q54, large environments), R16 (Q71, tokens), R17 (Q98, links to click), R18 (Q190, short names), R19 (Q176, initials), R20 (Q137, every file in the history), R21 (Q170, a late Cancel), R22 (Q93, used names), R23 (Q50, adding a library's folder) and R24 (Q180, keys on every layout); Q124 changed only the design language. Three requests of that day are built by R25 (Q196, quiet focus), R26 (Q197, names as links) and R27 to R29 (Q198 and Q199, Markdown). They are built in the order R1, R7, R25, R8, R9, R21, R22, R13, R14, R19, R24, R10, R11, R15, R16, R17, R18, R23, R20, R5, R26, R12, R2, R3, R4, R27, R28, R29, R6, so that later code uses the new words and R2 finds the quit path finished. Task R1 stands alone; R3 uses R2's file format and quit path, and R4 fills in the rest of R3's state. The Global constraints hold. No new dependency but the three of R27, which the user approved on 2026-12-27.
 
 ## Task R1 (watch-process): Follow folders in a process of their own
 
@@ -586,3 +586,59 @@ From the user's answers of 2026-12-27 to Q188 (watches in a process of their own
   1. Read the key events that macOS gives on U.S., French, German and Russian layouts for the pairs in question, from the system's own layout data. Choose a pair that exists on all of them and that neither macOS nor the source view uses. Record the table.
   2. Write tests with those events in `app/tests/ui/keyboard.spec.tsx`: Back and Forward by the new pair on each layout, and by the old one where it works today. Run them. Expected: fail for the new pair.
   3. Build it, and tell of it wherever shortcuts show. Run the suite. Expected: passes. Commit by the commit skill.
+
+## Task R25 (quiet-focus): Show the focus quietly
+
+`feat(app): Show the focus quietly`
+
+- Files: change `app/ui/theme.css`, `app/ui/source.tsx`, `app/ui/lost-focus.ts`, `docs/alpha/design-language.md`, `.claude/alpha/project.json`, `CHANGELOG.md`; test `app/tests/ui/focus.spec.tsx`, `app/tests/ui/look.spec.tsx`.
+- Interfaces: produces the color `--focus` and the one rule for rings that every later control uses.
+- Steps:
+  1. List every element of both windows that can have the focus, how it shows now by mouse and by keyboard, and what moves the focus by itself. Record the table.
+  2. Write `F24 shows the focus quietly` in `app/tests/ui/focus.spec.tsx`, in light and dark, with the contrast computed from the colors as drawn. Run it. Expected: fails at the source, the fields and the color.
+  3. Build it: one rule in `theme.css`, the frame around the source gone, the neutral color in both themes.
+  4. Write the rule and the color into the design language through its source. Run the suite. Expected: passes. Commit by the commit skill.
+
+## Task R26 (name-links): Show names as links while Command is held
+
+`feat(app): Show a name as a link while Command is held`
+
+- Files: create `app/ui/name-links.ts`, `app/tests/ui/name-links.spec.tsx`; change `app/ui/source.tsx`, `app/ui/names.ts`, `app/ui/jumps.ts`, `app/ui/theme.css`, `CHANGELOG.md`; test `app/tests/ui/usages.spec.tsx`.
+- Interfaces: consumes the jump of Task R10 (path-links), the usages and the menu of Task R5 (name-menu); produces the declaration already found for a name, which the click uses.
+- Steps:
+  1. Write `F25 shows names as links` in `app/tests/ui/name-links.spec.tsx`, and tests for: Command pressed or released while the pointer rests, the window losing the focus, a scroll, a change of the text, an answer that comes late, the pointer passing over many names, a failure, several declarations, a library's file. Run them. Expected: fail.
+  2. Build it. A name is asked for once while the pointer stays on it, and a new one cancels the last request.
+  3. Let a Command-click on a declaration list its usages. Change the tests that expect otherwise.
+  4. Run the suite. Expected: passes. Commit by the commit skill.
+
+## Task R27 (markdown-page): Show Markdown as a page
+
+`feat(app): Show Markdown files as formatted pages`
+
+- Files: create `app/ui/markdown.tsx`, `app/ui/state/markdown.ts`, `app/tests/markdown.test.ts`, `app/tests/ui/markdown.spec.tsx`; change `app/package.json`, `app/pnpm-lock.yaml`, `docs/alpha/dependencies.md`, `app/ui/source-tabs.tsx`, `app/ui/state/tabs.ts`, `app/ui/theme.css`, `docs/alpha/design-language.md`, `CHANGELOG.md`.
+- Interfaces: consumes the tab's content; produces the view that Task R28 (markdown-source) and Task R29 (markdown-links) extend, and one place where a tab chooses its view.
+- Steps:
+  1. Add `mdast-util-from-markdown`, `mdast-util-gfm` and `micromark-extension-gfm` at pinned versions, with what they bring in, their licenses and the reason in `docs/alpha/dependencies.md`. Measure the page's size and start before and after.
+  2. Write tests: one for each kind of block and inline, HTML shown as text, front matter, callouts, footnotes, tables wider than the page; a property-based test that any text gives a page without an error, whose text is all from the file, in a bounded time and depth; the limit of 2 MB at, below and above. Run them. Expected: fail, since the file opens as source.
+  3. Draw the parsed structure with React elements, code with the highlighter that the app has. Add the measures to the design language.
+  4. Check light and dark, the keyboard, and headings and tables for a screen reader. Run the suite. Expected: passes. Commit by the commit skill.
+
+## Task R28 (markdown-source): Switch between a page and its source
+
+`feat(app): Switch between a page and its source`
+
+- Files: change `app/ui/markdown.tsx`, `app/ui/commands.ts`, `app/ui/state/tabs.ts`, `app/ui/state/history.ts`, `app/ui/view-state.ts`, `app/host/contract.ts`, `CHANGELOG.md`; test `app/tests/ui/markdown.spec.tsx`, `app/tests/ui/restore.spec.tsx`, `app/tests/view-state.test.ts`.
+- Interfaces: consumes `viewState` of Task R3 (tabs-restore) and Task R4 (sidebar-restore); a tab's state gains its view.
+- Steps:
+  1. Write tests: Command-E and the button switch and keep the place, by the line at the top; the choice belongs to the tab, survives a restart, and an older state file still opens; Back and Forward return to the view and place that were left; a jump or a search result with a line in the file shows that line; search in the page, copying and a change on disk work in both. Run them. Expected: fail.
+  2. Build it. Run the suite. Expected: passes. Commit by the commit skill.
+
+## Task R29 (markdown-links): Follow links and show images in Markdown
+
+`feat(app): Follow links and show images in Markdown`
+
+- Files: change `app/host/contract.ts`, `app/desktop/handlers.ts`, `app/desktop/access.ts`, `app/desktop/files/read.ts`, `app/desktop/windows.ts`, `app/ui/markdown.tsx`, `app/ui/state/markdown.ts`, `CHANGELOG.md`; test `app/tests/contract.test.ts`, `app/tests/files.test.ts`, `app/tests/electron.test.ts`, `app/tests/ui/markdown.spec.tsx`.
+- Interfaces: produces a request that reads an image of a repository and one that opens an `https:` address in the browser.
+- Steps:
+  1. Write `F26 shows Markdown` in `app/tests/ui/markdown.spec.tsx` and tests for hostile input: `javascript:`, `file:`, `data:`, `http:` and custom schemes, in any case and with control characters; a path that leads out of the repository, by `..`, a symbolic link or an encoded slash; an image too large, of another type than its name says, or an SVG with a script; an address with a user's name in it. The desktop part checks each by itself. Run them. Expected: fail.
+  2. Build it. The page's rules for what it may load are widened by no more than images that the app itself hands over. Run the suite. Expected: passes. Commit by the commit skill.

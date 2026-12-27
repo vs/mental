@@ -135,3 +135,29 @@ Electron stops drawing when its window is fully covered, but a window that was n
 ## Views from other people
 
 VS Code runs extension views in [isolated web views that exchange messages with the editor](https://code.visualstudio.com/api/extension-guides/webview). The same shape works in a desktop app and on a web page. This is the precedent for the later view interface.
+
+## Focus, names as links and Markdown
+
+Date: 2026-12-27. "The reference" is a desktop app whose calm look was the model here. Its logic and measures were read, and no code or stylesheet was taken over.
+
+### Focus in the reference
+
+- No element shows an outline for the focus. A ring is added back only for single controls, such as buttons, checkboxes and a row of settings, and only for the keyboard.
+- The ring is a neutral gray, one step stronger than a normal border, 2 to 3 px wide, never the accent color. A text field gets a neutral border.
+- The editor and the panes have no frame. The cursor shows the focus there, and the active pane's title is in the normal text color while others are muted.
+- A hovered or active row has a faint neutral fill, about 7% of the text color. A button whose menu is open keeps its fill, and a menu closed after a mouse click shows no ring.
+- Its gray has too little contrast for people who depend on the ring. The app takes a stronger one, at least 3:1.
+
+### Names as links in Visual Studio Code 1.151.1
+
+- The link shows when the pointer moves with Command held, and when Command is pressed while the pointer rests on a name.
+- The declaration is asked for first, once for a name while the pointer stays on it; the next name cancels the request. Without an answer nothing changes. An answer after a change of the text, cursor or scroll position is dropped.
+- The name is underlined, in the color of links, and the pointer is a hand. It ends with Command, with the pointer leaving, with the window's focus, and after the click.
+- A click on the declaration itself lists its usages.
+
+### Markdown in the reference
+
+- Text 16 px with line height 1.5, in a centered column of at most 700 px with margins of 32 px; 1 rem between paragraphs, 2.5 times that above headings.
+- Headings at 1.618, 1.462, 1.318, 1.188, 1.076 and 1 em, weight 700 for the first and 600 below.
+- Quotes have a bar of 2 px at the left and no fill. Code has a faint fill and slightly smaller text, and long lines wrap. Tables have neutral borders of 1 px and a bold header. A finished task is a filled square. A callout is a tinted box with an icon and a title.
+- `mdast-util-from-markdown`, with `mdast-util-gfm` and `micromark-extension-gfm`, gives a structure rather than HTML, so that the app draws it itself and nothing in a file runs.

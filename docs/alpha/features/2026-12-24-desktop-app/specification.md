@@ -38,6 +38,9 @@ Paths are under `app/`, the new component. "Fixture" means the small repositorie
 | F21 | The packaged app can be given to someone else. | Given the packaged app, then its notices hold the license texts of every Rust crate built into `mentalc`, and none of its files holds a path of the home folder of the user who packaged it; given a crate whose license text can't be found, then packaging fails and names it. | `tests/mac-package.test.ts::F21 packages for others` (integration), by hand on a Mac |
 | F22 | A file whose name isn't valid UTF-8 isn't left out without a word. | Given a repository that tracks a file whose name has the byte E9 in place of a character, then the tree and the file search show it with `\xE9` there, and it can't be taken for another file; when it is opened, then its text is shown, or, where the disk can't hold such a name, a message that says so. | `tests/tree.test.ts::F22 lists every name` (integration) |
 | F23 | A save that never finishes doesn't hold a quit without a word. | Given a write that doesn't finish, when the app is quit, then after 10 seconds a message says what is stuck and offers to keep waiting or to quit without the last change; given the write finishes meanwhile, then the message goes and the app quits. | `tests/quit.test.ts::F23 asks about a stuck save` (integration) |
+| F24 | What has the focus stands out only for a user of the keyboard, and quietly. | Given light or dark, when the source, a tab, a row, a button or a field is clicked, then no ring shows; when a button is reached with Tab, then it has a neutral ring with a contrast of at least 3:1 to what is around it; when the arrow keys move through a list, then the row they are on can be told from the open file's row; when a menu opened with the mouse closes, then no ring shows. | `tests/ui/focus.spec.tsx::F24 shows the focus quietly` (browser) |
+| F25 | While Command is held, a name under the pointer that can be followed looks like a link. | Given a name with a declaration, when the pointer moves onto it with Command held, or Command is pressed while it rests there, then the name turns into a link and a click opens the declaration without asking again; when Command is released or the pointer leaves, then the link is gone; given a name without a declaration, then nothing changes; given the declaration itself, then a click lists its usages. | `tests/ui/name-links.spec.tsx::F25 shows names as links` (browser) |
+| F26 | A Markdown file opens as a formatted page, with its source one press away. | Given a file with headings, lists, a table, a task list, a footnote, a callout and code, when it is opened, then each shows as such; when the source is asked for and left again, then the same place is in sight; given HTML, a script or a link with another scheme than `https:` in it, then nothing runs or opens; given a relative link, then that file opens and Back returns; given an image from the internet, then no server is contacted. | `tests/ui/markdown.spec.tsx::F26 shows Markdown` (browser) |
 
 ## Design
 
@@ -116,9 +119,18 @@ One new TypeScript component, `app/`, with three parts:
 - **Usages:** the app asks the repository that declares the symbol, then each repository that depends on it, directly or through others, or that overlaps it. If the first server can't find the declaration, up to two other repositories that use the file look for it. The declaration itself isn't listed. The panel lists 10,000 usages and counts the rest. If the dependent uses the declaring file itself, the app opens that file in the dependent's server and asks there. If it uses a copy, the app asks at the matching name in the copy. Results found through a copy are marked "through an installed copy", since the copy can be older than the source. A repository that depends on a package with the name of the declaring repository's package, but without a path to it, isn't searched, and the panel names it and says why, so that no usage is missing without a word. Results inside the copy itself are dropped, because the declaring repository already gave them. Results appear as they arrive and are merged by place.
 - **Usages of a library's symbol** are asked of every repository of the workspace that has the library, at the same file inside the package. Where the version differs, the symbol is found by name and the results are marked "matched by name".
 - **Menu of a name:** a right-click on a name in the source, or a click with Control held, opens a menu with the three actions on it. It works by keyboard once it is open, and closes on Escape, on a click elsewhere and when the source scrolls.
+- **Names as links:** with Command held, the app asks for the declaration of the name under the pointer, once for as long as the pointer stays on it, and shows the name as a link when there is one. An answer that comes after the text, the cursor or the scroll position changed is dropped; a failure shows nothing, and the click explains it. A Command-click on a declaration lists its usages, since the user already is where a jump would lead.
 - Usages inside libraries aren't searched, and the panel says so. A whole module and a file of Python's own library can't be searched from, and the message says what to do instead. A name declared in a function is searched only in its own repository and the one searched from, and for a Python parameter the panel says when uses elsewhere can be missing.
 - Several declarations for one name are shown as a list. No answer is shown as no answer.
 - A jump, hover or search has 10 seconds after its server is ready, and usages have 60 seconds per repository. A server has 120 seconds to become ready. While it loads, the app says so.
+
+### Markdown
+
+- `.md` and `.markdown` files open as a formatted page: a view beside the code reader, registered as further views will be. A button in the page's header and Command-E switch to the source and back at the same place. The choice belongs to the tab and is restored with it.
+- It shows GitHub's Markdown: headings, emphasis, lists, task lists, quotes, callouts, tables, footnotes, rules, links and code, with Python and Rust colored. HTML in a file shows as text. The front matter shows as plain text above the page.
+- **Links** to a heading scroll there. A relative path opens that file if it is in the workspace, by the checks for every other file, and is a step of Back and Forward. `https:` opens in the user's browser. Nothing else opens.
+- **Images** are files of the repository, up to 20 MB, in PNG, JPEG, GIF, WebP or SVG, and an SVG only as an image, so that nothing in it runs. One from the internet isn't loaded, since a file could then make the app contact a server: its text and a link show instead.
+- A file above 2 MB opens as source, with a message.
 
 ### Building a model
 
@@ -167,6 +179,7 @@ The [design language](../../design-language.md), with the values it gives for th
 - The switcher at the bottom of the sidebar names the open workspace, lists the others and opens Manage Workspaces. Creating a workspace, and adding, locating and removing a folder live only there, but for the button at a library used from its folder; in the main window a missing folder is marked, and the mark opens Manage Workspaces at that folder. Open workspace in Manage Workspaces closes that window; switching in the main window leaves it open. Removing the open workspace closes the main window, and removes the trust given in it. Closing the last window quits the app.
 - Manage Workspaces shows each folder's path with the home folder as `~`.
 - The panel on the right, for usages and problems, stays closed until something needs it. The list of server problems opens with the first one. Once the user has closed it, a server that keeps failing only changes the mark in the top row.
+- **Focus is quiet.** The cursor alone shows that the source has it. Only a single control reached by the keyboard gets a ring, in a neutral color; a text field gets a neutral border, a list marks the row that the keyboard is on, and nothing larger is framed. After a use of the mouse no ring shows.
 - Light and dark follow the system.
 - The code reader is the first of several views. Later ones open in the same tabs, so no other part of the window assumes that a tab holds source code.
 
@@ -205,6 +218,8 @@ Chosen by the user:
 - **A folder is added, and only a dependency is a link,** so that the word has one meaning (approved by the user on 2026-12-27).
 - **Only a path connects two repositories,** in links, jumps and usages, never a name alone, so that a connection is never wrong (approved by the user on 2026-12-27).
 - **Back and Forward follow every file shown,** not only jumps, so that Back leads to where the user just was (approved by the user on 2026-12-27).
+- **Focus is quiet, a name under the pointer shows as a link while Command is held, and Markdown shows formatted** (asked for by the user on 2026-12-27).
+- **Three packages read Markdown:** `mdast-util-from-markdown`, `mdast-util-gfm` and `micromark-extension-gfm`. They give a structure that the app draws itself, so that HTML in a file never runs (approved by the user on 2026-12-27).
 - **A build has no time limit,** because a big repository can take long; the user cancels one that hangs (approved by the user on 2026-12-27).
 - **The package holds every license and none of the builder's paths,** so that it can be given to others (approved by the user on 2026-12-27).
 
@@ -231,6 +246,7 @@ Settled while writing, as proposals the user can change:
 - A verifier in the interface, planned for later.
 - Split tabs, a settings page, and a light and dark switch.
 - The browser bundle and pull request comparisons.
+- In Markdown: editing, math, diagrams written as text, and links in double brackets.
 - Editing code, and sharing workspaces between people.
 - Languages other than Python and Rust.
 - Usages inside libraries, and code generated by Rust macros or build scripts.
