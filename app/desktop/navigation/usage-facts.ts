@@ -6,6 +6,7 @@ import { asFailure, Failure } from "../failure.ts";
 import { pythonCopy, pythonInstalled } from "../libraries/python.ts";
 import {
   type InstalledFile,
+  type LanguagePackages,
   type LocalPackage,
   type PlacedCopy,
   standing,
@@ -26,6 +27,8 @@ import type { Copy, WorkspaceFacts } from "./plan-usages.ts";
 
 /** Why usages can be missing. */
 type Problems = Result<"usages.find">["problems"];
+
+type Uses = LanguagePackages["uses"];
 
 /** Where a repository has the declaring file installed, once for each version. */
 type Lookup = (repository: WorkspaceRepository) => Promise<Copy[]>;
@@ -85,7 +88,6 @@ async function factsOfRepository(
   const { id } = repository;
   const { language } = declaring.document;
   const last = await lastLinksOf(around, language);
-  const holder = await packageAround(repository, declaring);
   const beside = overlapping(repository, able);
   const known = [id, ...dependentsOf([...last.found, ...beside], id)];
   const unknown = idsOf(
@@ -94,10 +96,10 @@ async function factsOfRepository(
     ),
   );
   const unlinked = await withoutPathTo(
-    holder,
+    declaring,
+    repository,
     able.filter((each) => each.id !== id && !unknown.has(each.id)),
     around,
-    language,
   );
   const unasked = new Set([...unknown, ...idsOf(unlinked)]);
   // What depends on one of these can depend on the declaring one through it.
@@ -182,37 +184,38 @@ function overlapping(
 
 /** The package that a file of an added repository is in. */
 async function packageAround(
+  file: string,
   repository: WorkspaceRepository,
-  { path, document }: OpenedFile,
+  language: Language,
 ): Promise<LocalPackage | null> {
-  const listed = await packagesOf(repository, document.language).catch(
-    asFailure,
-  );
+  const listed = await packagesOf(repository, language).catch(asFailure);
   if (listed instanceof Failure) return null;
-  const file = join(repository.path, path);
   return innermost(file, listed.packages, (each) => each.path) ?? null;
 }
 
 /**
- * Those that use a package of the same name from elsewhere, which can be the
- * same code. Only a path into an added repository says which code it is.
+ * Those that have the file's package installed from elsewhere, and those that
+ * use one of the same name, which can be the same code. Only a path into an
+ * added repository says which code it is.
  */
 async function withoutPathTo(
-  holder: LocalPackage | null,
+  declaring: OpenedFile,
+  repository: WorkspaceRepository,
   repositories: WorkspaceRepository[],
   around: WorkspaceRepository[],
-  language: Language,
 ): Promise<Problems> {
-  if (!holder?.name) return [];
-  const { name, path } = holder;
+  const { language } = declaring.document;
+  const file = join(repository.path, declaring.path);
+  const holder = await packageAround(file, repository, language);
   const found = await Promise.all(
     repositories.map(async (each) => {
       const listed = await packagesOf(each, language).catch(asFailure);
       if (listed instanceof Failure) return [];
+      const stale = staleUse(listed.uses, file);
+      if (stale) return [outOfStep(stale, each)];
+      if (!holder?.name) return [];
+      const { name, path } = holder;
       const named = listed.uses.filter((use) => use.name === name);
-      if (named.some((use) => use.askedPath === path && use.path !== path)) {
-        return [outOfStep(name, path, each)];
-      }
       const isKnown = named.some(
         (use) => use.path !== null && closestRepository(use.path, around),
       );
@@ -222,6 +225,17 @@ async function withoutPathTo(
     }),
   );
   return found.flat();
+}
+
+/** The use asked for from the closest folder around a file, but not had from it. */
+function staleUse(uses: Uses, file: string): Uses[number] | undefined {
+  const folders = uses
+    .flatMap(({ path, askedPath }) => [path, askedPath])
+    .filter((folder) => folder !== null);
+  const closest = innermost(file, folders, (folder) => folder);
+  return uses.some(({ path }) => path === closest)
+    ? undefined
+    : uses.find(({ askedPath }) => askedPath === closest);
 }
 
 const unlinkedTo = (
@@ -235,12 +249,11 @@ const unlinkedTo = (
 });
 
 const outOfStep = (
-  name: string,
-  path: string,
+  { name, askedPath }: Uses[number],
   repository: WorkspaceRepository,
 ): Problems[number] => ({
   repository: repository.id,
-  message: `${repository.name} asks for ${name} from ${path}, but its installed copy is from elsewhere, so its usages aren't searched. Run uv sync there, then search again.`,
+  message: `${repository.name} asks for ${name} from ${askedPath}, but its installed copy is from elsewhere, so its usages aren't searched. Run uv sync there, then search again.`,
   command: "uv sync",
 });
 
