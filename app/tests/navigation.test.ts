@@ -394,6 +394,10 @@ const usages = async (app: App, folder: string, path: string, at: string) => {
   return { skipped, searching };
 };
 
+/** What is searched for `Client` from its declaration in `shared`. */
+const usersOfClient = (app: App) =>
+  usages(app, fixture.shared, "src/shared/client.py", "Client:");
+
 test("a repository with a package of the name but no path to it is named, whether it needs the package itself or through another", async () => {
   const { shared, svcIndex } = fixture;
   const lock = join(svcIndex, "uv.lock");
@@ -407,8 +411,7 @@ test("a repository with a package of the name but no path to it is named, whethe
     searching: ["shared"],
     skipped: [notSearched("svc-index", "shared", shared)],
   };
-  const ask = () => usages(app, shared, "src/shared/client.py", "Client:");
-  expect(await ask()).toEqual(named);
+  expect(await usersOfClient(app)).toEqual(named);
   await writeFile(
     lock,
     `${through}\n[[package]]\nname = "middle"\nversion = "1"\nsource = { registry = "https://pypi.org/simple" }\ndependencies = [{ name = "shared" }]\n`,
@@ -418,7 +421,7 @@ test("a repository with a package of the name but no path to it is named, whethe
     '[project]\nname = "svc-index"\nversion = "1"\ndependencies = ["middle"]\n',
   );
   await app.ask("links.list", { workspace: app.workspace });
-  expect(await ask()).toEqual(named);
+  expect(await usersOfClient(app)).toEqual(named);
 });
 
 test("a repository with a package of the name but no path to it is named without a lock file, by what is installed", async () => {
@@ -429,7 +432,7 @@ test("a repository with a package of the name but no path to it is named without
     '[project]\nname = "svc-index"\nversion = "1"\n',
   );
   const app = await openApp([shared, svcIndex]);
-  expect(await usages(app, shared, "src/shared/client.py", "Client:")).toEqual({
+  expect(await usersOfClient(app)).toEqual({
     searching: ["shared"],
     skipped: [notSearched("svc-index", "shared", shared)],
   });
@@ -474,7 +477,7 @@ test("a repository with a package of the name but no path to it is named by what
   const { shared, svcIndex } = fixture;
   await writeFile(join(svcIndex, "pyproject.toml"), "[project\n");
   const app = await openApp([shared, svcIndex]);
-  expect(await usages(app, shared, "src/shared/client.py", "Client:")).toEqual({
+  expect(await usersOfClient(app)).toEqual({
     searching: ["shared"],
     skipped: [
       {
@@ -497,7 +500,7 @@ test("a repository with a package of the name but no path to it isn't named if t
   await rm(join(svcLive, "uv.lock"));
   await rm(join(svcLive, ".venv"), { recursive: true });
   const app = await openApp([shared, svcLive]);
-  expect(await usages(app, shared, "src/shared/client.py", "Client:")).toEqual({
+  expect(await usersOfClient(app)).toEqual({
     searching: ["shared"],
     skipped: [],
   });
@@ -517,7 +520,7 @@ test("a repository with a package of the name but no path to it is named by pypr
     '[project]\nname = "svc-index"\nversion = "1"\ndependencies = ["my_shared"]\n',
   );
   const app = await openApp([shared, svcIndex]);
-  expect(await usages(app, shared, "src/shared/client.py", "Client:")).toEqual({
+  expect(await usersOfClient(app)).toEqual({
     searching: ["shared"],
     skipped: [notSearched("svc-index", "my-shared", shared)],
   });
@@ -543,7 +546,7 @@ test("a repository with a package of the name but no path to it isn't named if o
     );
   }
   const app = await openApp([shared, join(mono, "api"), join(mono, "lib")]);
-  expect(await usages(app, shared, "src/shared/client.py", "Client:")).toEqual({
+  expect(await usersOfClient(app)).toEqual({
     searching: ["shared"],
     skipped: [notSearched("lib", "shared", shared)],
   });
@@ -556,9 +559,7 @@ test("a repository with a package of the name but no path to it is named once if
     "{",
   );
   const app = await openApp([shared, svcIndex]);
-  expect(
-    await usages(app, shared, "src/shared/client.py", "Client:"),
-  ).toMatchObject({
+  expect(await usersOfClient(app)).toMatchObject({
     searching: ["shared"],
     skipped: [
       {
@@ -1662,9 +1663,9 @@ test("the repository of an installed copy is only the one that the installer nam
   expect(await opened(app)).toEqual([
     [app.idOf(twin), "src/shared/client.py", copyIn(svcCopy)],
   ]);
-  expect(
-    await usages(app, shared, "src/shared/client.py", "Client:"),
-  ).toMatchObject({ skipped: [outOfStep("svc-copy", "shared", shared)] });
+  expect(await usersOfClient(app)).toMatchObject({
+    skipped: [outOfStep("svc-copy", "shared", shared)],
+  });
   await app.store.drop(app.idOf(twin));
   expect(await links()).toMatchObject({ value: { found: [] } });
   // Another workspace's repository isn't one to open from here.
@@ -1705,9 +1706,7 @@ test.each([
     expect(await opened(app)).toEqual([
       [app.idOf(svcCopy), copyIn(svcCopy), undefined],
     ]);
-    expect(
-      await usages(app, shared, "src/shared/client.py", "Client:"),
-    ).toEqual({
+    expect(await usersOfClient(app)).toEqual({
       searching: ["shared"],
       skipped: [outOfStep("svc-copy", "shared", shared)],
     });
@@ -1740,9 +1739,9 @@ test("the repository of an installed copy is linked and searched though the proj
   expect(declared.skipped).toEqual([]);
   await installedFrom(join(root, "moved"));
   await app.ask("links.list", { workspace: app.workspace });
-  expect(
-    await usages(app, shared, "src/shared/client.py", "Client:"),
-  ).toMatchObject({ skipped: [notSearched("svc-copy", "shared", shared)] });
+  expect(await usersOfClient(app)).toMatchObject({
+    skipped: [notSearched("svc-copy", "shared", shared)],
+  });
 });
 
 test.each([
@@ -1762,9 +1761,7 @@ test.each([
     await leave(svcCopy);
     await installedFrom(join(root, "moved"));
     const app = await openApp([shared, svcCopy]);
-    expect(
-      await usages(app, shared, "src/shared/client.py", "Client:"),
-    ).toEqual({
+    expect(await usersOfClient(app)).toEqual({
       searching: ["shared"],
       skipped: [outOfStep("svc-copy", "shared", shared)],
     });
@@ -1782,8 +1779,10 @@ test("a repository whose path for a package of the name is another added reposit
     await writeFile(path, text.replace("../shared", "../twin"));
   }
   const app = await openApp([shared, twin, svcCopy]);
-  const ask = () => usages(app, shared, "src/shared/client.py", "Client:");
-  expect(await ask()).toEqual({ searching: ["shared"], skipped: [] });
+  expect(await usersOfClient(app)).toEqual({
+    searching: ["shared"],
+    skipped: [],
+  });
   // It then depends on both, and its copy is still of the other.
   await rm(join(twin, "uv.lock"));
   await writeFile(
@@ -1798,7 +1797,7 @@ test("a repository whose path for a package of the name is another added reposit
   expect(linked.usages.toSorted()).toEqual(usagesInShared.toSorted());
   // Once its folder isn't added, nothing here says which code that is.
   await app.store.drop(app.idOf(twin));
-  expect(await ask()).toEqual({
+  expect(await usersOfClient(app)).toEqual({
     searching: ["shared"],
     skipped: [notSearched("svc-copy", "shared", shared)],
   });
