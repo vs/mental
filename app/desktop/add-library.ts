@@ -1,11 +1,12 @@
 import { lstat } from "node:fs/promises";
-import { dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { HostError, Params, Repository } from "../host/contract.ts";
 import { visiblePath, visibleText } from "../host/visible-text.ts";
 import { asFailure, Failure } from "./failure.ts";
+import { readBytes } from "./files/read.ts";
 import { foldersAroundHome, identityOf } from "./libraries/home.ts";
 import { librariesOf } from "./libraries/index.ts";
-import { unlessMissing } from "./libraries/reading.ts";
+import { LONGEST_PATH, unlessMissing } from "./libraries/reading.ts";
 import type { WorkspaceStore } from "./workspaces.ts";
 
 type Asked = Params<"workspace.addLibrary">;
@@ -73,16 +74,27 @@ async function requireProject(path: string): Promise<void> {
   }
   for (
     let folder = path;
-    !aroundHome.has(await identityOf(folder));
+    !aroundHome.has(await identityOf(folder)) &&
+    basename(folder).toLowerCase() !== ".git";
     folder = dirname(folder)
   ) {
-    const mark = join(folder, ".git");
-    if (await unlessMissing(mark, lstat(mark))) return;
+    if (await isRepository(folder)) return;
   }
   throw refusal(
     "validation",
     `${path} isn't in a Git repository, so the app doesn't add it from here. Add it in Manage Workspaces if you want to read it.`,
   );
+}
+
+/** A worktree's and a submodule's `.git` is a file that names Git's folder. */
+async function isRepository(folder: string): Promise<boolean> {
+  const mark = join(folder, ".git");
+  const read = await readBytes(mark, 2 * LONGEST_PATH);
+  const text =
+    read.kind === "bytes" ? new TextDecoder().decode(read.bytes) : "";
+  const named = /^gitdir: ([^\0\r\n]+)[\r\n]*$/.exec(text)?.[1];
+  const head = join(named ? resolve(folder, named) : mark, "HEAD");
+  return (await unlessMissing(head, lstat(head))) !== undefined;
 }
 
 const refusal = (category: HostError["category"], message: string) =>

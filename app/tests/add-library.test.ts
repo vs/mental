@@ -8,7 +8,7 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import * as fc from "fast-check";
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
@@ -118,6 +118,55 @@ test("a folder inside a repository or a worktree is added as it was shown", asyn
   expect(await add({ path: worktree })).toMatchObject({
     value: { path: worktree },
   });
+});
+
+test("a repository whose Git folder is elsewhere is one, and by a relative path", async () => {
+  const { shared } = work.fixture;
+  const elsewhere = join(work.folder, "elsewhere.git");
+  git(shared, ["init", "--quiet", "--separate-git-dir", elsewhere]);
+  await writeFile(
+    join(shared, ".git"),
+    `gitdir: ${relative(shared, elsewhere)}\r\n`,
+  );
+  expect(await add()).toMatchObject({ value: { path: shared } });
+});
+
+type Mark = [what: string, put: (mark: string) => Promise<unknown>];
+
+test.each<Mark>([
+  ["an empty folder", (mark) => mkdir(mark)],
+  ["an empty file", (mark) => writeFile(mark, "")],
+  ["a file as large as none is", (mark) => writeFile(mark, " ".repeat(20_000))],
+  ["a link to nothing", (mark) => symlink("nothing", mark)],
+  ["a file that leads to nothing", (mark) => writeFile(mark, "gitdir: gone\n")],
+  [
+    "a file that leads to another folder",
+    (mark) => writeFile(mark, "gitdir: src\n"),
+  ],
+  ["a file with a broken path", (mark) => writeFile(mark, "gitdir: a\0b\n")],
+])("%s named .git makes no repository", async (_, put) => {
+  await put(join(work.fixture.shared, ".git"));
+  expect(await add()).toEqual(
+    refusal("validation", "isn't in a Git repository"),
+  );
+  expect(await added()).toEqual([["Work", work.fixture.svcLive]]);
+});
+
+test("whatever a file named .git says, only a Git folder makes a repository", async () => {
+  const mark = join(work.fixture.shared, ".git");
+  const text = fc.oneof(
+    fc.string({ unit: "binary" }),
+    fc.string({ unit: "binary" }).map((path) => `gitdir: ${path}`),
+  );
+  await fc.assert(
+    fc.asyncProperty(text, async (written) => {
+      await writeFile(mark, written);
+      expect(await add()).toEqual(
+        refusal("validation", "isn't in a Git repository"),
+      );
+    }),
+    { numRuns: 40 },
+  );
 });
 
 test("only the real path of a folder behind a symbolic link is added", async () => {
@@ -253,6 +302,30 @@ test.each<Refused>([
     },
     "validation",
     "is in the workspace already",
+  ],
+  [
+    "a folder inside Git's own folder",
+    async () => {
+      const inside = join(work.fixture.shared, ".git/hooks");
+      await mkdir(inside, { recursive: true });
+      await installFrom(inside);
+      return { path: inside };
+    },
+    "validation",
+    "isn't in a Git repository",
+  ],
+  [
+    "a folder inside Git's own folder, named in capitals",
+    async () => {
+      const mark = join(work.fixture.shared, ".git");
+      await rename(mark, join(work.fixture.shared, ".GIT"));
+      const inside = join(work.fixture.shared, ".GIT/hooks");
+      await mkdir(inside, { recursive: true });
+      await installFrom(inside);
+      return { path: inside };
+    },
+    "validation",
+    "isn't in a Git repository",
   ],
   [
     "a library of a repository that was removed",
