@@ -144,6 +144,7 @@ input:focus {
   display: grid;
   grid-template: 40px minmax(0, 1fr) / var(--actions-width) auto minmax(0, 1fr) auto;
   height: 100vh;
+  overflow: clip;
 }
 
 /* The window has no title bar of its own: this row moves it. */
@@ -1299,6 +1300,12 @@ h1 {
   padding-top: 5px;
 }
 
+.row-list > .problem-row > small {
+  max-width: 70%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* An active row brings its two headings into sight. */
 .usage {
   scroll-margin-top: 50px;
@@ -1374,6 +1381,7 @@ h1 {
   right: 0;
   bottom: 0;
   display: flex;
+  justify-content: end;
   font-size: 12px;
   color: var(--muted-text);
   background: var(--side);

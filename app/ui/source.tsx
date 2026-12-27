@@ -266,7 +266,7 @@ const looks = EditorView.theme({
     minWidth: "62px",
     padding: "0 20px 0 8px",
   },
-  ".cm-line": { padding: "0 24px 0 0" },
+  ".cm-line": { padding: "0" },
   ".cm-line:hover": {
     background: "color-mix(in srgb, var(--text) 3%, transparent)",
   },
