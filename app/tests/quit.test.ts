@@ -444,7 +444,7 @@ test("F23 asks about a stuck save", async () => {
   expect(kill).toHaveBeenCalledExactlyOnceWith(process.pid, "SIGKILL");
   expect(stop).toHaveBeenCalledTimes(stops + 1);
   expect(said).toHaveBeenCalledExactlyOnceWith(
-    `Mental ended its own process, as you chose while ${stuck.path} was still being saved. It holds what was saved before.`,
+    `Mental ended its own process, as you chose while it was still saving ${stuck.path}. Every change that wasn't saved is lost, and what was saved before stays.`,
   );
   expect(said).toHaveBeenCalledBefore(kill);
   expect(readFileSync(stuck.path, "utf8")).toBe("old");
@@ -680,7 +680,7 @@ test("quitting without the last change leaves the old file whole", async () => {
   execFileSync("mkfifo", [pipe], { timeout: 10_000 });
   const { signal, stderr } = runScript(quitsWhileStuck(path, pipe));
   expect(signal).toBe("SIGKILL");
-  expect(stderr).toContain(`while ${path} was still being saved`);
+  expect(stderr).toContain(`while it was still saving ${path}`);
   expect(await readFile(path, "utf8")).toBe("old");
   const others = readdirSync(folder).filter((name) => name !== "a.json");
   expect(others).toEqual([expect.stringMatching(/^a\.json\..+\.tmp$/)]);

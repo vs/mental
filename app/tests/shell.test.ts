@@ -755,7 +755,7 @@ test("a stuck save is asked about in front, and waiting is the safe answer", asy
     type: "warning",
     message: "The last change isn't saved yet",
     detail:
-      "Still being written:\n/data/a.json\n/data/b.json\n\nA network volume or a disk may not answer: connect it again and keep waiting, and the app quits once the save is done. If you quit now, the last change is lost, and what was saved before stays.",
+      "Still being written:\n/data/a.json\n/data/b.json\n\nA network volume or a disk may not answer: connect it again and keep waiting, and the app quits once the save is done. If you quit now, every change that isn't saved yet is lost, and what was saved before stays.",
     buttons: ["Keep waiting", "Quit without the last change"],
     defaultId: 0,
     cancelId: 0,

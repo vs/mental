@@ -195,7 +195,7 @@ export class AppWindows implements Windows {
     signal: AbortSignal,
   ): Promise<"wait" | "quit"> {
     const message = "The last change isn't saved yet";
-    const detail = `Still being written:\n${paths.join("\n")}\n\nA network volume or a disk may not answer: connect it again and keep waiting, and the app quits once the save is done. If you quit now, the last change is lost, and what was saved before stays.`;
+    const detail = `Still being written:\n${paths.join("\n")}\n\nA network volume or a disk may not answer: connect it again and keep waiting, and the app quits once the save is done. If you quit now, every change that isn't saved yet is lost, and what was saved before stays.`;
     if (isWindowless(this.#electron)) {
       console.error(`${message}\n${detail}`);
       return "wait";

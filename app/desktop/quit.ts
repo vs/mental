@@ -25,8 +25,9 @@ const LIMITS = { diskMs: 2_000, saveMs: 10_000 };
 type Stop = () => Promise<void>;
 
 /**
- * Asks whether to go on waiting for the files at `paths` or to quit without
- * their last change. Once `signal` aborts, nobody needs the answer.
+ * Asks whether to go on waiting for the files at `paths` or to quit, which
+ * loses every change that isn't saved yet. Once `signal` aborts, nobody needs
+ * the answer.
  */
 export type AskWhenStuck = (
   paths: string[],
@@ -100,7 +101,7 @@ async function stopWithDisk(
   const saves = new StuckSaves(saveMs, askWhenStuck, (paths) =>
     endProcess(
       stop,
-      `as you chose while ${paths.join(", ")} was still being saved. It holds what was saved before.`,
+      `as you chose while it was still saving ${paths.join(", ")}. Every change that wasn't saved is lost, and what was saved before stays.`,
     ),
   );
   const programs = startLimit(PROGRAMS_LIMIT_MS);
