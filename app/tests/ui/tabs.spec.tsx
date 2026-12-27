@@ -108,6 +108,27 @@ test("the key closes the tab shown, and the next source takes the focus", async 
   await expect.element(row("a.py")).toBeVisible();
 });
 
+test("beside a file that can't be read, the focus stays in the page", async () => {
+  await showFiles(disk, {
+    "files.read": ({ path }) =>
+      path === "c.py"
+        ? { ok: true, value: { kind: "text", text: "# c", highlight: true } }
+        : {
+            ok: false,
+            error: { category: "unavailable", message: "Not now." },
+          },
+  });
+  await openLasting("a.py", "b.py", "c.py");
+  await source("c.py").click();
+  await userEvent.keyboard(CLOSE);
+  await expect.element(page.getByText("Not now.")).toBeVisible();
+  await expect.element(panel).toHaveFocus();
+  await tab("b.py").click();
+  await userEvent.keyboard(CLOSE);
+  await expect.element(shownTab).toHaveAccessibleName("a.py");
+  await expect.element(page.getByRole("main")).toHaveFocus();
+});
+
 test("a held key closes one tab, and the focus stays in the sidebar", async () => {
   await showFiles(disk);
   await openLasting("a.py", "b.py", "c.py");
