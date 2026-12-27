@@ -232,20 +232,37 @@ test("an app never ends itself while it writes a file", async () => {
   expect(await readFile(path, "utf8")).toBe("new");
 });
 
-test("each save gives the disk 2 s more, however short it is", async () => {
+/** The path is that of a file to save meanwhile. */
+async function quitWhileReading(): Promise<string> {
   const fixture = await makeFixture();
   onTestFinished(() => fixture.remove());
   const { app } = quittingApp();
   resources.mockReturnValue(["FSReqPromise"]);
   app.quit();
+  return join(fixture.root, "kept.json");
+}
+
+test("each save gives the disk 2 s more, however short it is", async () => {
+  const path = await quitWhileReading();
   for (const text of ["one", "two"]) {
     await vi.advanceTimersByTimeAsync(1_900);
-    await writeAtomically(join(fixture.root, "kept.json"), text);
+    await writeAtomically(path, text);
   }
   await vi.advanceTimersByTimeAsync(1_900);
   expect(kill).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(200);
   expect(kill).toHaveBeenCalledWith(process.pid, "SIGKILL");
+});
+
+test("an app that reads after a save leaves no timer behind", async () => {
+  const path = await quitWhileReading();
+  await writeAtomically(path, "new");
+  await vi.advanceTimersByTimeAsync(50);
+  expect(exit).not.toHaveBeenCalled();
+  resources.mockReturnValue([]);
+  await vi.advanceTimersByTimeAsync(50);
+  expect(exit).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
 });
 
 test("a quit asked for while a written file is closed keeps the new text", async () => {
