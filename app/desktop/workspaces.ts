@@ -15,7 +15,7 @@ import { absolutePath } from "./files/absolute-path.ts";
 import { writeAtomically } from "./files/atomic.ts";
 import { jsonFile } from "./files/json.ts";
 import { Folders } from "./folders.ts";
-import { LastWorkspace } from "./last-workspace.ts";
+import { lastWorkspaceFile } from "./last-workspace.ts";
 import { type WorkspaceRepository, requireTrust } from "./trust.ts";
 
 const storedFolder = z.strictObject({
@@ -42,7 +42,7 @@ export class WorkspaceStore {
   readonly dataFolder: string;
   readonly #folder: string;
   readonly #label: string;
-  readonly #last: LastWorkspace;
+  readonly #last: ReturnType<typeof lastWorkspaceFile>;
   readonly #folders: Folders;
   #open: string | null = null;
   #lastChange: Promise<unknown> = Promise.resolve();
@@ -51,7 +51,7 @@ export class WorkspaceStore {
     this.dataFolder = dataFolder;
     this.#folder = join(dataFolder, "workspaces");
     this.#label = `The workspaces folder ${this.#folder}`;
-    this.#last = new LastWorkspace(dataFolder);
+    this.#last = lastWorkspaceFile(dataFolder);
     this.#folders = new Folders(folderLimitMs);
   }
 
@@ -136,7 +136,7 @@ export class WorkspaceStore {
   open(workspace: string): Promise<void> {
     return this.#afterLastChange(async () => {
       await this.#stored(workspace);
-      await this.#last.write(workspace);
+      await this.#last.write({ format: 1, workspace });
       this.#open = workspace;
     });
   }
@@ -145,8 +145,9 @@ export class WorkspaceStore {
   async openLast(): Promise<boolean> {
     const last = await this.#last.read();
     if (!last.ok || last.value === null) return false;
-    if (!(await this.#read(last.value)).ok) return false;
-    this.#open = last.value;
+    const { workspace } = last.value;
+    if (!(await this.#read(workspace)).ok) return false;
+    this.#open = workspace;
     return true;
   }
 
