@@ -339,6 +339,16 @@ test("a start that crosses a stop doesn't handle the stop", async () => {
   expect(latest().kill).toHaveBeenCalledOnce();
 });
 
+test("a process that is stuck in the second of two stops is ended", async () => {
+  const { heard } = standIns();
+  const all = [heard("/one"), heard("/two")];
+  latest().starts(1, 2);
+  for (const { stop } of all) stop();
+  latest().handles(1);
+  await vi.advanceTimersByTimeAsync(2 * MINUTE);
+  expect(latest().kill).toHaveBeenCalledOnce();
+});
+
 test("a watch stopped before it started needs no start", async () => {
   const { heard } = standIns();
   heard("/work").stop();
@@ -443,6 +453,67 @@ test("an idle process that is stuck is found once everything is reported as chan
   calls.length = 0;
   latest().starts(1);
   expect(calls).toEqual([[""]]);
+});
+
+test.each([
+  [MINUTE - 1, 2],
+  [MINUTE, 3],
+  [MINUTE + 1, 3],
+])(
+  "a new process that is stuck when asked after %s ms makes %s processes in all",
+  async (ms, count) => {
+    const { heard, reportAllAsChanged } = standIns();
+    const { ended } = heard("/work");
+    latest().starts(1);
+    await latest().ends(1);
+    latest().starts(1);
+    await vi.advanceTimersByTimeAsync(ms);
+    reportAllAsChanged();
+    await vi.advanceTimersByTimeAsync(2 * MINUTE);
+    expect(processes).toHaveLength(count);
+    expect(ended).toHaveBeenCalledTimes(count === 2 ? 1 : 0);
+  },
+);
+
+test("the time a new process takes to start its watches isn't time it worked", async () => {
+  const { heard } = standIns();
+  const { ended } = heard("/work");
+  latest().starts(1);
+  await latest().ends(1);
+  await vi.advanceTimersByTimeAsync(MINUTE);
+  latest().starts(1);
+  await vi.advanceTimersByTimeAsync(MINUTE - 1);
+  await latest().ends(1);
+  expect(processes).toHaveLength(2);
+  expect(ended).toHaveBeenCalledOnce();
+});
+
+test("a sign in between doesn't make the time a new process worked shorter", async () => {
+  const { heard, reportAllAsChanged } = standIns();
+  heard("/work");
+  latest().starts(1);
+  await latest().ends(1);
+  latest().starts(1);
+  await vi.advanceTimersByTimeAsync(MINUTE);
+  reportAllAsChanged();
+  latest().handles(1);
+  await latest().ends(1);
+  expect(processes).toHaveLength(3);
+});
+
+test("a process that starts no watch is ended however often a window gets the focus", async () => {
+  const { heard, reportAllAsChanged } = standIns();
+  heard("/work");
+  const [stuck] = processes;
+  let handled = 0;
+  for (let focus = 0; focus < 3; focus += 1) {
+    const asked = stuck?.asked.length ?? 0;
+    stuck?.handles(asked - handled);
+    handled = asked;
+    await vi.advanceTimersByTimeAsync(0.7 * MINUTE);
+    reportAllAsChanged();
+  }
+  expect(stuck?.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL");
 });
 
 test("an app that ends kills the process and starts none", async () => {

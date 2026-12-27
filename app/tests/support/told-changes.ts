@@ -1,4 +1,4 @@
-import { vi } from "vitest";
+import { onTestFinished, vi } from "vitest";
 import type { Failure } from "../../desktop/failure.ts";
 import { type Following, follow } from "../../desktop/files/follow.ts";
 
@@ -37,11 +37,12 @@ export function followNothing(): void {
   followWith(quietWatch);
 }
 
-/** Follows folders for real, as late as macOS tells of them. */
+/** Follows folders for real until the test ends, as late as macOS tells of them. */
 export async function followFolders(): Promise<void> {
-  const real = await vi.importActual<{ follow: Follow }>(
+  const real = await vi.importActual<Following>(
     "../../desktop/files/follow.ts",
   );
+  onTestFinished(real.endFollowing);
   followWith(real.follow);
 }
 

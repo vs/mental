@@ -13,6 +13,7 @@ export default defineConfig({
           name: "desktop",
           environment: "node",
           include: ["tests/*.test.ts"],
+          setupFiles: "tests/support/end-following.ts",
           globalSetup: "tests/support/build.ts",
           hookTimeout: REAL_SYSTEM_MS,
         },
@@ -22,6 +23,7 @@ export default defineConfig({
           name: "notices",
           environment: "node",
           include: ["tests/notices/*.test.ts"],
+          setupFiles: "tests/support/end-following.ts",
           hookTimeout: REAL_SYSTEM_MS,
           // macOS tells of changes late or never while other tests write.
           sequence: { groupOrder: 1 },
