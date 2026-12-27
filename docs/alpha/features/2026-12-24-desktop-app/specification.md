@@ -150,7 +150,7 @@ One new TypeScript component, `app/`, with three parts:
 |---|---|
 | Folder missing | It stays listed and marked; the mark opens Manage Workspaces, which has Locate and Remove |
 | Folder can't be read | It stays listed with its trust; a problem names it and says to make it one you can open |
-| No `uv.lock` of its own or of a workspace it is a member of | The libraries as far as `pyproject.toml` and `.venv` tell, and the command `uv lock` |
+| No `uv.lock` of its own or of a workspace it is a member of | The libraries as far as `pyproject.toml` and `.venv` tell, and, when `.venv` or a library is missing, the command `uv lock` |
 | No Python environment | Files as usual, and the command `uv sync`; the app never installs anything |
 | `uv`, `claude` or `rust-analyzer` missing or not working | Which one, how to install it, and for `rust-analyzer` a button to pick another program; everything that doesn't need it works |
 | Rust repository not trusted | Its files, and a button to trust it |
