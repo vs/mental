@@ -78,7 +78,7 @@ One new TypeScript component, `app/`, with three parts:
 - Removing a workspace deletes only the app's own record of it, after a confirmation.
 - Every path is made canonical, with symbolic links resolved, when it enters the app. ty was seen to miss usages otherwise.
 - The tree leaves out `.git`, `.mental` and what Git ignores. The app calls Git with `core.fsmonitor` off, since a repository can set it to its own script. Outside Git, it leaves out `.venv`, `target` and `node_modules`. A byte of a name that isn't valid UTF-8 is shown as an escape such as `\xE9`. A Mac's own disk can't hold such a name, so a tracked file with one is listed also when it isn't on the disk.
-- **Python libraries** are the packages installed in the repository's `.venv`; `uv.lock` says which are direct and which come from a local path. Without a `uv.lock`, `pyproject.toml` says which are direct. A member of a uv workspace uses the workspace root's `uv.lock` and `.venv`, as `mentalc` does.
+- **Python libraries** are the packages installed in the repository's `.venv`; `uv.lock` says which are direct and which come from a local path. Without a `uv.lock`, `pyproject.toml` says which are direct. A member of a uv workspace uses the workspace root's `uv.lock` and `.venv`, as `mentalc` does. A `uv.lock` further up that doesn't name the repository as a member isn't used, neither for the list nor to open a file.
 - **Rust libraries** come from `cargo metadata --locked --offline`, which neither downloads nor changes the lockfile. rustup and mise, where they stand in for Git, Cargo or rust-analyzer, are told to install nothing. If it fails, its message is shown, shortened and with passwords in URLs masked, with the command that fixes it: `cargo generate-lockfile`, `cargo fetch`, or rustup's for a missing toolchain or missing sources of the standard library.
 - **Standard libraries** are the type stubs that ship with ty, or the real source where ty finds it, and the source in the Rust toolchain.
 - **Links** come only from a local path in a repository's project files or environment that is a repository of the workspace or inside one. A package that only has the same name isn't a link, since nothing proves that it is the same project.
@@ -101,7 +101,7 @@ One new TypeScript component, `app/`, with three parts:
 
 - One separate process watches the folders of all open repositories, because starting or ending a watch can block a process for many seconds while macOS is busy. The app itself never waits for the system there, so a change can be shown late but the app stays usable.
 - A list waits at most a second for its watch. If the watch starts later, the repository is read again then, so that no change in between is missed.
-- If that process ends unexpectedly, or gives no sign for two minutes while it has something to do, the app starts it again and reads the followed repositories anew. Each time a window gets the focus, the app asks it for a sign, so that one that is stuck with nothing to do is found too. If it ends again within a minute, or the new one never finishes what it was asked, the app says for each open repository that its changes aren't followed; listing it again tries once more.
+- If that process ends unexpectedly, or gives no sign for two minutes while it has something to do, the app starts it again and reads the followed repositories anew. Each time a window gets the focus, the app asks it for a sign, so that one that is stuck with nothing to do is found too. If the new one ends or gets stuck too before it has worked for a minute, the app says for each open repository that its changes aren't followed; listing it again tries once more.
 - It ends with the app, also when the app crashes. If macOS holds it at a crash, it ends as soon as macOS lets it go on.
 
 ### Navigation
@@ -137,6 +137,7 @@ One new TypeScript component, `app/`, with three parts:
 |---|---|
 | Folder missing | It stays listed and marked; the mark opens Manage Workspaces, which has Locate and Remove |
 | Folder can't be read | It stays listed with its trust; a problem names it and says to make it one you can open |
+| No `uv.lock` of its own or of a workspace it is a member of | The libraries as far as `pyproject.toml` and `.venv` tell, and the command `uv lock` |
 | No Python environment | Files as usual, and the command `uv sync`; the app never installs anything |
 | `uv`, `claude` or `rust-analyzer` missing or not working | Which one, how to install it, and for `rust-analyzer` a button to pick another program; everything that doesn't need it works |
 | Rust repository not trusted | Its files, and a button to trust it |
@@ -145,7 +146,7 @@ One new TypeScript component, `app/`, with three parts:
 | Server slow, or one repository fails during usages | The other results, with the unfinished repository named |
 | Build fails or is canceled | `mentalc`'s message or "canceled", and the "may be incomplete" mark |
 | Open file deleted | The tab stays, marked as deleted |
-| The process that follows changes ends | It is started again and the repositories are read anew; if it ends again within a minute or never finishes what it was asked, a problem on each open repository says that its changes aren't followed |
+| The process that follows changes ends | It is started again and the repositories are read anew; if the new one ends or gets stuck too before it has worked for a minute, a problem on each open repository says that its changes aren't followed |
 | Saved state damaged, or can't be written | The app starts without that state and says why; when it can't be written, one message, and another try at the next change |
 | A save doesn't finish while the app quits | After 10 seconds a message names the file, and offers to keep waiting or to quit without the last change; it goes when the save finishes |
 | Message that doesn't fit the contract | An error naming the request; the app keeps running |
@@ -161,7 +162,7 @@ The [design language](../../design-language.md), with the values it gives for th
 - Each tab has a header with back, forward and the file's path. A small status piece sits at the bottom right.
 - The switcher at the bottom of the sidebar names the open workspace, lists the others and opens Manage Workspaces. Creating a workspace, and adding, locating and removing a folder live only there; in the main window a missing folder is marked, and the mark opens Manage Workspaces at that folder. Open workspace in Manage Workspaces closes that window; switching in the main window leaves it open. Removing the open workspace closes the main window, and removes the trust given in it. Closing the last window quits the app.
 - Manage Workspaces shows each folder's path with the home folder as `~`.
-- The panel on the right, for usages and problems, stays closed until something needs it.
+- The panel on the right, for usages and problems, stays closed until something needs it. The list of server problems opens with the first one. Once the user has closed it, a server that keeps failing only changes the mark in the top row.
 - Light and dark follow the system.
 - The code reader is the first of several views. Later ones open in the same tabs, so no other part of the window assumes that a tab holds source code.
 

@@ -304,7 +304,7 @@ Built after Task 17 (app-look) and before Task 7 (repository-links).
 
 ## Rework 1
 
-From the user's answers of 2026-12-27 to Q188 (watches in a process of their own) and Q36 (the app starts where it was left). Later answers of that day are built by R5 (Q143, a menu on a name) R6 (Q186 and Q187, licenses and paths in the package), R7 (Q17 and Q189, adding folders), R8 (Q94, short paths), R9 (Q157, builds without a time limit), R10 (Q100, Q101, Q130, Q132 and Q195, connections by path only), R11 (Q24, names that aren't UTF-8) and R12 (Q112, a stuck save). They are built in the order R1, R7, R8, R9, R10, R11, R5, R6, R12, R2, R3, R4, so that later code uses the new words and R2 finds the quit path finished. Task R1 stands alone; R3 uses R2's file format and quit path, and R4 fills in the rest of R3's state. The Global constraints hold. No new dependency.
+From the user's answers of 2026-12-27 to Q188 (watches in a process of their own) and Q36 (the app starts where it was left). Later answers of that day are built by R5 (Q143, a menu on a name) R6 (Q186 and Q187, licenses and paths in the package), R7 (Q17 and Q189, adding folders), R8 (Q94, short paths), R9 (Q157, builds without a time limit), R10 (Q100, Q101, Q130, Q132 and Q195, connections by path only), R11 (Q24, names that aren't UTF-8), R12 (Q112, a stuck save), R13 (Q56, members only) and R14 (Q191, problems that stay closed). They are built in the order R1, R7, R8, R9, R13, R14, R10, R11, R5, R6, R12, R2, R3, R4, so that later code uses the new words and R2 finds the quit path finished. Task R1 stands alone; R3 uses R2's file format and quit path, and R4 fills in the rest of R3's state. The Global constraints hold. No new dependency.
 
 ## Task R1 (watch-process): Follow folders in a process of their own
 
@@ -463,3 +463,24 @@ From the user's answers of 2026-12-27 to Q188 (watches in a process of their own
   3. Build it. The other rules of the quit stay: disk requests that aren't writes still end the process after two seconds, and its programs are ended either way.
   4. A windowless run never shows the question: it logs it and goes on waiting, as today.
   5. Run the suite. Expected: passes. Commit by the commit skill.
+
+## Task R13 (members-only): Use an outer lockfile only for its members
+
+`fix(app): Read libraries only of a workspace's members`
+
+- Files: change `app/desktop/libraries/python.ts`, `app/desktop/libraries/python-project.ts`, `CHANGELOG.md`; test `app/tests/libraries.test.ts`.
+- Interfaces: consumes `rootOf` of `app/desktop/libraries/python-project.ts`; removes `lockedAround`.
+- Steps:
+  1. Write `an unrelated project further up lends no library` in `app/tests/libraries.test.ts`: a repository without a `uv.lock` in a folder of another project that has one, both for the list and for opening a library's file; a member still has the root's; a member that the lockfile doesn't name yet has none, and is told `uv lock` with its folder. Run it. Expected: fails where a file is opened, and where the command is missing.
+  2. Decide by one rule in both places. Keep an open library file open while `uv.lock` is being written.
+  3. Run the suite. Expected: passes. Commit by the commit skill.
+
+## Task R14 (quiet-problems): Leave closed problems closed
+
+`fix(app): Leave the problems closed after a refusal`
+
+- Files: change `app/ui/servers.tsx`, `CHANGELOG.md`; test `app/tests/ui/servers.spec.tsx`.
+- Interfaces: none new.
+- Steps:
+  1. Change `each restart from the palette that is refused opens the problems again` in `app/tests/ui/servers.spec.tsx`: once closed, the list stays closed at each new refusal, and the mark in the top row tells of it, to a screen reader too. The first problem still opens it, and so does the first one after all were solved. Run it. Expected: fails, since it opens again.
+  2. Remove what opened it again. Run the suite. Expected: passes. Commit by the commit skill.
