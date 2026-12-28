@@ -389,7 +389,10 @@ const PARTS: Record<string, string[]> = {
     "() => focusOn(backId(note, use))",
     "() => focusOn(markId(note, use))",
   ],
-  "menu.tsx": ["moveFocus"],
+  "menu.tsx": [
+    "moveFocus",
+    '(event) => event.key === "Tab" && event.preventDefault()',
+  ],
   // The first closes the search and runs its command.
   "name-search.tsx": [
     "() => { if (!manage.isEnabled) return; onClose(); manage.run(); }",
