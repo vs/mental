@@ -651,17 +651,6 @@ test("gives a page for any text", async () => {
 const codes = (length: number, count: number) =>
   `\`\`\`py\n${"1".repeat(length)}\n\`\`\`\n`.repeat(count);
 
-test("reads a text of as many parts as a page can have, and no more", () => {
-  // Colored code counts by its length, and a rule is one part.
-  const length = (MOST_PARTS / 5 - 1) * CODE_PER_PART;
-  const most = codes(length, 5);
-  const oneLess = codes(length, 4) + codes(length - CODE_PER_PART, 1);
-  expect(blocksOf(oneLess)).toHaveLength(5);
-  expect(blocksOf(most)).toHaveLength(5);
-  expect(blocksOf(`${oneLess}***`)).toHaveLength(6);
-  expect(() => pageOf(`${most}***`)).toThrow("too many parts");
-});
-
 test("counts the cells that lines of a table leave out", () => {
   const wide = `|${"a|".repeat(200)}`;
   // In a table of a line of 200, each line of one cell has 200 too.
@@ -752,6 +741,21 @@ test.each<[string, string, number]>([
   const most = mostOf(costOf, 2);
   expect(() => pageOf(`${symbol} `.repeat(most))).not.toThrow();
   expect(() => pageOf(`${symbol} `.repeat(most + 1))).toThrow("too many parts");
+});
+
+test("reads a text of as many parts as a page can have, and no more", () => {
+  // They take most of the parts in a short text, which is fast to read.
+  const emoji = "🗑 ".repeat(800);
+  const partsOfEmoji = 2 + 101 * 800 + costOfLetters(800);
+  const pageWith = (parts: number) => {
+    const length = (parts - partsOfEmoji - 1) * CODE_PER_PART;
+    return `${emoji}\n\n${codes(length, 1)}`;
+  };
+  expect(blocksOf(pageWith(MOST_PARTS - 1))).toHaveLength(2);
+  expect(blocksOf(pageWith(MOST_PARTS))).toHaveLength(2);
+  // A rule is one part.
+  expect(blocksOf(`${pageWith(MOST_PARTS - 1)}***`)).toHaveLength(3);
+  expect(() => pageOf(`${pageWith(MOST_PARTS)}***`)).toThrow("too many parts");
 });
 
 test.each<[string, (letters: string) => string, number]>([
