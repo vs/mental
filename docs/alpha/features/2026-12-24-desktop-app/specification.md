@@ -94,7 +94,7 @@ One new TypeScript component, `app/`, with three parts:
 | Kept | What |
 |---|---|
 | For the app, in `main-window.json` | The main window's size and position, whether it was maximized or full screen, and the zoom level, which both windows share |
-| For each workspace, in `view-states/<workspace>.json` | The tabs in order, each temporary or lasting, and the active one; for each tab the cursor, the selection and the scroll position; Back and Forward with the position in them; whether the sidebar is shown, its scroll position, and the open repositories, folders and library sections in it; whether the source had the keyboard focus |
+| For each workspace, in `view-states/<workspace>.json` | The tabs in order, each temporary or lasting, and the active one; for each tab its view, the cursor, the selection, the scroll position and the line at the top; Back and Forward with the position in them; whether the sidebar is shown, its scroll position, and the open repositories, folders and library sections in it; whether the source had the keyboard focus |
 
 - **Not restored:** running builds, usages and name searches, dialogs, menus, the palette, half-typed text, and Manage Workspaces. They would start work nobody asked for, or show something out of its context.
 - **When it is saved:** within a second of each change, and before the app quits, which waits for the last write as it does for every other. After 10 seconds it asks whether to keep waiting or to quit without the last change. A crash costs about the last second. Files are written like the workspaces, with a format version, and never into a repository. No source text is stored.
@@ -128,7 +128,7 @@ One new TypeScript component, `app/`, with three parts:
 
 ### Markdown
 
-- `.md` and `.markdown` files open as a formatted page: a view beside the code reader, chosen in the one place where further views will join. A button in the page's header and Command-E switch to the source and back at the same place. The choice belongs to the tab and is restored with it.
+- `.md` and `.markdown` files open as a formatted page: a view beside the code reader, chosen in the one place where further views will join. A button in the page's header and Command-E switch to the source and back at the same place. The choice belongs to the tab and is restored with it. A jump to a line shows the source. Command-F on a page opens its source at the same place, with the search.
 - It shows GitHub's Markdown: headings, emphasis, lists, task lists, quotes, callouts, tables, footnotes, rules, links and code, with Python and Rust colored. HTML in a file shows as text. The front matter, which starts with a key and its colon, shows as plain text above the page. A table is as wide as its longest line, so no text is left out. Select All selects the page alone while the page has the focus.
 - **Links** to a heading scroll there. A relative path opens that file if it is in the workspace, by the checks for every other file, and is a step of Back and Forward. `https:` opens in the user's browser. Nothing else opens.
 - **Images** are files of the repository, up to 20 MB, in PNG, JPEG, GIF, WebP or SVG, and an SVG only as an image, so that nothing in it runs. One from the internet isn't loaded, since a file could then make the app contact a server: its text and a link show instead.
