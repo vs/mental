@@ -1410,7 +1410,7 @@ test("a state that comes late gives the source no focus", async () => {
   await restartLate(focusLeft(), async () => {});
   await expect.poll(firstVisibleLine).toBe("line_100 = 100");
   await seconds(0.3);
-  await expect.element(page.getByRole("textbox")).not.toHaveFocus();
+  expect(document.activeElement).toBe(document.body);
 });
 
 test("a source isn't saved with a focus that something else has at the start", async () => {

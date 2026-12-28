@@ -1,4 +1,10 @@
-import { type RefObject, useEffect, useEffectEvent } from "react";
+import {
+  type RefObject,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+} from "react";
 
 let isGiving = false;
 /** Whether the focus that comes in now comes from here, not from the user. */
@@ -28,4 +34,22 @@ export function useRestoreLostFocusAfter(
     if (!active) return;
     return () => restore();
   }, [active]);
+}
+
+/** When the component goes and its `part` had the focus, focuses a target. */
+export function useGiveFocusOn(
+  part: RefObject<HTMLElement | null>,
+  ...targets: RefObject<HTMLElement | null>[]
+): void {
+  const hadFocus = useRef(false);
+  const restore = useEffectEvent(() => {
+    if (hadFocus.current) restoreLostFocus(...targets);
+  });
+  useLayoutEffect(() => {
+    const shown = part.current as HTMLElement;
+    return () => {
+      hadFocus.current = shown.contains(document.activeElement);
+    };
+  }, [part]);
+  useEffect(() => () => restore(), []);
 }

@@ -16,7 +16,11 @@ import { mainCommands, type Reader } from "./commands.ts";
 import { type Jumps, useJumps } from "./jumps.ts";
 import { useLastInput } from "./last-input.ts";
 import { useLinks } from "./links.tsx";
-import { restoreLostFocus, useRestoreLostFocusAfter } from "./lost-focus.ts";
+import {
+  restoreLostFocus,
+  useGiveFocusOn,
+  useRestoreLostFocusAfter,
+} from "./lost-focus.ts";
 import { Actions, NameSearch, usePicked } from "./name-search.tsx";
 import { type OpenFiles, useOpenFiles } from "./open-files.ts";
 import { Palette } from "./palette.tsx";
@@ -241,7 +245,6 @@ function Page(app: MainWindow) {
   const { main, source } = app.page;
   const focusAfterwards = [source, main];
   const { viewState } = files;
-  useRestoreLostFocusAfter(viewState.notice !== undefined, ...focusAfterwards);
 
   function open(spot: Spot) {
     // The source takes the focus from what is around it.
@@ -267,9 +270,10 @@ function Page(app: MainWindow) {
           />
         )}
         {viewState.notice && (
-          <Problem
+          <Notice
             message={viewState.notice}
-            buttons={[{ label: "Close", onClick: viewState.closeNotice }]}
+            viewState={viewState}
+            focusAfterwards={focusAfterwards}
           />
         )}
         {app.listed && (
@@ -294,6 +298,24 @@ function Page(app: MainWindow) {
       />
       <Pickers app={app} onOpen={open} focusAfterwards={focusAfterwards} />
     </>
+  );
+}
+
+/** Closes by itself too, once what it says is over. */
+function Notice(props: {
+  message: string;
+  viewState: MainWindow["files"]["viewState"];
+  focusAfterwards: RefObject<HTMLElement | null>[];
+}) {
+  const { message, viewState, focusAfterwards } = props;
+  const alert = useRef<HTMLDivElement>(null);
+  useGiveFocusOn(alert, ...focusAfterwards);
+  return (
+    <Problem
+      message={message}
+      buttons={[{ label: "Close", onClick: viewState.closeNotice }]}
+      alertRef={alert}
+    />
   );
 }
 

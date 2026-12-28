@@ -1,4 +1,5 @@
 import { TriangleExclamationPoint } from "lucide-react";
+import type { RefObject } from "react";
 import type { Labels } from "./state/tabs.ts";
 
 interface Button {
@@ -14,11 +15,12 @@ export function Problem(props: {
   /** Beside the alert, which a screen reader says in one go. */
   said?: { by: string; text: string } | null;
   buttons?: Button[];
+  alertRef?: RefObject<HTMLDivElement | null>;
 }) {
-  const { message, command, said, buttons = [] } = props;
+  const { message, command, said, buttons = [], alertRef } = props;
   return (
     <>
-      <div role="alert" className="unlisted">
+      <div ref={alertRef} role="alert" className="unlisted">
         <TriangleExclamationPoint size={15} className="warning" />
         <p>{message}</p>
         {command && <code>{command}</code>}
