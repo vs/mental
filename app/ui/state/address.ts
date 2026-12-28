@@ -136,7 +136,7 @@ function innermost(path: string, repositories: Folder[]): Folder | undefined {
 }
 
 /** What isn't an encoded byte stands for itself. */
-function decoded(text: string): string {
+export function decoded(text: string): string {
   const encoder = new TextEncoder();
   const bytes = text
     .split(/(%[0-9a-f]{2})/i)

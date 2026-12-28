@@ -7,6 +7,7 @@ import type {
 } from "../host/contract.ts";
 import { brokenOff } from "./answers.ts";
 import { isChanged } from "./open-files.ts";
+import { isTooRepeated, MOST_COPIES } from "./repeated.ts";
 import { tabId } from "./state/tabs.ts";
 
 /** What a page shows for an image of a repository or a library. */
@@ -226,9 +227,13 @@ const DAMAGED = failed("The image is damaged or empty.");
 const MOVING = failed(
   "The image may move, which the system asks to avoid, and it can't be drawn still.",
 );
+const TOO_REPEATED = failed(
+  `The image repeats its parts more than ${MOST_COPIES.toLocaleString("en")} times, which would take too long to draw.`,
+);
 
 /** It is measured first, so that the text around it moves only once. */
 async function pictureOf({ type, bytes }: RepositoryImage): Promise<Picture> {
+  if (type === "image/svg+xml" && isTooRepeated(bytes)) return TOO_REPEATED;
   const image = new Image();
   const picture = await loaded(image, new Blob([bytes], { type }));
   if (picture.state !== "shown") return picture;

@@ -6,6 +6,7 @@ import {
   MOST_PICTURES,
   MOST_PIXELS,
 } from "../../ui/pictures.ts";
+import { MOST_COPIES } from "../../ui/repeated.ts";
 import { reduceMotion } from "../support/contrast.ts";
 import { edgeColors } from "../support/pixels.ts";
 import type { LiveAnswers } from "../support/recorded-host.ts";
@@ -319,6 +320,49 @@ test("an image without room among the others is shown once it is small", async (
   tellChanged(host, "b.svg");
   await vi.waitFor(() => expect(pictures()).toHaveLength(2));
 });
+
+const drawing = (inside: string) =>
+  imageIn("image/svg+xml", [
+    `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="40" height="20">${inside}</svg>`,
+  ]);
+/** Ten times as many copies for each level. */
+const nested = (levels: number, address = 'href="#l') =>
+  drawing(
+    Array.from({ length: levels }, (_, at) => {
+      const inside =
+        at === 0 ? "<path/>" : `<use ${address}${at - 1}"/>`.repeat(10);
+      return `<g id="l${at}">${inside}</g>`;
+    }).join(""),
+  );
+const copies = (count: number) =>
+  drawing(`<g id="a">${"<path/>".repeat(count - 1)}</g><use href="#a"/>`);
+
+test.for([
+  ["one less than the most copies", () => copies(MOST_COPIES - 1), true],
+  ["the most copies", () => copies(MOST_COPIES), true],
+  ["one more than that", () => copies(MOST_COPIES + 1), false],
+  ["more parts than that, and no copies", () => plain(MOST_COPIES + 1), true],
+  ["a few levels of copies", () => nested(4), true],
+  ["many levels of copies", () => nested(6), false],
+  ["them in the old spelling", () => nested(6, 'xlink:href="#l'), false],
+  ["them in an odd spelling", () => nested(6, 'href="#%6c'), false],
+  ["a copy of itself", () => drawing('<g id="a"><use href="#a"/></g>'), false],
+  [
+    "copies of nothing",
+    () => drawing('<use/><use href="#none"/><use href="#%"/><use href="a"/>'),
+    true,
+  ],
+] as const)("an SVG with %s", async ([, image, isShown]) => {
+  const left = watchAddresses();
+  await openPage("![A](a.svg)", image);
+  if (isShown) await expect.element(picture("A")).toBeVisible();
+  else {
+    await expect.element(shownPage).toMatchTextContent("repeats its parts");
+    expect(left()).toBe(0);
+  }
+});
+
+const plain = (count: number) => drawing("<path/>".repeat(count));
 
 test("moves unless less motion is asked for", async () => {
   await openPage("![A](a.gif)", () => imageIn("image/gif", [MOVING]));
