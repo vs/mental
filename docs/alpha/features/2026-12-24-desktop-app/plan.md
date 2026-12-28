@@ -673,8 +673,8 @@ From the user's answers of 2026-12-27 to Q188 (watches in a process of their own
 - Interfaces: none. The app doesn't change.
 - Steps:
   1. From the answer to Q203, add to the answers' design language the color of the line numbers, the ground behind the question that removes something, the size of the text in a picker's search field and the size of the check in a done task, each as the app has it, in both themes.
-  2. From the answer to Q202, say in the answers' release process that the licenses of the crates inside `ty` have to be in the package before the app is given to anyone else.
-  3. Render both documents with alpha's update. Compare the four values with `app/ui/theme.css` and `app/ui/markdown.tsx`. Commit by the commit skill.
+  2. From the answer to Q202, say in CONTRIBUTING.md's release text that the licenses of the crates inside `ty` have to be in the package before the app is given to anyone else.
+  3. Render the design language with alpha's update. Compare the four values with `app/ui/theme.css` and `app/ui/markdown.tsx`. Commit by the commit skill.
 
 ## Task R33 (guarding-tests): Make two tests guard what they name
 
