@@ -321,8 +321,10 @@ function useOpenFolders(filesOf: (repository: string) => string[]) {
       const paths = filesOf(repository);
       if (paths.length === 0) continue;
       unchecked.current.delete(repository);
-      const open = foldersThere(openFolders(repository), paths);
-      setFoldersOf((held) => new Map(held).set(repository, open));
+      setFoldersOf((held) => {
+        const open = held.get(repository) ?? nothingOpen;
+        return new Map(held).set(repository, foldersThere(open, paths));
+      });
     }
   });
 
