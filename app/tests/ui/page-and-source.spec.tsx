@@ -1,6 +1,11 @@
 import { expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import type { FileContent, ViewState } from "../../host/contract.ts";
+import type {
+  FileContent,
+  Found,
+  Reply,
+  ViewState,
+} from "../../host/contract.ts";
 import type { LiveAnswers } from "../support/recorded-host.ts";
 import { shared } from "../support/recorded-host.ts";
 import {
@@ -14,6 +19,8 @@ import {
 import {
   cursorLine,
   firstVisibleLine,
+  middleOf,
+  mouse,
   scroller,
   selection,
 } from "../support/source.ts";
@@ -130,6 +137,24 @@ test("a source that is too short to scroll keeps the place of its page", async (
   expect(shown().scrollTop).toBe(1200);
 });
 
+test("a page that is too short to scroll keeps the place of its source", async () => {
+  await openPage({
+    "README.md": rowsOf(300, (at) => (at % 10 ? "" : `word ${at / 10}`)),
+  });
+  await switcher.click();
+  await expect.element(source).toBeVisible();
+  scroller().scrollTop = 1e6;
+  await scrollIsTold();
+  const { scrollTop } = scroller();
+  await switcher.click();
+  await pageIsRead();
+  const { scrollHeight, clientHeight } = shown();
+  expect(shown().scrollTop).toBe(scrollHeight - clientHeight);
+  await switcher.click();
+  await expect.element(source).toBeVisible();
+  expect(scroller().scrollTop).toBe(scrollTop);
+});
+
 test("the cursor and the selection of the source are there again", async () => {
   await openPage();
   await switcher.click();
@@ -170,6 +195,40 @@ test("the button says what it does, in a Markdown file alone", async () => {
   tellChanged(host, "b.md");
   await expect.element(page.getByText(/This file was deleted/)).toBeVisible();
   await expect.element(switcher).not.toBeInTheDocument();
+});
+
+test("the shortcut changes nothing while a file isn't text", async () => {
+  const disk: Disk = { "README.md": { kind: "not-text" } };
+  const host = await showFiles(disk);
+  await row("README.md").dblClick();
+  await expect.element(page.getByText(/isn't text/)).toBeVisible();
+  await userEvent.keyboard(SWITCH);
+  disk["README.md"] = "# Read";
+  tellChanged(host, "README.md");
+  await expect.element(shownPage).toBeVisible();
+});
+
+test("a late answer does nothing once the view is another", async () => {
+  const later = Promise.withResolvers<Reply<Found[]>>();
+  const place = { repository: shared.id, path: "a.py", line: 0, column: 0 };
+  const answers = { "navigation.declaration": () => later.promise };
+  const host = await openPage({ "a.py": "one = 1" }, answers);
+  await switcher.click();
+  await page
+    .getByText("word 3", { exact: true })
+    .click({ scroll: "none", position: { x: 5, y: 8 } });
+  await userEvent.keyboard("{F12}");
+  await expect
+    .poll(() => host.asked.map(([name]) => name))
+    .toContain("navigation.declaration");
+  await userEvent.keyboard(SWITCH);
+  later.resolve({
+    ok: true,
+    value: [{ place, installedCopy: null, problem: null }],
+  });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  await expect.element(shownTab).toHaveAccessibleName("README.md");
+  await expect.element(tab("a.py")).not.toBeInTheDocument();
 });
 
 test("the shortcut works from the sidebar, and leaves the focus there", async () => {
@@ -315,6 +374,24 @@ test("a page whose file grows above the limit is source until it shrinks", async
   await expect.element(shownTab).toHaveAccessibleName(/README\.md/);
 });
 
+test("the mouse selects what it is dragged over in a focused page", async () => {
+  await openPage();
+  shown().focus();
+  const first = page.getByText("word 3", { exact: true }).element();
+  const last = page.getByText("word 6", { exact: true }).element();
+  const { x, y } = middleOf(first);
+  const start = x - first.getBoundingClientRect().width / 2 + 1;
+  await mouse("mousePressed", { x: start, y });
+  await mouse("mouseMoved", middleOf(last));
+  await mouse("mouseReleased", middleOf(last), 0);
+  expect(getSelection()?.toString().split(/\n+/)).toEqual([
+    "word 3",
+    "word 4",
+    "word 5",
+    "word 6",
+  ]);
+});
+
 test("a copy of the page is the text that it shows", async () => {
   await openPage({
     "README.md": "# Read *me*\n\nSee [a page](b.md) &amp; `it`",
@@ -342,3 +419,15 @@ test.for([
     await expect.poll(() => selection().text).toBe("word 41");
   },
 );
+
+test("a search from the source of a Markdown file stays in it", async () => {
+  await openPage();
+  shown().focus();
+  await userEvent.keyboard(SWITCH);
+  await expect.element(source).toHaveFocus();
+  await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
+  const field = page.getByRole("textbox", { name: "Find" });
+  await expect.element(field).toHaveFocus();
+  await expect.element(source).toBeVisible();
+  await expect.element(shownPage).not.toBeInTheDocument();
+});
