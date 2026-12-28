@@ -1,11 +1,10 @@
-import { type ReactNode, useState } from "react";
+import type { ReactNode } from "react";
 import type { FileContent } from "../host/contract.ts";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
 import { MarkdownView } from "./markdown.tsx";
 import { useMarkdownPage } from "./markdown-page.ts";
 import { SourceView, type SourceViewProps } from "./source.tsx";
 import type { Spot } from "./state/history.ts";
-import { isMarkdown } from "./state/markdown.ts";
 import { fileName } from "./state/tabs.ts";
 
 interface FileViewProps extends Omit<SourceViewProps, "spot"> {
@@ -14,18 +13,13 @@ interface FileViewProps extends Omit<SourceViewProps, "spot"> {
   onPageSpot: (spot: Spot) => void;
 }
 
-/** A file in the view that suits it. The source suits every file. */
+/** A file in the view that its tab has. Only a text can be a page. */
 export function FileView(props: FileViewProps) {
-  const { content, spotNow, arrived } = props;
+  const { content, spotNow } = props;
   const spot = spotNow();
-  const [last, setLast] = useState({ arrived, spot });
-  if (arrived && arrived !== last.arrived) setLast({ arrived, spot: arrived });
-
-  const isPage =
-    content.kind === "text" &&
-    isMarkdown(spot.place.path) &&
-    !isInSource(last.spot);
-  if (!isPage) return <SourceView {...props} spot={spot} />;
+  if (content.kind !== "text" || spot.view !== "page") {
+    return <SourceView {...props} spot={spot} />;
+  }
   if (content.highlight) {
     return <MarkdownFile {...props} content={content} />;
   }
@@ -36,10 +30,6 @@ export function FileView(props: FileViewProps) {
     </SourceInstead>
   );
 }
-
-/** Whether it names a line, or was left somewhere in the source. */
-const isInSource = ({ place, scrollTop }: Spot) =>
-  scrollTop !== 0 || place.line > 0 || place.column > 0;
 
 function MarkdownFile(
   props: FileViewProps & { content: Extract<FileContent, { kind: "text" }> },

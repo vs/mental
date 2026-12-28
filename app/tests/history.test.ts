@@ -75,6 +75,16 @@ test("back and forward keep the place they leave as it is left", () => {
   );
 });
 
+test("the page and the source of one place are two steps", () => {
+  const page: Spot = { ...a, view: "page" };
+  expect(jumps(page, a)).toEqual(historyAt([page, a], 1));
+  expect(jumps(b, a, { ...a, view: "source" }).spots).toEqual([b, a]);
+  const cut = jumps(page, b, a);
+  const kept = ({ path }: Spot["place"]) => path === "a.py";
+  expect(keepSpots(cut, a, kept)).toEqual(historyAt([page, a], 1));
+  expect(leave(historyAt([b, a], 0), page).spots).toEqual([b, page, a]);
+});
+
 test("a file that was only shown is between the places around it", () => {
   expect(back(historyAt([a, b, c], 1), d)).toEqual(historyAt([a, b, d, c], 1));
   expect(forward(historyAt([a, b, c], 1), d)).toEqual(

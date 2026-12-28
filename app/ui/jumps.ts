@@ -66,14 +66,14 @@ export function useJumps(
     setShown(undefined);
   }
 
-  function goTo(goal: Goal): void {
-    const { place, scrollTop, content, installedCopy, problem } = goal;
+  function goTo({ problem, ...spot }: Goal): void {
+    const { place } = spot;
     forget();
     if (!isAdded(place, repositories)) {
       say({ message: removedWith(place) });
       return;
     }
-    files.visit({ place, scrollTop, content, installedCopy });
+    files.visit(spot);
     const reached = pageOf(tabId(place));
     if (problem) setShown({ outcome: { message: problem }, page: reached });
   }

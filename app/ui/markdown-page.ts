@@ -11,9 +11,9 @@ const readings = new WeakMap<object, Reading>();
 
 /**
  * The page of a Markdown text, and the text it is of. There is none until it is
- * read. While a changed text
- * is read, the page before it stays. A text that changes during a reading waits
- * for its end, or a file that keeps changing would never show.
+ * read. While a changed text is read, the page before it stays. A text that
+ * changes during a reading waits for its end, or a file that keeps changing
+ * would never show.
  */
 export function useMarkdownPage(content: { text: string }) {
   const [asked, setAsked] = useState(content);

@@ -163,6 +163,10 @@ const savedPlace = place.extend({
   anchor: place.pick({ line: true, column: true }).optional(),
   /** In pixels. Without it, the view puts the line in its middle. */
   scrollTop: z.number().min(0).optional(),
+  /** How the tab shows the file. A file from before there was a choice has none. */
+  view: z.enum(["page", "source"]).optional(),
+  /** The line at the top of the view, from 0, and how far within it. */
+  topLine: z.number().min(0).optional(),
   /** For a place found through an installed copy, the declaration there. */
   installedCopy: place.optional(),
 });

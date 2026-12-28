@@ -1,4 +1,10 @@
-import { ArrowLeft, ArrowRight, TextSearch } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  BookOpen,
+  CodeXml,
+  TextSearch,
+} from "lucide-react";
 import { type Ref, type RefObject, useRef } from "react";
 import type { OpenFile, Place, Repository } from "../host/contract.ts";
 import { shownName } from "../host/raw-name.ts";
@@ -13,12 +19,14 @@ import type { KnownServers } from "./servers.tsx";
 import type { Reader } from "./commands.ts";
 import type { SourceActions } from "./source.tsx";
 import type { Spot } from "./state/history.ts";
+import { isMarkdown } from "./state/markdown.ts";
 import {
   fileName,
   isLibraryFile,
   shortDetail,
   type Tab,
 } from "./state/tabs.ts";
+import { movedTo } from "./state/text-change.ts";
 import { TabList, type TabLook, TabPage } from "./tabs.tsx";
 
 export function SourceTabs(props: {
@@ -147,7 +155,7 @@ export function SourcePage(props: SourcePageProps) {
   return (
     <TabPage
       ref={page}
-      controls={controls}
+      controls={controlsOf(isText ? spotOf(tab) : undefined)}
       trail={trailOf(tab, repositories)}
       remark={spotOf(tab).installedCopy && <ThroughCopy />}
       aria-busy={answer === undefined}
@@ -196,17 +204,16 @@ function actionsIn(
     line,
     column,
   });
-  const spot = () => spotOf({ repository, path });
+  function spot(): Spot {
+    const last = spotOf({ repository, path });
+    if (keptContent) return movedTo(last, keptContent);
+    return { ...last, content: undefined };
+  }
   return {
     onCursor: (head, anchor) =>
-      setSpot({
-        ...spot(),
-        place: placeAt(head),
-        anchor,
-        content: keptContent,
-      }),
-    onScroll: (scrollTop) =>
-      setSpot({ ...spot(), scrollTop, content: keptContent }),
+      setSpot({ ...spot(), place: placeAt(head), anchor }),
+    onScroll: (scrollTop, topLine = spot().topLine) =>
+      setSpot({ ...spot(), scrollTop, topLine }),
     onMove: jumps.forget,
     onJump(name, corner, found) {
       if (!name) jumps.sayNoName("press F12 to go to its declaration.");
@@ -223,7 +230,8 @@ function actionsIn(
   };
 }
 
-const controls = (
+/** `text` is where the user is in the open file, if that is a text. */
+const controlsOf = (text: Spot | undefined) => (
   <>
     <CommandButton id="history.back">
       <ArrowLeft size={16} />
@@ -234,6 +242,14 @@ const controls = (
     <CommandButton id="source.usages">
       <TextSearch size={16} />
     </CommandButton>
+    {text && isMarkdown(text.place.path) && (
+      <CommandButton
+        id="view.switch"
+        label={text.view === "page" ? "Show source" : "Show page"}
+      >
+        {text.view === "page" ? <CodeXml size={16} /> : <BookOpen size={16} />}
+      </CommandButton>
+    )}
   </>
 );
 

@@ -75,7 +75,12 @@ export function MarkdownView(props: {
     const { lines, untouchedTop } = drawn.current as Drawn;
     if (scrollTop === untouchedTop) return;
     drawn.current = { lines, untouchedTop: undefined };
-    onSpot({ ...spotNow(), topLine: lines.lineAt(scrollTop), content });
+    onSpot({
+      ...spotNow(),
+      scrollTop: undefined,
+      topLine: lines.lineAt(scrollTop),
+      content,
+    });
   }
   useEffect(() => selectOnly(scroller.current as HTMLElement), []);
 

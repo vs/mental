@@ -513,48 +513,51 @@ test.for([
   await expect.element(shownPage).toBeVisible();
 });
 
-test("a jump within the shown page goes to the source, and back to the page", async () => {
-  const place = { repository: shared.id, path: "README.md" };
-  const host = await showFiles(
-    { "README.md": `# One\n\n${"word\n\n".repeat(200)}`, "a.py": "word" },
-    {
-      "usages.find": () => ({
-        ok: true,
-        value: { searching: [shared.id], problems: [], omitsUses: false },
-      }),
-    },
-  );
-  await row("a.py").dblClick();
-  await expect.element(textbox).toHaveTextContent("word");
-  (textbox.element() as HTMLElement).focus();
-  await userEvent.keyboard("{Shift>}{F12}{/Shift}");
-  const isSearch = ([name]: [string, ...unknown[]]) => name === "usages.find";
-  await expect.poll(() => host.asked.filter(isSearch)).toHaveLength(1);
-  const [, asked] = host.asked.find(isSearch) as [
-    string,
-    Params<"usages.find">,
-  ];
-  host.tell("usages.found", {
-    search: asked.search,
-    usages: [
+test.for([0, 2])(
+  "a jump to line %i of the shown page goes to the source, and back to the page",
+  async (line) => {
+    const place = { repository: shared.id, path: "README.md" };
+    const host = await showFiles(
+      { "README.md": `# One\n\n${"word\n\n".repeat(200)}`, "a.py": "word" },
       {
-        place: { ...place, line: 2, column: 0 },
-        line: "word",
-        name: { from: 0, to: 4 },
-        match: "exact",
+        "usages.find": () => ({
+          ok: true,
+          value: { searching: [shared.id], problems: [], omitsUses: false },
+        }),
       },
-    ],
-  });
-  await row("README.md").dblClick();
-  await expect.element(shownPage).toHaveAttribute("aria-busy", "false");
-  shown().scrollTop = 300;
-  await page.getByRole("option").click();
-  await expect.element(textbox).toBeVisible();
-  await expect.element(shownPage).not.toBeInTheDocument();
-  await button("Back").click();
-  await expect.element(shownPage).toBeVisible();
-  expect(shown().scrollTop).toBe(300);
-});
+    );
+    await row("a.py").dblClick();
+    await expect.element(textbox).toHaveTextContent("word");
+    (textbox.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Shift>}{F12}{/Shift}");
+    const isSearch = ([name]: [string, ...unknown[]]) => name === "usages.find";
+    await expect.poll(() => host.asked.filter(isSearch)).toHaveLength(1);
+    const [, asked] = host.asked.find(isSearch) as [
+      string,
+      Params<"usages.find">,
+    ];
+    host.tell("usages.found", {
+      search: asked.search,
+      usages: [
+        {
+          place: { ...place, line, column: 0 },
+          line: "word",
+          name: { from: 0, to: 4 },
+          match: "exact",
+        },
+      ],
+    });
+    await row("README.md").dblClick();
+    await expect.element(shownPage).toHaveAttribute("aria-busy", "false");
+    shown().scrollTop = 300;
+    await page.getByRole("option").click();
+    await expect.element(textbox).toBeVisible();
+    await expect.element(shownPage).not.toBeInTheDocument();
+    await button("Back").click();
+    await expect.element(shownPage).toBeVisible();
+    expect(shown().scrollTop).toBe(300);
+  },
+);
 
 test("a place saved in the source is restored there, and saved unchanged", async () => {
   const text = "words\n\n".repeat(200);
@@ -597,15 +600,17 @@ test("a place saved in the source is restored there, and saved unchanged", async
     .poll(() => shown().scrollHeight)
     .toBeGreaterThan(shown().clientHeight);
   shown().scrollTop = 400;
-  await expect.poll(() => saved.at(-1)?.active).toBe(2);
+  await expect.poll(() => saved.at(-1)?.tabs[2]?.topLine).toBeGreaterThan(0);
   expect(
-    saved.at(-1)?.tabs.map(({ line, scrollTop }) => [line, scrollTop]),
+    saved
+      .at(-1)
+      ?.tabs.map(({ line, scrollTop, view }) => [line, scrollTop, view]),
   ).toEqual([
-    [40, 700],
-    [0, 700],
-    [0, 0],
-    [2, 0],
-    [0, 0],
+    [40, 700, "source"],
+    [0, 700, "source"],
+    [0, undefined, "page"],
+    [2, 0, "source"],
+    [0, 0, "source"],
   ]);
 });
 

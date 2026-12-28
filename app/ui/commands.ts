@@ -61,6 +61,8 @@ export interface MainState {
     goBack(): void;
     goForward(): void;
   };
+  /** Only for a file that can show as a page and as its source. */
+  onSwitchView: (() => void) | undefined;
   /** Only while a tab shows a file's text. */
   reader: Reader | null;
   /** Of the declaration in front, if it was found through one. */
@@ -94,6 +96,13 @@ export function mainCommands(state: MainState): Command[] {
   return [
     ...pickerCommands(state.onPick),
     ...readerCommands(state),
+    {
+      id: "view.switch",
+      title: "Switch between page and source",
+      keys: "CmdOrCtrl+E",
+      isEnabled: state.onSwitchView !== undefined,
+      run: () => state.onSwitchView?.(),
+    },
     ...historyCommands(state.history),
     {
       id: "tab.close",

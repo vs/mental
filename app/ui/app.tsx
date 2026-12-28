@@ -34,6 +34,7 @@ import { SidebarToggle } from "./sidebar-toggle.tsx";
 import { useSourceFocus } from "./source-focus.ts";
 import { SourcePage, SourceTabs } from "./source-tabs.tsx";
 import type { Spot } from "./state/history.ts";
+import { isMarkdown } from "./state/markdown.ts";
 import { toldApart } from "./state/tabs.ts";
 import { Switcher } from "./switcher.tsx";
 import { useCommands } from "./use-commands.ts";
@@ -96,7 +97,6 @@ function useApp(host: Host) {
   const builds = useBuilds(host, workspace, selected?.repository);
   const usages = inPlaceOf(builds, useUsages(host, workspace));
   const jumps = useJumps(host, files, workspace, usages.find);
-  const [reader, setReader] = useState<Reader | null>(null);
   const trust = ({ id, path }: Repository) =>
     ask("workspace.trust", { repository: id, path });
 
@@ -112,7 +112,8 @@ function useApp(host: Host) {
     onToggleSidebar: sidebar.toggle,
     onCloseTab: closingOf(files, page, sidebar),
     history: historyOf(files, jumps, page),
-    reader,
+    onSwitchView: switchingOf(files, jumps, page),
+    reader: page.reader,
     installedCopy: selected && files.spotOf(selected).installedCopy,
     onGoTo: (place) => jumps.goTo({ place }),
     builds,
@@ -131,7 +132,6 @@ function useApp(host: Host) {
     builds,
     jumps,
     usages,
-    setReader,
     page,
     trust,
   };
@@ -155,7 +155,9 @@ type PageParts = ReturnType<typeof usePageParts>;
 function usePageParts(workspace: string | undefined) {
   const source = useRef<HTMLElement>(null);
   const main = useRef<HTMLElement>(null);
-  return { source, main, sourceFocus: useSourceFocus(source, workspace) };
+  const [reader, setReader] = useState<Reader | null>(null);
+  const sourceFocus = useSourceFocus(source, workspace);
+  return { source, main, sourceFocus, reader, setReader };
 }
 
 /** Whatever names a repository here then says which one it is. */
@@ -187,6 +189,21 @@ function historyOf(
     canGoForward,
     goBack: visiting(goBack),
     goForward: visiting(goForward),
+  };
+}
+
+/** A page that can't be drawn has its source in its place already. */
+function switchingOf(
+  { selected, contents, spotOf, switchView }: OpenFiles,
+  jumps: Jumps,
+  { reader }: PageParts,
+) {
+  if (!selected || !isMarkdown(selected.path)) return undefined;
+  if (contents.get(selected.id)?.value?.kind !== "text") return undefined;
+  if (reader && spotOf(selected).view === "page") return undefined;
+  return () => {
+    jumps.forget();
+    switchView(selected);
   };
 }
 
@@ -242,7 +259,7 @@ type MainWindow = ReturnType<typeof useApp>;
 /** What is open, and at its side what was asked about it. */
 function Page(app: MainWindow) {
   const { workspace, files, servers, builds, jumps } = app;
-  const { main, source } = app.page;
+  const { main, source, setReader } = app.page;
   const focusAfterwards = [source, main];
   const { viewState } = files;
 
@@ -285,7 +302,7 @@ function Page(app: MainWindow) {
             onUsages={app.usages.find}
             onTrust={app.trust}
             textRef={source}
-            readerRef={app.setReader}
+            readerRef={setReader}
           />
         )}
       </main>

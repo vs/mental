@@ -87,6 +87,26 @@ test("a restored tab waits until it is shown", () => {
   expect(tabs.selected).toBe(tabId({ repository, path: "b.py" }));
 });
 
+test.each([
+  ["a.md", { line: 0, column: 0, scrollTop: 0 }, "page"],
+  ["a.md", { line: 1, column: 0, scrollTop: 0 }, "source"],
+  ["a.md", { line: 0, column: 1, scrollTop: 0 }, "source"],
+  ["a.md", { line: 0, column: 0, scrollTop: 1 }, "source"],
+  ["a.md", { line: 0, column: 0 }, "source"],
+  ["a.py", { line: 0, column: 0, scrollTop: 0 }, "source"],
+])(
+  "%s left at %o before a tab had a view is shown as its %s",
+  (path, left, view) => {
+    const place = { repository, path, ...left };
+    const { spots } = restored({
+      ...nothingOpen,
+      tabs: [{ ...place, lasting: true }],
+      active: 0,
+    });
+    expect(spots.map((spot) => spot.view)).toEqual([view]);
+  },
+);
+
 test("no text of a file is saved, and no scroll above its top", () => {
   const left: Spot = {
     ...spot("a.py", 3),
@@ -106,6 +126,7 @@ test("no text of a file is saved, and no scroll above its top", () => {
     ...left.place,
     anchor: { line: 2, column: 1 },
     scrollTop: 0,
+    view: "source",
   };
   expect(saved).toEqual({
     format: 1,

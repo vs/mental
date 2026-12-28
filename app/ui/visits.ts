@@ -49,10 +49,12 @@ export function useVisits(shown: {
 
   return {
     history,
-    /** The newest place that a jump, back or forward went to. */
+    /** The newest place that a jump, back, forward or a switch went to. */
     arrived,
     canGoBack: back(history, here()) !== undefined,
     canGoForward: forward(history, here()) !== undefined,
+    /** Goes there without a way back from it. */
+    turnTo: (spot: Spot) => arrive(history, spot),
     goBack: () => move(back),
     goForward: () => move(forward),
     visit: (spot: Spot) => arrive(visit(history, here(), spot), spot),

@@ -396,6 +396,15 @@ test("a file from before the sidebar and the focus were kept still opens", async
   );
 });
 
+test("a file from before a tab had a view still opens", async () => {
+  await mkdir(join(data, "view-states"));
+  await writeFile(pathOf(), JSON.stringify(at(1)));
+  expect(await read()).toEqual(saved(at(1)));
+});
+
+const tabWith = (wrong: object) => ({
+  tabs: [{ ...savedTab("", "a.md"), ...wrong }],
+});
 const sidebarWith = (wrong: object) => ({
   sidebar: { ...closedSidebar, ...wrong },
 });
@@ -411,6 +420,9 @@ test.each([
   ["a folder without a name", sidebarWith(filesOpen(crypto.randomUUID(), ""))],
   ["a folder with a zero", sidebarWith(filesOpen(crypto.randomUUID(), "a\0"))],
   ["a repository without an ID", sidebarWith(filesOpen("shared", "a"))],
+  ["no such view", tabWith({ view: "map" })],
+  ["a page above its top", tabWith({ topLine: -0.1 })],
+  ["a page at no line", tabWith({ topLine: null })],
   ["half a sidebar", { sidebar: { shown: false } }],
   ["an active tab that isn't there", { active: 1 }],
   ["a tab twice", { tabs: [0, 1].map(() => savedTab("", "a.py")) }],

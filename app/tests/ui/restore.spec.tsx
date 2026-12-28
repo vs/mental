@@ -707,7 +707,7 @@ test("a file that can't be shown now keeps its tab and its place", async () => {
   await expect.poll(firstVisibleLine).toBe("line_50 = 50");
   await expect
     .poll(() => saved.at(-1)?.state.tabs[1])
-    .toEqual(threeTabs.tabs[1]);
+    .toEqual({ ...threeTabs.tabs[1], view: "source" });
 });
 
 test("the tabs of a missing repository stay until it is located", async () => {

@@ -21,6 +21,7 @@ import {
   changesLibraries,
   libraryFiles,
 } from "./state/libraries.ts";
+import { isMarkdown } from "./state/markdown.ts";
 import {
   closeTab,
   isLibraryFile,
@@ -423,7 +424,7 @@ function useTabs(host: Host, shown: Workspace | undefined) {
     if (selected?.waits) showWaiting(selected);
   }, [selected]);
 
-  const { dropPlaces, leaveFor, restore, ...visits } = useVisits({
+  const { dropPlaces, leaveFor, restore, turnTo, ...visits } = useVisits({
     workspace,
     isAdded,
     here: () => selected && held.spotOf(selected),
@@ -447,6 +448,11 @@ function useTabs(host: Host, shown: Workspace | undefined) {
     selected,
     openTemporary: (file: OpenFile) => choose(openTemporary(tabs, file), file),
     openLasting: (file: OpenFile) => choose(openLasting(tabs, file), file),
+    /** Shows the page of a file in place of its source, or the other way. */
+    switchView(file: OpenFile): void {
+      const spot = held.spotOf(file);
+      turnTo({ ...spot, view: spot.view === "page" ? "source" : "page" });
+    },
     close: ({ id }: { id: string }) => choose(closeTab(tabs, id)),
     restore(id: string, before: Restored): void {
       held.restore(id, before);
@@ -557,7 +563,11 @@ function useContents(host: Host) {
 }
 
 function startOf({ repository, path }: OpenFile): Spot {
-  return { place: { repository, path, line: 0, column: 0 }, scrollTop: 0 };
+  return {
+    place: { repository, path, line: 0, column: 0 },
+    view: isMarkdown(path) ? "page" : "source",
+    topLine: 0,
+  };
 }
 
 /** Its path starts at the folder that the repository has. */

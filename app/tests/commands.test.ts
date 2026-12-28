@@ -75,6 +75,7 @@ function mainWindow(changes: Partial<MainState> = {}) {
       goBack: doing("back"),
       goForward: doing("forward"),
     },
+    onSwitchView: doing("switch view"),
     reader: {
       find: doing("find"),
       jump: doing("jump"),
@@ -197,6 +198,7 @@ test("each command of the main window does what its title says", () => {
     ["Find usages", ["usages"]],
     ["Show signature", ["signature"]],
     ["Open the installed copy", ["go to", place]],
+    ["Switch between page and source", ["switch view"]],
     ["Back", ["back"]],
     ["Forward", ["forward"]],
     ["Close tab", ["close tab"]],
@@ -240,6 +242,7 @@ test("each command of Manage Workspaces does what its title says", () => {
 test("what can't be done now is disabled, and does nothing", () => {
   const bare = mainWindow({
     shown: undefined,
+    onSwitchView: undefined,
     reader: null,
     installedCopy: undefined,
     onToggleSidebar: () => {},
@@ -264,6 +267,7 @@ test("what can't be done now is disabled, and does nothing", () => {
     "Find usages",
     "Show signature",
     "Open the installed copy",
+    "Switch between page and source",
     "Back",
     "Forward",
     "Close tab",

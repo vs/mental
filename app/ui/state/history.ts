@@ -1,15 +1,24 @@
-import { MOST_SAVED_PLACES, type Place } from "../../host/contract.ts";
+import {
+  MOST_SAVED_PLACES,
+  type Place,
+  type SavedPlace,
+} from "../../host/contract.ts";
 
 export type Point = Pick<Place, "line" | "column">;
 
 /** A place, and how the view shows it. */
 export interface Spot {
   place: Place;
+  /** The source, unless it says the page. */
+  view?: SavedPlace["view"];
   /** Where the selection starts that ends at the place, if there is one. */
   anchor?: Point | undefined;
-  /** Without it, the view puts the place's line in its middle. */
+  /** Of the source. Without it, `topLine` tells where that is scrolled to. */
   scrollTop?: number | undefined;
-  /** The line at the top of the file's page, and how far within it. */
+  /**
+   * The line at the top of the view, and how far within it. Without it, the
+   * source puts the place's line in its middle, and a page is at its start.
+   */
   topLine?: number | undefined;
   /**
    * The text the place was left in. Without it, as for a file whose text is too
@@ -39,7 +48,7 @@ export function visit(
   to: Spot,
 ): History {
   const last = from ?? history.spots[history.at];
-  if (last && isSamePlace(last.place, to.place)) return history;
+  if (last && isSameSpot(last, to)) return history;
   const { spots, at } = leave(history, from);
   const reached = [...spots.slice(0, at + 1), to];
   return latest(reached, reached.length - 1);
@@ -58,7 +67,7 @@ export function leave(history: History, now: Spot | undefined): History {
   if (current && isSameFile(current.place, now.place)) {
     return { spots: spots.with(at, left), at };
   }
-  if (next && isSamePlace(next.place, now.place)) {
+  if (next && isSameSpot(next, now)) {
     return { spots: spots.with(at + 1, left), at: at + 1 };
   }
   return latest(spots.toSpliced(at + 1, 0, left), at + 1);
@@ -109,9 +118,9 @@ export function keepSpots(
   const kept = (some: Spot[]) =>
     some
       .filter(({ place }) => isKept(place))
-      .filter(({ place }, index, all) => {
+      .filter((spot, index, all) => {
         const before = all[index - 1];
-        return !before || !isSamePlace(before.place, place);
+        return !before || !isSameSpot(before, spot);
       });
   return { spots: kept(spots), at: kept(spots.slice(0, at + 1)).length - 1 };
 }
@@ -121,6 +130,11 @@ export function latest(spots: Spot[], at: number): History {
   const dropped = Math.max(spots.length - MOST_SAVED_PLACES, 0);
   return { spots: spots.slice(dropped), at: at - dropped };
 }
+
+const isPage = ({ view }: Spot) => view === "page";
+
+const isSameSpot = (one: Spot, other: Spot) =>
+  isSamePlace(one.place, other.place) && isPage(one) === isPage(other);
 
 export function isSamePlace(one: Place, other: Place): boolean {
   return (

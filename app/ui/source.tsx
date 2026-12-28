@@ -57,7 +57,8 @@ export interface SourceActions
     NameLinkActions {
   /** `anchor` is the other end of the selection, if anything is selected. */
   onCursor: (head: Point, anchor: Point | undefined) => void;
-  onScroll: (scrollTop: number) => void;
+  /** `topLine` is the line at the top, unless that is still where it was put. */
+  onScroll: (scrollTop: number, topLine: number | undefined) => void;
   /** The user put the cursor elsewhere. */
   onMove: () => void;
 }
@@ -176,24 +177,24 @@ function openEditor(
     ],
   });
   let highlighted = content.highlight;
-  const tellScroll = () => actions().onScroll(view.scrollDOM.scrollTop);
-  view.scrollDOM.addEventListener("scroll", tellScroll);
+  const scroll = scrollOf(view, (...at) => actions().onScroll(...at));
 
   function show(next: TextContent): void {
     if (next.highlight !== highlighted) {
       highlighted = next.highlight;
       view.dispatch({ effects: colors.reconfigure(colorsOf(next)) });
     }
+    const wasUntouched = scroll.isUntouched();
     replaceText(view, next.text);
-    tellScroll();
+    scroll.settle(wasUntouched);
+    scroll.tell();
   }
 
   /** Finds the place in the text it was left in, then in the text now. */
   function moveTo(spot: Spot, now: TextContent): void {
-    const { scrollTop, content } = spot;
-    if (content) replaceText(view, content.text);
-    const head = selectAt(view, spot);
-    scrollTo(view, scrollTop ?? middleTop(view, head));
+    if (spot.content) replaceText(view, spot.content.text);
+    scrollTo(view, topOfSpot(view, spot, selectAt(view, spot)));
+    scroll.settle(spot.topLine !== undefined);
     show(now);
   }
 
@@ -213,9 +214,34 @@ function openEditor(
       if (document.activeElement?.contains(around)) view.focus();
     },
     close(): void {
-      view.scrollDOM.removeEventListener("scroll", tellScroll);
+      scroll.close();
       view.destroy();
     },
+  };
+}
+
+/** Tells of the scroll, and which line is at the top. */
+function scrollOf(view: EditorView, onScroll: SourceActions["onScroll"]) {
+  /**
+   * Where the line that was asked for put it, until it is scrolled. The end of
+   * the text can be in the way of that line.
+   */
+  let untouchedTop: number | undefined;
+  const isUntouched = () => view.scrollDOM.scrollTop === untouchedTop;
+  function tell(): void {
+    const isAtLine = isUntouched();
+    if (!isAtLine) untouchedTop = undefined;
+    const topLine = isAtLine ? undefined : lineAtTop(view);
+    onScroll(view.scrollDOM.scrollTop, topLine);
+  }
+  view.scrollDOM.addEventListener("scroll", tell);
+  return {
+    isUntouched,
+    tell,
+    settle(isAtLine: boolean): void {
+      untouchedTop = isAtLine ? view.scrollDOM.scrollTop : undefined;
+    },
+    close: () => view.scrollDOM.removeEventListener("scroll", tell),
   };
 }
 
@@ -268,6 +294,32 @@ function middleTop(view: EditorView, position: number): number {
   measureNow(view);
   const { top, height } = view.lineBlockAt(position);
   return top - (view.scrollDOM.clientHeight - height) / 2;
+}
+
+/** `head` is where the spot's place is in the text. */
+function topOfSpot(view: EditorView, spot: Spot, head: number): number {
+  const { scrollTop, topLine } = spot;
+  if (scrollTop !== undefined) return scrollTop;
+  return topLine === undefined ? middleTop(view, head) : topOf(view, topLine);
+}
+
+/** The line at the top of the view, from 0, and how far within it. */
+function lineAtTop(view: EditorView): number {
+  const height = view.scrollDOM.scrollTop - view.documentPadding.top;
+  const line = view.lineBlockAtHeight(height);
+  const within = (height - line.top) / line.height;
+  const { number } = view.state.doc.lineAt(line.from);
+  return number - 1 + Math.min(Math.max(within, 0), 1);
+}
+
+/** The scroll that has `lineAtTop` tell this line. */
+function topOf(view: EditorView, topLine: number): number {
+  measureNow(view);
+  const { doc } = view.state;
+  const number = Math.min(Math.floor(topLine), doc.lines - 1);
+  const { top, height } = view.lineBlockAt(doc.line(number + 1).from);
+  const inText = top + height * Math.min(topLine - number, 1);
+  return inText === 0 ? 0 : inText + view.documentPadding.top;
 }
 
 const readOnlySource = (name: string): Extension => [

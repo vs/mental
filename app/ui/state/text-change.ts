@@ -66,6 +66,7 @@ export function pointAt(position: number, doc: Text): Point {
 
 /** The spot at the same text in the content that the file has now. */
 export function movedTo(spot: Spot, content: { text: string }): Spot {
+  if (spot.content === content) return spot;
   const before = docOf(spot.content ?? content);
   const after = docOf(content);
   const change = smallestChange(before.toString(), after.toString());
@@ -78,6 +79,8 @@ export function movedTo(spot: Spot, content: { text: string }): Spot {
   const { place, anchor, topLine } = spot;
   return {
     ...spot,
+    // It counts pixels of the text before.
+    scrollTop: undefined,
     place: { ...place, ...moved(place) },
     ...(anchor && { anchor: moved(anchor) }),
     ...(topLine !== undefined && {

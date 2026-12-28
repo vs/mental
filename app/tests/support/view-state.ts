@@ -49,9 +49,11 @@ const spot = fc
       {
         anchor: point,
         scrollTop,
+        view: fc.constantFrom("page" as const, "source" as const),
+        topLine: scrollTop,
         installedCopy: place,
       },
-      { requiredKeys: [] },
+      { requiredKeys: ["view"] },
     ),
   )
   .map(([at, more]) => ({ ...at, ...more }));

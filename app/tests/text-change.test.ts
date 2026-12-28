@@ -96,6 +96,7 @@ test("a spot moves with its text", () => {
     place: { ...place, line: 2, column: 1 },
     anchor: { line: 1, column: 0 },
     topLine: 2.25,
+    scrollTop: 40,
     content: { text: "a\r\nb\r\nsee" },
   };
   const now = { text: "new\na\nb\nsee" };
@@ -130,6 +131,6 @@ test.each([
 ])("a spot %s stays at its lines", (_, content) => {
   const place = { repository: "one", path: "a.md", line: 9, column: 9 };
   const now = { text: "a\nb" };
-  const spot = { place, topLine: 9.5, content };
+  const spot = { place, topLine: 9.5, scrollTop: 40, content };
   expect(movedTo(spot, now)).toEqual({ ...spot, content: now });
 });

@@ -7,6 +7,7 @@ import {
   type ViewState,
 } from "../../host/contract.ts";
 import { type History, latest, type Spot, visit } from "./history.ts";
+import { isMarkdown } from "./markdown.ts";
 import {
   openLasting,
   openTemporary,
@@ -107,11 +108,13 @@ export function joinedFolders(
 }
 
 function savedPlaceOf(spot: Spot): SavedPlace {
-  const { place, anchor, scrollTop, installedCopy } = spot;
+  const { place, anchor, scrollTop, view, topLine, installedCopy } = spot;
   return {
     ...place,
     ...(anchor && { anchor }),
     ...(scrollTop !== undefined && { scrollTop: savedTop(scrollTop) }),
+    view: view ?? "source",
+    ...(topLine !== undefined && { topLine }),
     ...(installedCopy && { installedCopy }),
   };
 }
@@ -137,9 +140,22 @@ export function restored(state: ViewState): Restored {
 }
 
 function spotFrom(saved: SavedPlace): Spot {
-  const { anchor, scrollTop, installedCopy, ...place } = saved;
-  return { place, anchor, scrollTop, installedCopy };
+  const { anchor, scrollTop, view, topLine, installedCopy, ...place } = saved;
+  return {
+    place,
+    anchor,
+    scrollTop,
+    view: view ?? viewBefore(saved),
+    topLine,
+    installedCopy,
+  };
 }
+
+/** Before a tab had a view, a Markdown file left at its start was a page. */
+const viewBefore = ({ path, line, column, scrollTop }: SavedPlace) =>
+  isMarkdown(path) && line === 0 && column === 0 && scrollTop === 0
+    ? "page"
+    : "source";
 
 /** What was opened before the state came, as if it was opened after it. */
 export function joinedTabs(before: TabsState, now: TabsState): TabsState {
