@@ -305,9 +305,18 @@ function listOf(file: File, node: NodeOf<"list">, depth: number): List {
   };
 }
 
+/** Each line has as many cells as the longest, so that no text is left out. */
 function tableOf(file: File, { align, children }: NodeOf<"table">): Table {
-  const [head, ...rows] = children.map((row) =>
-    row.children.map((cell) => lineOf(file, cell.children)),
+  const widest = children.reduce(
+    (most, row) => Math.max(most, row.children.length),
+    0,
+  );
+  for (const row of children) file.parts += widest - row.children.length;
+  checkParts(file.parts);
+  const [head, ...rows] = children.map(({ children: cells }) =>
+    Array.from({ length: widest }, (_, at) =>
+      lineOf(file, cells[at]?.children ?? []),
+    ),
   ) as [Inline[][], ...Inline[][][]];
   return { kind: "table", aligned: align as Table["aligned"], head, rows };
 }

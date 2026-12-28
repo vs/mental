@@ -114,14 +114,17 @@ test.each<[string, string, unknown[]]>([
     ],
   ],
   [
-    "a table, whose rows can be shorter and longer than its head",
+    "a table with a cell in each column, however many a line has",
     "|a|b|\n|-|:-:|\n|1|\n|1|2|3|",
     [
       {
         kind: "table",
         aligned: [null, "center"],
-        head: [["a"], ["b"]],
-        rows: [[["1"]], [["1"], ["2"], ["3"]]],
+        head: [["a"], ["b"], []],
+        rows: [
+          [["1"], [], []],
+          [["1"], ["2"], ["3"]],
+        ],
       },
     ],
   ],
@@ -483,6 +486,16 @@ test("reads a text of as many parts as a page can have, and no more", () => {
   expect(blocksOf(most)).toHaveLength(5);
   expect(blocksOf(`${oneLess}***`)).toHaveLength(6);
   expect(() => pageOf(`${most}***`)).toThrow("too many parts");
+});
+
+test("counts the cells that lines of a table leave out", () => {
+  const wide = `|${"a|".repeat(200)}`;
+  // In a table of a line of 200, each line of one cell has 200 too.
+  const table = (count: number) => `|a|\n|-|\n${wide}${"\n|b|".repeat(count)}`;
+  // The table and its two first lines, with 200 cells each and 201 texts.
+  const most = Math.floor((MOST_PARTS - 604) / 202);
+  expect(blocksOf(table(most))).toHaveLength(1);
+  expect(() => pageOf(table(most + 1))).toThrow("too many parts");
 });
 
 test("counts long code, which is plain, as one part", () => {
