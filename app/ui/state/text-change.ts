@@ -1,4 +1,5 @@
-import type { Text } from "@codemirror/state";
+import { Text } from "@codemirror/state";
+import type { Point, Spot } from "./history.ts";
 
 /** Replaces the text between two positions, in UTF-16 units. */
 export interface Change {
@@ -51,3 +52,40 @@ export function positionAfter(
   const line = after.line(Math.min(number, after.lines));
   return Math.min(line.from + position - from, line.to);
 }
+
+/** Where a place is in a text that can have changed since. */
+export function positionOf({ line, column }: Point, doc: Text): number {
+  const { from, to } = doc.line(Math.min(line + 1, doc.lines));
+  return Math.min(from + column, to);
+}
+
+export function pointAt(position: number, doc: Text): Point {
+  const { number, from } = doc.lineAt(position);
+  return { line: number - 1, column: position - from };
+}
+
+/** The spot at the same text in the content that the file has now. */
+export function movedTo(spot: Spot, content: { text: string }): Spot {
+  const before = docOf(spot.content ?? content);
+  const after = docOf(content);
+  const change = smallestChange(before.toString(), after.toString());
+  if (!change) return { ...spot, content };
+  const moved = (point: Point) =>
+    pointAt(
+      positionAfter(change, positionOf(point, before), before, after),
+      after,
+    );
+  const { place, anchor, topLine } = spot;
+  return {
+    ...spot,
+    place: { ...place, ...moved(place) },
+    ...(anchor && { anchor: moved(anchor) }),
+    ...(topLine !== undefined && {
+      topLine:
+        moved({ line: Math.floor(topLine), column: 0 }).line + (topLine % 1),
+    }),
+    content,
+  };
+}
+
+const docOf = ({ text }: { text: string }) => Text.of(text.split(/\r\n?|\n/));

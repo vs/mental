@@ -20,42 +20,63 @@ import {
 } from "react";
 import type { Language } from "../host/contract.ts";
 import { type ColoredText, coloredTexts } from "./highlight.ts";
+import { pageLines } from "./page-lines.ts";
 import type { Spot } from "./state/history.ts";
 import {
   type Block,
   type Callout,
   type Footnote,
   type Inline,
+  type Lines,
   type List,
   type MarkdownPage,
   MOST_COLORED,
   type Table,
 } from "./state/markdown.ts";
+import { movedTo } from "./state/text-change.ts";
 
 /** A formatted Markdown file, or an empty page until it is read. */
 export function MarkdownView(props: {
   name: string;
   page: MarkdownPage | undefined;
-  spot: Spot;
+  /** The text that the page is of. */
+  content: { text: string };
+  spotNow: () => Spot;
   /** Where the newest jump went, if the page is to go there. */
   arrived: Spot | undefined;
   /** For the focus. */
   pageRef: RefObject<HTMLElement | null>;
-  onScroll: (top: number) => void;
+  onSpot: (spot: Spot) => void;
 }) {
-  const { name, page, spot, arrived, pageRef, onScroll } = props;
+  const { name, page, content, spotNow, arrived, pageRef, onSpot } = props;
   const scroller = useRef<HTMLDivElement>(null);
+  const drawn = useRef<Drawn>(null);
   useImperativeHandle(pageRef, () => scroller.current as HTMLElement, []);
 
   const isRead = page !== undefined;
-  const goTo = useEffectEvent((to: Spot | undefined, isRead: boolean) => {
-    const view = scroller.current as HTMLElement;
-    if (spot === to && document.activeElement?.contains(view)) {
-      view.focus({ preventScroll: true });
-    }
-    if (isRead) view.scrollTop = spot.pageTop ?? 0;
-  });
-  useLayoutEffect(() => goTo(arrived, isRead), [arrived, isRead]);
+  const goTo = useEffectEvent(
+    (to: Spot | undefined, page: MarkdownPage | undefined) => {
+      const view = scroller.current as HTMLElement;
+      const spot = spotNow();
+      if (spot === to && document.activeElement?.contains(view)) {
+        view.focus({ preventScroll: true });
+      }
+      if (!page) return;
+      const lines = pageLines(view, page.lineCount);
+      const moved = movedTo(spot, content);
+      view.scrollTop = lines.topAt(moved.topLine ?? 0);
+      drawn.current = { lines, untouchedTop: view.scrollTop };
+      onSpot(moved);
+    },
+  );
+  useLayoutEffect(() => goTo(arrived, page), [arrived, page]);
+
+  function tellPlace({ scrollTop }: HTMLElement): void {
+    const { lines, untouchedTop } = drawn.current as Drawn;
+    if (scrollTop === untouchedTop) return;
+    drawn.current = { lines, untouchedTop: undefined };
+    onSpot({ ...spotNow(), topLine: lines.lineAt(scrollTop), content });
+  }
   useEffect(() => selectOnly(scroller.current as HTMLElement), []);
 
   return (
@@ -66,7 +87,7 @@ export function MarkdownView(props: {
       aria-busy={!isRead}
       className="source markdown"
       tabIndex={isRead ? 0 : -1}
-      onScroll={({ currentTarget }) => onScroll(currentTarget.scrollTop)}
+      onScroll={page && (({ currentTarget }) => tellPlace(currentTarget))}
     >
       {page ? (
         <Page page={page} />
@@ -75,6 +96,15 @@ export function MarkdownView(props: {
       )}
     </div>
   );
+}
+
+interface Drawn {
+  lines: ReturnType<typeof pageLines>;
+  /**
+   * Where the page went by itself, until it is scrolled. The line that was asked
+   * for is kept, as the end of the page can be in its way.
+   */
+  untouchedTop: number | undefined;
 }
 
 /**
@@ -96,7 +126,14 @@ const Page = memo(({ page }: { page: MarkdownPage }) => {
   const { frontMatter, blocks, notes } = page;
   return (
     <article>
-      {frontMatter && <pre className="front-matter">{frontMatter}</pre>}
+      {frontMatter && (
+        <pre
+          className="front-matter"
+          {...at({ first: 1, end: frontMatter.split("\n").length })}
+        >
+          {frontMatter}
+        </pre>
+      )}
       {drawn(blocks, drawnBlock)}
       {notes.length > 0 && (
         <section className="footnotes" aria-label="Footnotes">
@@ -115,13 +152,16 @@ function drawn<Part>(
   return Children.toArray(parts.map(draw));
 }
 
+/** What `pageLines` finds a part by. */
+const at = ({ first, end }: Lines) => ({ "data-line": first, "data-end": end });
+
 function drawnBlock(block: Block): ReactNode {
   switch (block.kind) {
     case "paragraph":
-      return <p>{drawnParts(block.parts)}</p>;
+      return <p {...at(block.lines)}>{drawnParts(block.parts)}</p>;
     case "heading": {
       const Heading = `h${block.level}` as const;
-      return <Heading>{drawnParts(block.parts)}</Heading>;
+      return <Heading {...at(block.lines)}>{drawnParts(block.parts)}</Heading>;
     }
     case "quote":
       return <blockquote>{drawn(block.blocks, drawnBlock)}</blockquote>;
@@ -134,9 +174,13 @@ function drawnBlock(block: Block): ReactNode {
     case "table":
       return drawnTable(block);
     case "rule":
-      return <hr />;
+      return <hr {...at(block.lines)} />;
     case "raw":
-      return <pre className="raw">{block.text}</pre>;
+      return (
+        <pre className="raw" {...at(block.lines)}>
+          {block.text}
+        </pre>
+      );
   }
 }
 
@@ -222,13 +266,13 @@ const looks: Look[] = [
 ];
 
 /** A name that is unknown has the look of a note. */
-function drawnCallout({ name, title, blocks }: Callout): ReactNode {
+function drawnCallout({ name, title, blocks, lines }: Callout): ReactNode {
   const { look, Icon } =
     looks.find(({ names }) => names.includes(name)) ?? note;
   const shownName = name.charAt(0).toUpperCase() + name.slice(1);
   return (
     <div role="note" className={`callout callout-${look}`}>
-      <p className="callout-title">
+      <p className="callout-title" {...at(lines)}>
         {title.length > 0 ? (
           <>
             <Icon size={18} role="img" aria-label={shownName} />
@@ -297,14 +341,18 @@ const languages: Record<string, Language> = {
   rust: "rust",
 };
 
-function drawnCode(code: { language: string; text: string }): ReactNode {
-  const { text } = code;
+function drawnCode(code: {
+  language: string;
+  text: string;
+  lines: Lines;
+}): ReactNode {
+  const { text, lines } = code;
   const language = Object.hasOwn(languages, code.language)
     ? languages[code.language]
     : undefined;
   const isColored = language && text.length <= MOST_COLORED;
   return (
-    <pre className="code">
+    <pre className="code" {...at(lines)}>
       <code>
         {isColored ? drawn(coloredTexts(text, language), drawnColored) : text}
       </code>
@@ -315,7 +363,10 @@ function drawnCode(code: { language: string; text: string }): ReactNode {
 const drawnColored = ({ text, color }: ColoredText) =>
   color ? <span className={color}>{text}</span> : text;
 
-function drawnTable({ aligned, head, rows }: Table): ReactNode {
+function drawnTable({ aligned, head, rows, lines }: Table): ReactNode {
+  const rowAt = (first: number) => at({ first, end: first + 1 });
+  // The line below the head says how the columns are aligned.
+  const firstRow = lines.first + 2;
   const styleAt = (at: number) => {
     const side = aligned[at];
     return side ? { textAlign: side } : undefined;
@@ -324,7 +375,7 @@ function drawnTable({ aligned, head, rows }: Table): ReactNode {
     <div className="table">
       <table>
         <thead>
-          <tr>
+          <tr {...rowAt(lines.first)}>
             {drawn(head, (cell, at) => (
               <th scope="col" style={styleAt(at)}>
                 {drawnParts(cell)}
@@ -333,8 +384,8 @@ function drawnTable({ aligned, head, rows }: Table): ReactNode {
           </tr>
         </thead>
         <tbody>
-          {drawn(rows, (row) => (
-            <tr>
+          {drawn(rows, (row, index) => (
+            <tr {...rowAt(firstRow + index)}>
               {drawn(row, (cell, at) => (
                 <td style={styleAt(at)}>{drawnParts(cell)}</td>
               ))}

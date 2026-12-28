@@ -13,7 +13,15 @@ import {
 } from "../ui/state/markdown.ts";
 import { MOST_UNBROKEN } from "../ui/state/page-text.ts";
 
-const blocksOf = (text: string) => pageOf(text).blocks;
+/** The page without where its blocks stand, which has its own tests. */
+function partsOf(text: string) {
+  const { frontMatter, blocks, notes } = pageOf(text);
+  const leaveOut = (key: string, value: unknown) =>
+    key === "lines" ? undefined : value;
+  const parts = JSON.parse(JSON.stringify({ blocks, notes }, leaveOut));
+  return { frontMatter, ...parts };
+}
+const blocksOf = (text: string): Block[] => partsOf(text).blocks;
 const paragraph = (...parts: Inline[]) => ({ kind: "paragraph", parts });
 
 test.each([
@@ -242,7 +250,7 @@ test.each<[string, string, string | undefined, unknown[]]>([
     [{ kind: "rule" }, paragraph("a: b"), { kind: "rule" }],
   ],
 ])("tells front matter %s", (_, text, frontMatter, blocks) => {
-  expect(pageOf(text)).toEqual({ frontMatter, blocks, notes: [] });
+  expect(partsOf(text)).toEqual({ frontMatter, blocks, notes: [] });
 });
 
 test.each<[string, string, unknown]>([
@@ -321,7 +329,7 @@ test("numbers footnotes by their first marks, and lists those without any", () =
     note,
     use,
   });
-  expect(pageOf(text)).toEqual({
+  expect(partsOf(text)).toEqual({
     frontMatter: undefined,
     blocks: [
       paragraph(
@@ -425,6 +433,102 @@ const textsOn = (text: string) => {
   return [frontMatter ?? "", ...textsIn(all)];
 };
 
+/** Those that hold no other block, and where the text of each stands. */
+function placesOf(blocks: Block[]): [string, number, number][] {
+  return blocks.flatMap((block): [string, number, number][] => {
+    if ("lines" in block) {
+      const { kind, lines } = block;
+      return [
+        [kind, lines.first, lines.end],
+        ...(kind === "callout" ? placesOf(block.blocks) : []),
+      ];
+    }
+    return placesOf(within(block) as Block[]);
+  });
+}
+
+test.each<[string, string, [string, number, number][]]>([
+  ["one line", "a", [["paragraph", 0, 1]]],
+  [
+    "blocks with lines between them",
+    "# a\n\n\nb\nc\n\n***\n<i>\n",
+    [
+      ["heading", 0, 1],
+      ["paragraph", 3, 5],
+      ["rule", 6, 7],
+      ["raw", 7, 8],
+    ],
+  ],
+  [
+    "old line ends",
+    "a\r\rb\r\n\r\nc",
+    [
+      ["paragraph", 0, 1],
+      ["paragraph", 2, 3],
+      ["paragraph", 4, 5],
+    ],
+  ],
+  ["front matter before", "---\na: 1\n---\n\nb", [["paragraph", 4, 5]]],
+  [
+    "items and quotes",
+    "- a\n- b\n  - c\n\n> d\n> > e",
+    [
+      ["paragraph", 0, 1],
+      ["paragraph", 1, 2],
+      ["paragraph", 2, 3],
+      ["paragraph", 4, 5],
+      ["paragraph", 5, 6],
+    ],
+  ],
+  [
+    "callouts, whose title is a line of its own",
+    "> [!a] b\n> c\n> d\n\n> [!e]\n> - f",
+    [
+      ["callout", 0, 1],
+      ["paragraph", 1, 3],
+      ["callout", 4, 5],
+      ["paragraph", 5, 6],
+    ],
+  ],
+  [
+    "code, without its marks",
+    "```py\na\nb\n```\n\n    c\n\n```\n```\n~~~\nd",
+    [
+      ["code", 1, 3],
+      ["code", 5, 6],
+      ["code", 8, 9],
+      ["code", 10, 11],
+    ],
+  ],
+  [
+    "a table",
+    "a\n\n|b|\n|-|\n|c|\n|d|",
+    [
+      ["paragraph", 0, 1],
+      ["table", 2, 6],
+    ],
+  ],
+  [
+    "what is too deep to be read",
+    `a\n\n${"> ".repeat(MOST_NESTED + 1)}b`,
+    [
+      ["paragraph", 0, 1],
+      ["raw", 2, 3],
+    ],
+  ],
+])("tells the lines of %s", (_, text, expected) => {
+  expect(placesOf(pageOf(text).blocks)).toEqual(expected);
+});
+
+test.each([
+  ["", 1],
+  ["a", 1],
+  ["a\n", 2],
+  ["---\r\na: 1\r\n---\r\nb", 4],
+])("counts the lines of %j", (text, expected) => {
+  expect(pageOf(text).lineCount).toBe(expected);
+});
+
 const MARKS = [
   ..."\n\n\n  \t*_~`>#-+|[]()!<:.=",
   ..."**|~~|```|---|\n---\n|\n\n|> |- |1. |- [ ] |[!note]|](|<b>|<!--|-->|| - |\n|-|-|\n|[^1]|www.|![".split(
@@ -463,6 +567,41 @@ test("shows every word of the text", async () => {
       const shown = textsOn(text).join(" ");
       for (const word of text.match(/w\d+w/g) ?? []) {
         expect(shown).toContain(word);
+      }
+    }),
+    { numRuns: 2_000 },
+  );
+});
+
+/** What each block shows, and the lines of the text it says it stands on. */
+function saidOn(text: string, blocks: Block[]): [string, string][] {
+  const all = text.split("\n");
+  return blocks.flatMap((block): [string, string][] => {
+    if (!("lines" in block)) return saidOn(text, within(block) as Block[]);
+    const { first, end } = block.lines;
+    const own = block.kind === "callout" ? block.title : [block];
+    return [
+      [textsIn(own).join(" "), all.slice(first, end).join("\n")],
+      ...(block.kind === "callout" ? saidOn(text, block.blocks) : []),
+    ];
+  });
+}
+
+test("each block stands on the lines of its text, in their order", async () => {
+  await fc.assert(
+    fc.property(textsOf(SHOWN_MARKS), (text) => {
+      const { blocks, lineCount } = pageOf(text);
+      for (const [shown, source] of saidOn(text, blocks)) {
+        for (const word of shown.match(/w\d+w/g) ?? []) {
+          expect(source).toContain(word);
+        }
+      }
+      const places = placesOf(blocks);
+      const starts = places.map(([, first]) => first);
+      expect(starts).toEqual(starts.toSorted((one, other) => one - other));
+      for (const [, first, end] of places) {
+        expect(end).toBeGreaterThan(first);
+        expect(end).toBeLessThanOrEqual(lineCount);
       }
     }),
     { numRuns: 2_000 },

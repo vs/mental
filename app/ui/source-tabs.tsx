@@ -170,12 +170,12 @@ export function SourcePage(props: SourcePageProps) {
         <FileView
           key={tab.id}
           content={content}
-          spot={spotOf(tab)}
+          spotNow={() => spotOf(tab)}
           arrived={files.arrived}
           textRef={textRef}
           readerRef={props.readerRef}
           actions={actions}
-          onPageScroll={(pageTop) => files.setSpot({ ...spotOf(tab), pageTop })}
+          onPageSpot={files.setSpot}
         />
       )}
     </TabPage>

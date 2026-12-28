@@ -8,13 +8,16 @@ import type { Spot } from "./state/history.ts";
 import { isMarkdown } from "./state/markdown.ts";
 import { fileName } from "./state/tabs.ts";
 
-interface FileViewProps extends SourceViewProps {
-  onPageScroll: (top: number) => void;
+interface FileViewProps extends Omit<SourceViewProps, "spot"> {
+  /** Where the tab is now: a view that moves draws nothing anew. */
+  spotNow: () => Spot;
+  onPageSpot: (spot: Spot) => void;
 }
 
 /** A file in the view that suits it. The source suits every file. */
-export function FileView({ onPageScroll, ...props }: FileViewProps) {
-  const { content, spot, arrived } = props;
+export function FileView(props: FileViewProps) {
+  const { content, spotNow, arrived } = props;
+  const spot = spotNow();
   const [last, setLast] = useState({ arrived, spot });
   if (arrived && arrived !== last.arrived) setLast({ arrived, spot: arrived });
 
@@ -22,11 +25,9 @@ export function FileView({ onPageScroll, ...props }: FileViewProps) {
     content.kind === "text" &&
     isMarkdown(spot.place.path) &&
     !isInSource(last.spot);
-  if (!isPage) return <SourceView {...props} />;
+  if (!isPage) return <SourceView {...props} spot={spot} />;
   if (content.highlight) {
-    return (
-      <MarkdownFile {...props} content={content} onPageScroll={onPageScroll} />
-    );
+    return <MarkdownFile {...props} content={content} />;
   }
   return (
     <SourceInstead {...props}>
@@ -43,9 +44,9 @@ const isInSource = ({ place, scrollTop }: Spot) =>
 function MarkdownFile(
   props: FileViewProps & { content: Extract<FileContent, { kind: "text" }> },
 ) {
-  const { content, spot, arrived, textRef, onPageScroll } = props;
-  const page = useMarkdownPage(content);
-  const isFailed = page === "failed";
+  const { spotNow, arrived, textRef, onPageSpot } = props;
+  const { content, reading } = useMarkdownPage(props.content);
+  const isFailed = reading === "failed";
   useRestoreLostFocusAfter(!isFailed, textRef);
   if (isFailed) {
     return (
@@ -56,12 +57,13 @@ function MarkdownFile(
   }
   return (
     <MarkdownView
-      name={fileName(spot.place.path)}
-      page={page}
-      spot={spot}
+      name={fileName(spotNow().place.path)}
+      page={reading}
+      content={content}
+      spotNow={spotNow}
       arrived={arrived}
       pageRef={textRef}
-      onScroll={onPageScroll}
+      onSpot={onPageSpot}
     />
   );
 }
@@ -69,13 +71,13 @@ function MarkdownFile(
 function SourceInstead({
   children,
   ...source
-}: SourceViewProps & { children: ReactNode }) {
+}: FileViewProps & { children: ReactNode }) {
   return (
     <>
       <p role="status" className="source-instead">
         {children}
       </p>
-      <SourceView {...source} />
+      <SourceView {...source} spot={source.spotNow()} />
     </>
   );
 }

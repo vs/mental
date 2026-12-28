@@ -32,7 +32,12 @@ import {
 } from "./names.ts";
 import type { Point, Spot } from "./state/history.ts";
 import { fileName } from "./state/tabs.ts";
-import { positionAfter, smallestChange } from "./state/text-change.ts";
+import {
+  pointAt,
+  positionAfter,
+  positionOf,
+  smallestChange,
+} from "./state/text-change.ts";
 
 export interface SourceViewProps {
   content: FileContent;
@@ -265,11 +270,6 @@ function middleTop(view: EditorView, position: number): number {
   return top - (view.scrollDOM.clientHeight - height) / 2;
 }
 
-function positionOf({ line, column }: Point, doc: Text): number {
-  const { from, to } = doc.line(Math.min(line + 1, doc.lines));
-  return Math.min(from + column, to);
-}
-
 const readOnlySource = (name: string): Extension => [
   EditorState.readOnly.of(true),
   EditorState.phrases.of(PHRASES),
@@ -285,11 +285,8 @@ const reportCursor = (actions: () => SourceActions): Extension =>
     const { docChanged, selectionSet, state, transactions } = update;
     if (!docChanged && !selectionSet) return;
     const { head, anchor, empty } = state.selection.main;
-    const pointAt = (position: number) => {
-      const { number, from } = state.doc.lineAt(position);
-      return { line: number - 1, column: position - from };
-    };
-    actions().onCursor(pointAt(head), empty ? undefined : pointAt(anchor));
+    const selected = empty ? undefined : pointAt(anchor, state.doc);
+    actions().onCursor(pointAt(head, state.doc), selected);
     if (transactions.some((each) => each.isUserEvent("select"))) {
       actions().onMove();
     }

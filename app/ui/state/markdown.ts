@@ -22,8 +22,17 @@ export type Inline =
   /** Leads to a footnote. `use` counts the marks of the same one. */
   | { kind: "mark"; note: number; use: number };
 
+/** Those of the file that a block stands on, counted from 0. */
+export interface Lines {
+  first: number;
+  /** The one after the last. */
+  end: number;
+}
+
 export interface Callout {
   kind: "callout";
+  /** Of the title. */
+  lines: Lines;
   name: string;
   title: Inline[];
   blocks: Block[];
@@ -39,22 +48,28 @@ export interface List {
 
 export interface Table {
   kind: "table";
+  lines: Lines;
   aligned: ("left" | "right" | "center" | null)[];
   head: Inline[][];
   rows: Inline[][][];
 }
 
 export type Block =
-  | { kind: "paragraph"; parts: Inline[] }
-  | { kind: "heading"; level: 1 | 2 | 3 | 4 | 5 | 6; parts: Inline[] }
+  | { kind: "paragraph"; lines: Lines; parts: Inline[] }
+  | {
+      kind: "heading";
+      lines: Lines;
+      level: 1 | 2 | 3 | 4 | 5 | 6;
+      parts: Inline[];
+    }
   | { kind: "quote"; blocks: Block[] }
   | Callout
   | List
-  | { kind: "code"; language: string; text: string }
+  | { kind: "code"; lines: Lines; language: string; text: string }
   | Table
-  | { kind: "rule" }
+  | { kind: "rule"; lines: Lines }
   /** What is shown as it stands in the file. */
-  | { kind: "raw"; text: string };
+  | { kind: "raw"; lines: Lines; text: string };
 
 export interface Footnote {
   /** How many marks lead to it. */
@@ -66,6 +81,8 @@ export interface MarkdownPage {
   frontMatter: string | undefined;
   blocks: Block[];
   notes: Footnote[];
+  /** Of the file. */
+  lineCount: number;
 }
 
 export const isMarkdown = (path: string) => /\.(md|markdown)$/i.test(path);
@@ -100,6 +117,7 @@ export function pageOf(source: string): MarkdownPage {
   });
   const file: File = {
     text,
+    above: lineCountOf(head) - 1,
     ...gather(root),
     foreign: 0,
     led: 0,
@@ -114,8 +132,10 @@ export function pageOf(source: string): MarkdownPage {
     uses,
     blocks,
   }));
-  return { frontMatter, blocks, notes };
+  return { frontMatter, blocks, notes, lineCount: lineCountOf(whole) };
 }
+
+const lineCountOf = (text: string) => text.split("\n").length;
 
 /** Starts with a key and its colon, after comments at most. */
 const FRONT_MATTER =
@@ -127,7 +147,10 @@ type NodeOf<Type extends Node["type"]> = Extract<Node, { type: Type }>;
 type Noted = NodeOf<"footnoteDefinition">;
 
 interface File {
+  /** Without the front matter. */
   text: string;
+  /** The lines of the front matter. */
+  above: number;
   /** What the page costs, as far as the file is read. */
   parts: number;
   /** Characters beyond ASCII in the block that is read. */
@@ -219,40 +242,60 @@ function blocksOf(file: File, nodes: Node[], depth = 0): Block[] {
 }
 
 function blockOf(file: File, node: Node, depth: number): Block {
+  const lines = linesOf(file, node);
   switch (node.type) {
     case "paragraph":
-      return { kind: "paragraph", parts: lineOf(file, node.children) };
+      return { kind: "paragraph", lines, parts: lineOf(file, node.children) };
     case "heading": {
       const parts = lineOf(file, node.children);
-      return { kind: "heading", level: node.depth, parts };
+      return { kind: "heading", lines, level: node.depth, parts };
     }
     case "blockquote":
-      if (depth === MOST_NESTED) return rawOf(file, sourceOf(file, node));
+      if (depth === MOST_NESTED)
+        return rawOf(file, lines, sourceOf(file, node));
       return quoteOf(blocksOf(file, node.children, depth + 1));
     case "list":
-      if (depth === MOST_NESTED) return rawOf(file, sourceOf(file, node));
+      if (depth === MOST_NESTED)
+        return rawOf(file, lines, sourceOf(file, node));
       return listOf(file, node, depth + 1);
     case "code": {
       const language = (node.lang ?? "").toLowerCase();
-      return { kind: "code", language, text: countBlock(file, node.value) };
+      const text = countBlock(file, node.value);
+      return { kind: "code", lines: linesWithin(lines, text), language, text };
     }
     case "table":
-      return tableOf(file, node);
+      return tableOf(file, lines, node);
     case "thematicBreak":
-      return { kind: "rule" };
+      return { kind: "rule", lines };
     default:
-      return rawOf(file, (node as NodeOf<"html">).value);
+      return rawOf(file, lines, (node as NodeOf<"html">).value);
   }
 }
 
-const rawOf = (file: File, text: string): Block => ({
+const rawOf = (file: File, lines: Lines, text: string): Block => ({
   kind: "raw",
+  lines,
   text: countBlock(file, text),
 });
 
-/** The parser gives a place to all but what it finds within a text. */
-function sourceOf({ text }: File, { position }: Node): string {
-  const { start, end } = position as NonNullable<Node["position"]>;
+/** The parser gives one to all but what it finds within a text. */
+const placeOf = ({ position }: Node) =>
+  position as NonNullable<Node["position"]>;
+
+function linesOf({ above }: File, node: Node): Lines {
+  const { start, end } = placeOf(node);
+  return { first: above + start.line - 1, end: above + end.line };
+}
+
+/** The lines of a code's text, which can have a mark above it and one below. */
+function linesWithin({ first, end }: Lines, text: string): Lines {
+  const count = lineCountOf(text);
+  const start = count < end - first ? first + 1 : first;
+  return { first: start, end: start + count };
+}
+
+function sourceOf({ text }: File, node: Node): string {
+  const { start, end } = placeOf(node);
   return text.slice(start.offset, end.offset);
 }
 
@@ -261,20 +304,28 @@ const CALLOUT = /^\[!([^\]\n]+)\][+-]?[ \t]*/;
 /** A quote, or a callout if it starts with the name of one. */
 function quoteOf(blocks: Block[]): Block {
   const [first, ...rest] = blocks;
-  const [start, ...parts] = first?.kind === "paragraph" ? first.parts : [];
+  if (first?.kind !== "paragraph") return { kind: "quote", blocks };
+  const { lines, parts } = first;
+  const [start, ...others] = parts;
   const [mark, name] =
     CALLOUT.exec(typeof start === "string" ? start : "") ?? [];
   if (!mark || !name) return { kind: "quote", blocks };
   const [title, body] = atLineEnd([
     (start as string).slice(mark.length),
-    ...parts,
+    ...others,
   ]);
+  const below = lines.first + 1;
+  const paragraph: Block = {
+    kind: "paragraph",
+    lines: { ...lines, first: below },
+    parts: body,
+  };
   return {
     kind: "callout",
+    lines: { ...lines, end: below },
     name: name.toLowerCase(),
     title,
-    blocks:
-      body.length > 0 ? [{ kind: "paragraph", parts: body }, ...rest] : rest,
+    blocks: body.length > 0 ? [paragraph, ...rest] : rest,
   };
 }
 
@@ -306,7 +357,11 @@ function listOf(file: File, node: NodeOf<"list">, depth: number): List {
 }
 
 /** Each line has as many cells as the longest, so that no text is left out. */
-function tableOf(file: File, { align, children }: NodeOf<"table">): Table {
+function tableOf(
+  file: File,
+  lines: Lines,
+  { align, children }: NodeOf<"table">,
+): Table {
   const widest = children.reduce(
     (most, row) => Math.max(most, row.children.length),
     0,
@@ -318,7 +373,8 @@ function tableOf(file: File, { align, children }: NodeOf<"table">): Table {
       lineOf(file, cells[at]?.children ?? []),
     ),
   ) as [Inline[][], ...Inline[][][]];
-  return { kind: "table", aligned: align as Table["aligned"], head, rows };
+  const aligned = align as Table["aligned"];
+  return { kind: "table", lines, aligned, head, rows };
 }
 
 /** The text of a block. */

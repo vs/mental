@@ -3,6 +3,7 @@ import * as fc from "fast-check";
 import { expect, test } from "vitest";
 import {
   type Change,
+  movedTo,
   positionAfter,
   smallestChange,
 } from "../ui/state/text-change.ts";
@@ -87,4 +88,48 @@ test("the start of the text stays its start when lines are added there", () => {
     positionAfter(change, position, lines("one\ntwo"), lines("new\none\ntwo"));
   expect(at(0)).toBe(0);
   expect(at(1)).toBe(5);
+});
+
+test("a spot moves with its text", () => {
+  const place = { repository: "one", path: "a.md" };
+  const spot = {
+    place: { ...place, line: 2, column: 1 },
+    anchor: { line: 1, column: 0 },
+    topLine: 2.25,
+    content: { text: "a\r\nb\r\nsee" },
+  };
+  const now = { text: "new\na\nb\nsee" };
+  expect(movedTo(spot, now)).toEqual({
+    place: { ...place, line: 3, column: 1 },
+    anchor: { line: 2, column: 0 },
+    topLine: 3.25,
+    content: now,
+  });
+  const cut = { text: "a" };
+  expect(movedTo(spot, cut)).toEqual({
+    place: { ...place, line: 0, column: 1 },
+    anchor: { line: 0, column: 0 },
+    topLine: 0.25,
+    content: cut,
+  });
+});
+
+test("a spot without a selection or a top line gets none", () => {
+  const place = { repository: "one", path: "a.md", line: 1, column: 0 };
+  const now = { text: "new\na\nb" };
+  expect(movedTo({ place, content: { text: "a\nb" } }, now)).toEqual({
+    place: { ...place, line: 2 },
+    content: now,
+  });
+});
+
+test.each([
+  ["whose text isn't known", undefined],
+  ["in the same text", { text: "a\nb" }],
+  ["in the same text with other line ends", { text: "a\r\nb" }],
+])("a spot %s stays at its lines", (_, content) => {
+  const place = { repository: "one", path: "a.md", line: 9, column: 9 };
+  const now = { text: "a\nb" };
+  const spot = { place, topLine: 9.5, content };
+  expect(movedTo(spot, now)).toEqual({ ...spot, content: now });
 });

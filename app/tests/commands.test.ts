@@ -380,7 +380,7 @@ const PARTS: Record<string, string[]> = {
     "props.onCancel",
   ],
   "markdown.tsx": [
-    "({ currentTarget }) => onScroll(currentTarget.scrollTop)",
+    "page && (({ currentTarget }) => tellPlace(currentTarget))",
     "() => focusOn(backId(note, use))",
     "() => focusOn(markId(note, use))",
   ],

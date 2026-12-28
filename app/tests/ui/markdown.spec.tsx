@@ -434,6 +434,38 @@ test("shows a changed file anew, without a jump", async () => {
   expect(shown().scrollTop).toBe(500);
 });
 
+/** How far below the top of the view the part with this text starts. */
+const depthOf = (text: string) =>
+  page.getByText(text, { exact: true }).element().getBoundingClientRect().top -
+  shown().getBoundingClientRect().top;
+
+test.for([
+  ["above", (text: string) => `new\n\n# Title\n\n${text}`],
+  ["below", (text: string) => `${text}\n\nnew`],
+  [
+    "at the start, in Windows line ends",
+    (text: string) => `new\r\n\r\n${text}`,
+  ],
+] as const)("a change %s leaves the text in sight where it is", async (to) => {
+  const [, change] = to;
+  const text = Array.from({ length: 200 }, (_, at) => `word ${at}`);
+  const disk = { "README.md": text.join("\n\n") };
+  const host = await showFiles(disk);
+  await row("README.md").dblClick();
+  await expect.element(shownPage).toHaveAttribute("aria-busy", "false");
+  shown().scrollTop = 1500;
+  await new Promise(requestAnimationFrame);
+  const [first = 0] = [...text.keys()].filter(
+    (at) => depthOf(`word ${at}`) >= -20,
+  );
+  const before = depthOf(`word ${first}`);
+  disk["README.md"] = change(disk["README.md"]);
+  tellChanged(host, "README.md");
+  await vi.waitFor(() => expect(shown().textContent).toContain("new"));
+  await new Promise(requestAnimationFrame);
+  expect(Math.abs(depthOf(`word ${first}`) - before)).toBeLessThan(2);
+});
+
 test("takes the focus from the source that it comes in place of", async () => {
   await openPage("# One", { "a.py": "word" });
   await row("a.py").dblClick();
