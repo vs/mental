@@ -36,8 +36,9 @@ export function Sidebar(props: SidebarProps) {
   const { files, links } = actions;
   const { whole, repositories } = sidebar;
   const trees = useRef<HTMLDivElement>(null);
-  const arrived = { lists: files.areListed, links: links.answer !== undefined };
-  useSidebarPlace(trees, sidebar, arrived, files.viewState.changed);
+  const areLinked = links.answer !== undefined;
+  const lists = { ...files.restoredLists, areLinked };
+  useSidebarPlace(trees, sidebar, lists, files.viewState.changed);
   useRestoreLostFocusAfter(links.answer?.error !== undefined, repositories);
 
   function toggle(id: string): void {

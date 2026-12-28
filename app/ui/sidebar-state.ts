@@ -9,7 +9,7 @@ import {
 import type { ViewState } from "../host/contract.ts";
 import { isFocusGiven } from "./lost-focus.ts";
 
-/** How long the lists in the sidebar can hold back the place in it. */
+/** How long the lists asked for can hold back the place in the sidebar. */
 const LISTS_LIMIT_MS = 5_000;
 /** What a user does in the sidebar, before it scrolls. */
 const USES = ["wheel", "pointerdown", "keydown", "focusin"];
@@ -77,10 +77,11 @@ interface Placing {
 export function useSidebarPlace(
   trees: RefObject<HTMLElement | null>,
   { place }: Pick<SidebarState, "place">,
-  arrived: { lists: boolean; links: boolean },
+  lists: { areAsked: boolean; areListed: boolean; areLinked: boolean },
   onChange: () => void,
 ): void {
   const { key } = place;
+  const { areAsked, areListed, areLinked } = lists;
   const now = useRef<Placing>(undefined);
 
   const scroll = useEffectEvent(() => {
@@ -107,14 +108,15 @@ export function useSidebarPlace(
 
   useLayoutEffect(() => {
     if (now.current?.key !== key) now.current = { key, does: "wait" };
-    if (now.current.does !== "wait" || !arrived.lists) return;
-    if (arrived.links) settle(key);
+    if (now.current.does !== "wait" || !areListed) return;
+    if (areLinked) settle(key);
     else scroll();
   });
   useEffect(() => {
+    if (!areAsked) return;
     const limit = setTimeout(() => settle(key), LISTS_LIMIT_MS);
     return () => clearTimeout(limit);
-  }, [key]);
+  }, [key, areAsked]);
   useEffect(() => {
     const scrolled = trees.current as HTMLElement;
     const onScroll = () => follow(scrolled);

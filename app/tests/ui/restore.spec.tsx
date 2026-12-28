@@ -1012,6 +1012,7 @@ const oneWorkspace = switchable([
   { ...tools, repositories: [] },
 ]);
 const tallList: Reply<string[]> = { ok: true, value: Object.keys(tall) };
+const silent = () => new Promise<never>(() => {});
 /** With the first repository listed, and the other one not until `release`. */
 async function restartHalfListed() {
   const held = Promise.withResolvers<Reply<string[]>>();
@@ -1102,6 +1103,41 @@ test("a silent repository holds the place in the sidebar for five seconds", asyn
   expect(trees().scrollTop).toBe(nearest);
   await saveIsOver();
   expect(saved).toEqual([]);
+});
+
+test("the lists wait a second for a silent tab, and the place five for them", async () => {
+  const at: { read?: number; listed?: number; scrolled?: number } = {};
+  const repositories = { ...filesOpen(shared), ...filesOpen(core) };
+  const state = sidebarOf({ scrollTop: 7_000, repositories }, [
+    tabAt("1001.py", 1),
+  ]);
+  restart({
+    files: tall,
+    states: { [services.id]: state },
+    answers: {
+      ...oneWorkspace,
+      "files.read": () => {
+        at.read = performance.now();
+        return silent();
+      },
+      "files.list": ({ repository }) => {
+        at.listed ??= performance.now();
+        return repository === core.id ? silent() : tallList;
+      },
+    },
+  });
+  await expect
+    .element(row("1002.py").first(), { timeout: 4_000 })
+    .toBeVisible();
+  trees().addEventListener("scroll", () => {
+    at.scrolled ??= performance.now();
+  });
+  await expect.poll(() => at.scrolled, { timeout: 8_000 }).toBeGreaterThan(0);
+  const { read = 0, listed = 0, scrolled = 0 } = at;
+  expect(listed - read).toBeGreaterThan(900);
+  expect(listed - read).toBeLessThan(2_000);
+  expect(scrolled - listed).toBeGreaterThan(4_900);
+  expect(scrolled - listed).toBeLessThan(6_500);
 });
 
 test("the place waits for the lists of libraries too", async () => {

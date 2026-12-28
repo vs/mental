@@ -41,6 +41,9 @@ import {
 import { useViewState } from "./view-state.ts";
 import { useVisits } from "./visits.ts";
 
+/** How long the open tab can hold back the lists in the sidebar. */
+const TAB_LIMIT_MS = 1_000;
+
 type FolderRow = Pick<Row, "path" | "name" | "open">;
 
 const nothingOpen: ReadonlySet<string> = new Set();
@@ -74,9 +77,10 @@ export function useOpenFiles(
     forgetContents,
     keepFiles,
   });
-  const areListed = useRestoredLists(
+  const restoredLists = useRestoredLists(
     lists,
     shown?.repositories ?? [],
+    place.sidebar.place.key,
     !tabs.selected || tabs.contents.has(tabs.selected.id),
   );
 
@@ -84,7 +88,7 @@ export function useOpenFiles(
     ...tabs,
     listings,
     libraries,
-    areListed,
+    restoredLists,
     toggleRepository(repository: string): void {
       if (!listings.isOpen(repository)) {
         refresh(repository);
@@ -171,27 +175,36 @@ function useLists(host: Host) {
 type Lists = ReturnType<typeof useLists>;
 
 /**
- * Lists the repositories that were open at the start, once the open tab can be
- * read. Tells whether all that are open are listed.
+ * Lists the repositories that were open at the start, once the open tab is read
+ * or takes too long. Tells whether all that are open are asked for, and listed.
  */
 function useRestoredLists(
   { listings, libraries }: Lists,
   repositories: Repository[],
+  place: string,
   isTabRead: boolean,
-): boolean {
+) {
+  const [askedIn, setAskedIn] = useState<string>();
+  const areAsked = askedIn === place;
   const open = repositories.filter(
     ({ id, state }) => state === "present" && listings.isOpen(id),
   );
   useEffect(() => {
-    if (!isTabRead) return;
+    const limit = isTabRead ? 0 : TAB_LIMIT_MS;
+    const wait = setTimeout(() => setAskedIn(place), limit);
+    return () => clearTimeout(wait);
+  }, [place, isTabRead]);
+  useEffect(() => {
+    if (!areAsked) return;
     for (const { id } of open) {
       listings.listOnceOpen(id);
       libraries.listOnceOpen(id);
     }
   });
-  return open.every(
+  const areListed = open.every(
     ({ id }) => listings.isListed(id) && libraries.isListed(id),
   );
+  return { areAsked, areListed };
 }
 
 function useHostEvents(
