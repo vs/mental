@@ -742,7 +742,8 @@ test("counts the letters beyond ASCII for each block, not for the file", () => {
 });
 
 test("counts no letters of ASCII", () => {
-  expect(() => pageOf("x".repeat(1_900_000))).not.toThrow();
+  const most = mostOf(costOfLetters, 2);
+  expect(() => pageOf("x".repeat(4 * most))).not.toThrow();
 });
 
 test("repeats the address of a definition up to a length in all", () => {
