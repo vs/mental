@@ -45,7 +45,8 @@ export function useViewState(
 
   const show = useEffectEvent((id: string, state: ViewState) => {
     holdsAlready(id, state);
-    const sourceHasFocus = state.sourceHasFocus && !lateIn.has(id);
+    const isAtStart = asked.current.size === 1 && !lateIn.has(id);
+    const sourceHasFocus = state.sourceHasFocus && isAtStart;
     act.restore(id, restored({ ...state, sourceHasFocus }));
     setRestoredIn((held) => new Set(held).add(id));
   });

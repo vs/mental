@@ -83,7 +83,7 @@ function useApp(host: Host) {
   const { found, open, ask, list } = known;
   const workspace = found.find(({ id }) => id === open);
   const sidebar = useSidebar(workspace?.id ?? "");
-  const page = usePageParts();
+  const page = usePageParts(workspace?.id);
   const files = useOpenFiles(host, workspace, list, { sidebar, ...page });
   const { selected } = files;
   const links = useLinks(host, workspace);
@@ -148,10 +148,10 @@ const inPlaceOf = (
 type PageParts = ReturnType<typeof usePageParts>;
 
 /** What takes the focus in the page: the open file's text, or all of it. */
-function usePageParts() {
+function usePageParts(workspace: string | undefined) {
   const source = useRef<HTMLElement>(null);
   const main = useRef<HTMLElement>(null);
-  return { source, main, sourceFocus: useSourceFocus(source) };
+  return { source, main, sourceFocus: useSourceFocus(source, workspace) };
 }
 
 /** Whatever names a repository here then says which one it is. */

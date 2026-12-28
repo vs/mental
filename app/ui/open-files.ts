@@ -372,7 +372,7 @@ function useSavedTabs(
       libraries.restore(repository, saved.libraries);
     }
     sidebar.restore(id, before.sidebar);
-    if (id === shown?.id && before.sourceHasFocus) sourceFocus.restore();
+    if (before.sourceHasFocus) sourceFocus.restore(id);
   }
 
   const viewState = useViewState(

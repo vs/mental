@@ -1413,6 +1413,16 @@ test("a state that comes late gives the source no focus", async () => {
   await expect.element(page.getByRole("textbox")).not.toHaveFocus();
 });
 
+test("a source isn't saved with a focus that something else has at the start", async () => {
+  const state = Promise.withResolvers<Reply<ViewState | null>>();
+  const { saved } = restart({ answers: { "view.read": () => state.promise } });
+  await expect.element(button("shared")).toBeVisible();
+  (button("shared").element() as HTMLElement).focus();
+  state.resolve({ ok: true, value: focusLeft() });
+  await expect.poll(() => saved.at(-1)?.state.sourceHasFocus).toBe(false);
+  await expect.element(button("shared")).toHaveFocus();
+});
+
 test("the source takes no focus on a switch to another workspace", async () => {
   const inTools = focusLeft([{ ...tabAt("a.py", 100), repository: core.id }]);
   restart({ states: { [tools.id]: inTools } });
@@ -1420,6 +1430,31 @@ test("the source takes no focus on a switch to another workspace", async () => {
   await expect.poll(firstVisibleLine).toBe("line_100 = 100");
   await expect.element(button("Workspace: Tools")).toHaveFocus();
 });
+
+test.each([
+  ["with nothing open", stateOf([])],
+  ["whose text isn't there yet", focusLeft()],
+])(
+  "the source takes no focus on a switch from a workspace %s",
+  async (_, first) => {
+    const inTools = focusLeft([{ ...tabAt("a.py", 100), repository: core.id }]);
+    const { host } = restart({
+      states: { [services.id]: first, [tools.id]: inTools },
+      answers: {
+        "files.read": ({ repository, path }) =>
+          repository === core.id ? textOf(disk, path) : silent(),
+      },
+    });
+    await expect
+      .element(page.getByRole("main"))
+      .toHaveAttribute("aria-busy", "false");
+    const id = `workspace.switch:${tools.id}`;
+    host.tell("command.run", { page: "main", id });
+    await expect.poll(firstVisibleLine).toBe("line_100 = 100");
+    await seconds(0.3);
+    expect(document.activeElement).toBe(document.body);
+  },
+);
 
 test("what is said closes by itself and gives the focus to the page", async () => {
   await restartLate(stateOf([tabAt("a.py", 100)]), async () => {
