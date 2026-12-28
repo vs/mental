@@ -10,13 +10,13 @@ import type { OpenFile, Place, Repository } from "../host/contract.ts";
 import { shownName } from "../host/raw-name.ts";
 import { Choices } from "./choices.tsx";
 import { CommandButton, TextCommandButton } from "./command-button.tsx";
+import type { Reader } from "./commands.ts";
 import { FileView } from "./file-view.tsx";
 import { declarationsOf, type Jumps } from "./jumps.ts";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
 import type { OpenFiles } from "./open-files.ts";
 import { Problem } from "./problem.tsx";
 import type { KnownServers } from "./servers.tsx";
-import type { Reader } from "./commands.ts";
 import type { SourceActions } from "./source.tsx";
 import type { Spot } from "./state/history.ts";
 import { isMarkdown } from "./state/markdown.ts";
@@ -184,6 +184,12 @@ export function SourcePage(props: SourcePageProps) {
           readerRef={props.readerRef}
           actions={actions}
           onPageSpot={files.setSpot}
+          links={{
+            repositories,
+            onFollow: jumps.followLink,
+            onGoTo: jumps.goTo,
+            onProblem: jumps.say,
+          }}
         />
       )}
     </TabPage>

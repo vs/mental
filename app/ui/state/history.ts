@@ -1,5 +1,6 @@
 import {
   MOST_SAVED_PLACES,
+  type OpenFile,
   type Place,
   type SavedPlace,
 } from "../../host/contract.ts";
@@ -20,6 +21,8 @@ export interface Spot {
    * source puts the place's line in its middle, and a page is at its start.
    */
   topLine?: number | undefined;
+  /** The anchor of a heading that a page goes to once it is read. */
+  heading?: string | undefined;
   /**
    * The text the place was left in. Without it, as for a file whose text is too
    * large to keep with each place, the place is in the text that the file has.
@@ -48,7 +51,7 @@ export function visit(
   to: Spot,
 ): History {
   const last = from ?? history.spots[history.at];
-  if (last && isSameSpot(last, to)) return history;
+  if (last && isSameSpot(last, to) && isAtSameTop(last, to)) return history;
   const { spots, at } = leave(history, from);
   const reached = [...spots.slice(0, at + 1), to];
   return latest(reached, reached.length - 1);
@@ -136,6 +139,10 @@ const isPage = ({ view }: Spot) => view === "page";
 const isSameSpot = (one: Spot, other: Spot) =>
   isSamePlace(one.place, other.place) && isPage(one) === isPage(other);
 
+/** In a page the user has no cursor, but is where it is scrolled to. */
+const isAtSameTop = (one: Spot, other: Spot) =>
+  !isPage(one) || (one.topLine ?? 0) === (other.topLine ?? 0);
+
 export function isSamePlace(one: Place, other: Place): boolean {
   return (
     isSameFile(one, other) &&
@@ -144,6 +151,6 @@ export function isSamePlace(one: Place, other: Place): boolean {
   );
 }
 
-function isSameFile(one: Place, other: Place): boolean {
+export function isSameFile(one: OpenFile, other: OpenFile): boolean {
   return one.repository === other.repository && one.path === other.path;
 }

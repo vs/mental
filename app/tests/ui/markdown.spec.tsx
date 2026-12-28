@@ -39,6 +39,56 @@ async function openPage(text: string, others: Disk = {}) {
 
 const lines = (...lines: string[]) => lines.join("\n");
 
+test("F26 shows Markdown", async () => {
+  const contacted = vi.spyOn(globalThis, "fetch");
+  const title = document.title;
+  const text = lines(
+    ...["# Guide", "", "- dot", "", "| a |", "|---|", "| 1 |", ""],
+    ...["- [x] built", "", "Told below[^1].", "", "> [!tip] Look", ""],
+    ...["```py", "one = 1", "```", "", "<b onclick='x'>raw</b>", ""],
+    ...["<script>document.title = 'run'</script>", ""],
+    ...[
+      "[bad](javascript:document.title='run') ![far](https://a.example/i.png)",
+    ],
+    ...["", "words\n\n".repeat(60), "[next](docs/next.md)", "", "[^1]: A note"],
+  );
+  const host = await openPage(text, { "docs/next.md": "# Next" });
+  const seen = page.getByRole("heading", { name: "Guide" });
+  await expect.element(seen).toBeVisible();
+  for (const role of ["table", "note"] as const) {
+    await expect.element(page.getByRole(role)).toBeVisible();
+  }
+  expect(part("ul li").textContent).toBe("dot");
+  expect(part(".task-box").getAttribute("aria-label")).toBe("Done");
+  expect(part("pre.code").textContent).toBe("one = 1");
+  expect(part(".footnotes li").textContent).toBe("A note");
+  expect(shown().textContent).toContain("<b onclick='x'>raw</b>");
+  await page.getByRole("link", { name: "bad" }).click();
+  await expect
+    .element(page.getByRole("tabpanel").getByRole("alert"))
+    .toMatchTextContent("start with javascript:");
+  expect(shown().querySelector("img, script, b")).toBeNull();
+  expect([document.title, contacted.mock.calls]).toEqual([title, []]);
+
+  const next = page.getByRole("link", { name: "next" });
+  next.element().scrollIntoView();
+  const inSight = () => {
+    const box = next.element().getBoundingClientRect();
+    return box.top >= 0 && box.bottom <= innerHeight;
+  };
+  await button("Show source").click();
+  await expect.element(textbox).toBeVisible();
+  await button("Show page").click();
+  await expect.poll(inSight).toBe(true);
+  await next.click();
+  await expect
+    .element(page.getByRole("heading", { name: "Next" }))
+    .toBeVisible();
+  await button("Back").click();
+  await expect.poll(inSight).toBe(true);
+  expect(host.asked.map(([name]) => name)).not.toContain("web.open");
+});
+
 test("opens a Markdown file as a page, and other files as source", async () => {
   await openPage("# Read *me*", { "a.py": "one = 1" });
   await expect
@@ -142,29 +192,6 @@ test("draws each kind of text", async () => {
   expect(part("p code").textContent).toBe("d");
   expect(part("p").textContent).toBe("a b c d <i>e</i>f");
   expect(part("p br")).not.toBeNull();
-});
-
-test("shows links and images as text that leads and loads nowhere", async () => {
-  await openPage(
-    lines(
-      "[here](https://a.example/x) <https://b.example>",
-      "[there][there] ![seen](https://c.example/i.png) ![](d.png)",
-      "",
-      "[there]: javascript:alert(1)",
-    ),
-  );
-  const links = [...shown().querySelectorAll<HTMLElement>(".link")];
-  expect(links.map((link) => [link.textContent, link.title])).toEqual([
-    ["here", "https://a.example/x"],
-    ["https://b.example", "https://b.example"],
-    ["there", "javascript:alert(1)"],
-  ]);
-  const pictures = [...shown().querySelectorAll(".picture")];
-  expect(pictures.map(({ textContent }) => textContent)).toEqual([
-    "seen",
-    "d.png",
-  ]);
-  expect(shown().querySelector("[href], [src], a, img")).toBeNull();
 });
 
 test("shows HTML as the text it is, and runs none of it", async () => {

@@ -1,5 +1,5 @@
 import type { OpenFile, Repository } from "../../host/contract.ts";
-import { nameFrom } from "../../host/raw-name.ts";
+import { nameFrom, shownName } from "../../host/raw-name.ts";
 import { isTooLong, TOO_LONG, webAddress } from "../../host/web-address.ts";
 import { isMarkdown } from "./markdown.ts";
 import { isLibraryFile } from "./tabs.ts";
@@ -10,7 +10,7 @@ export type Target =
   | { kind: "web"; address: string }
   | { kind: "refused"; why: string };
 
-interface FileTarget {
+export interface FileTarget {
   kind: "file";
   file: OpenFile;
   /** Counted from 0. */
@@ -29,7 +29,7 @@ export function targetOf(
   from: OpenFile,
   repositories: Folder[],
 ): Target {
-  if (address === "") return refused("This link has no address.");
+  if (address === "") return refused("There is no address here.");
   if (isTooLong(address)) return refused(TOO_LONG);
   if (CONTROL.test(address)) return refused(UNNAMEABLE);
   const scheme = SCHEME.exec(address)?.[0].toLowerCase();
@@ -70,6 +70,20 @@ function fileTarget(
   if (line) return { kind: "file", file, line: Math.max(Number(line) - 1, 0) };
   const heading = isMarkdown(file.path) && decoded(fragment);
   return { kind: "file", file, ...(heading && { heading }) };
+}
+
+/** What the user is told before following it. */
+export function leadsTo(
+  target: Target,
+  repositories: Pick<Repository, "id" | "name">[],
+): string {
+  if (target.kind === "web") return target.address;
+  if (target.kind === "refused") return target.why;
+  const { file, line, heading } = target;
+  const holder = repositories.find(({ id }) => id === file.repository);
+  const path = isLibraryFile(file) ? file.path : `${holder?.name}/${file.path}`;
+  if (line !== undefined) return `${shownName(path)}, line ${line + 1}`;
+  return shownName(heading ? `${path}#${heading}` : path);
 }
 
 /** By the names alone: whether it may be read is for the app's other part. */

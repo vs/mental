@@ -1504,6 +1504,7 @@ h1 {
 
 .markdown {
   --gap: 16px;
+  anchor-name: --shown-page;
   overflow: auto;
   font-size: 16px;
   line-height: 1.5;
@@ -1683,6 +1684,35 @@ h1 {
   text-decoration: underline;
 }
 
+.link:hover {
+  text-decoration-thickness: 2px;
+}
+
+/* Where it leads, over the bottom of the page: it is known before the click. */
+.link:hover::after,
+:root:not([data-by-pointer]) .link:focus::after {
+  content: attr(aria-description) / "";
+  position: fixed;
+  position-anchor: --shown-page;
+  bottom: anchor(bottom);
+  left: anchor(left);
+  z-index: 1;
+  display: -webkit-box;
+  max-width: min(80%, 640px);
+  max-height: 6lh;
+  padding: 4px 10px;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  color: var(--text);
+  font: var(--small-code);
+  word-break: break-all;
+  background: var(--side);
+  border: 1px solid var(--line);
+  border-radius: 0 6px 0 0;
+  pointer-events: none;
+}
+
 .picture {
   color: var(--muted-text);
   font-style: italic;
@@ -1793,7 +1823,8 @@ h1 {
     outline-offset: -2px;
   }
 
-  .primary:focus {
+  .primary:focus,
+  .link:focus {
     outline-offset: 2px;
   }
 

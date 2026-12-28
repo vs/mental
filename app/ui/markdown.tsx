@@ -20,6 +20,14 @@ import {
 } from "react";
 import type { Language } from "../host/contract.ts";
 import { type ColoredText, coloredTexts } from "./highlight.ts";
+import {
+  atHeading,
+  Link,
+  type Links,
+  noHeading,
+  ShownLinks,
+  usePageLinks,
+} from "./markdown-links.tsx";
 import { pageLines } from "./page-lines.ts";
 import type { Spot } from "./state/history.ts";
 import {
@@ -35,8 +43,7 @@ import {
 } from "./state/markdown.ts";
 import { movedTo } from "./state/text-change.ts";
 
-/** A formatted Markdown file, or an empty page until it is read. */
-export function MarkdownView(props: {
+interface MarkdownViewProps {
   name: string;
   page: MarkdownPage | undefined;
   /** The text that the page is of. */
@@ -47,43 +54,19 @@ export function MarkdownView(props: {
   /** For the focus. */
   pageRef: RefObject<HTMLElement | null>;
   onSpot: (spot: Spot) => void;
-}) {
-  const { name, page, content, spotNow, arrived, pageRef, onSpot } = props;
+  links: Links;
+}
+
+/** A formatted Markdown file, or an empty page until it is read. */
+export function MarkdownView(props: MarkdownViewProps) {
+  const { name, page, spotNow, links } = props;
   const scroller = useRef<HTMLDivElement>(null);
-  const drawn = useRef<Drawn>(null);
-  useImperativeHandle(pageRef, () => scroller.current as HTMLElement, []);
-
-  const isRead = page !== undefined;
-  const goTo = useEffectEvent(
-    (to: Spot | undefined, page: MarkdownPage | undefined) => {
-      const view = scroller.current as HTMLElement;
-      const spot = spotNow();
-      if (spot === to && document.activeElement?.contains(view)) {
-        view.focus({ preventScroll: true });
-      }
-      if (!page) return;
-      const lines = pageLines(view, page.lineCount);
-      const moved = movedTo(spot, content);
-      view.scrollTop = lines.topAt(moved.topLine ?? 0);
-      drawn.current = { lines, untouchedTop: view.scrollTop };
-      onSpot(moved);
-    },
-  );
-  useLayoutEffect(() => goTo(arrived, page), [arrived, page]);
-
-  function tellPlace({ scrollTop }: HTMLElement): void {
-    const { lines, untouchedTop } = drawn.current as Drawn;
-    if (scrollTop === untouchedTop) return;
-    drawn.current = { lines, untouchedTop: undefined };
-    onSpot({
-      ...spotNow(),
-      scrollTop: undefined,
-      topLine: lines.lineAt(scrollTop),
-      content,
-    });
-  }
+  useImperativeHandle(props.pageRef, () => scroller.current as HTMLElement, []);
+  const tellPlace = usePlace(scroller, props);
+  const shown = usePageLinks(scroller, page, spotNow().place, links);
   useEffect(() => selectOnly(scroller.current as HTMLElement), []);
 
+  const isRead = page !== undefined;
   return (
     <div
       ref={scroller}
@@ -95,12 +78,66 @@ export function MarkdownView(props: {
       onScroll={page && (({ currentTarget }) => tellPlace(currentTarget))}
     >
       {page ? (
-        <Page page={page} />
+        <ShownLinks value={shown}>
+          <Page page={page} />
+        </ShownLinks>
       ) : (
         <p className="unread-page">Reading the page…</p>
       )}
     </div>
   );
+}
+
+/** Goes where a jump leads, and returns what tells where the user scrolls to. */
+function usePlace(
+  scroller: RefObject<HTMLElement | null>,
+  { page, content, spotNow, arrived, onSpot, links }: MarkdownViewProps,
+) {
+  const drawn = useRef<Drawn>(null);
+  const goTo = useEffectEvent(
+    (to: Spot | undefined, page: MarkdownPage | undefined) => {
+      const view = scroller.current as HTMLElement;
+      const spot = spotNow();
+      const isFocused = spot === to && holdsFocus(view);
+      if (isFocused) view.focus({ preventScroll: true });
+      if (!page) return;
+      const lines = pageLines(view, page.lineCount);
+      const moved = movedTo(atHeading(spot, page), content);
+      if (moved.heading) links.onProblem(noHeading(moved.heading));
+      if (isFocused) focusOnHeading(view, moved);
+      view.scrollTop = lines.topAt(moved.topLine ?? 0);
+      drawn.current = { lines, untouchedTop: view.scrollTop };
+      onSpot({ ...moved, heading: undefined });
+    },
+  );
+  useLayoutEffect(() => goTo(arrived, page), [arrived, page]);
+
+  return ({ scrollTop }: HTMLElement): void => {
+    const { lines, untouchedTop } = drawn.current as Drawn;
+    if (scrollTop === untouchedTop) return;
+    drawn.current = { lines, untouchedTop: undefined };
+    onSpot({
+      ...spotNow(),
+      scrollTop: undefined,
+      topLine: lines.lineAt(scrollTop),
+      content,
+    });
+  };
+}
+
+const holdsFocus = (view: HTMLElement) =>
+  view.contains(document.activeElement) ||
+  document.activeElement?.contains(view);
+
+/** So that Tab goes on from there, and a screen reader reads on from there. */
+function focusOnHeading(view: HTMLElement, { place, topLine }: Spot): void {
+  if (topLine !== place.line) return;
+  const heading = view.querySelector<HTMLElement>(
+    `:is(h1, h2, h3, h4, h5, h6)[data-line="${topLine}"]`,
+  );
+  if (!heading) return;
+  heading.tabIndex = -1;
+  heading.focus({ preventScroll: true });
 }
 
 interface Drawn {
@@ -226,15 +263,6 @@ function drawnInline(part: Inline): ReactNode {
   }
 }
 
-/** Tells where a link leads, and leads nowhere. */
-function Link(props: { address: string; children: ReactNode }) {
-  return (
-    <span className="link" title={props.address}>
-      {props.children}
-    </span>
-  );
-}
-
 /** What stands for an image, which isn't loaded. */
 function Picture(props: { address: string; children: ReactNode }) {
   return (
@@ -274,19 +302,19 @@ const looks: Look[] = [
 function drawnCallout({ name, title, blocks, lines }: Callout): ReactNode {
   const { look, Icon } =
     looks.find(({ names }) => names.includes(name)) ?? note;
-  const shownName = name.charAt(0).toUpperCase() + name.slice(1);
+  const kind = name.charAt(0).toUpperCase() + name.slice(1);
   return (
     <div role="note" className={`callout callout-${look}`}>
       <p className="callout-title" {...at(lines)}>
         {title.length > 0 ? (
           <>
-            <Icon size={18} role="img" aria-label={shownName} />
+            <Icon size={18} role="img" aria-label={kind} />
             <span>{drawnParts(title)}</span>
           </>
         ) : (
           <>
             <Icon size={18} />
-            <span>{shownName}</span>
+            <span>{kind}</span>
           </>
         )}
       </p>

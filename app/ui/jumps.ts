@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useState } from "react";
 import type {
+  FileContent,
   Found,
   Host,
   Place,
@@ -7,11 +8,14 @@ import type {
   Repository,
   Workspace,
 } from "../host/contract.ts";
+import { shownName } from "../host/raw-name.ts";
 import { brokenOff } from "./answers.ts";
 import { languageOf } from "./highlight.ts";
 import type { Corner } from "./names.ts";
 import type { OpenFiles } from "./open-files.ts";
+import type { FileTarget, Target } from "./state/address.ts";
 import { isSamePlace, type Spot } from "./state/history.ts";
+import { isMarkdown } from "./state/markdown.ts";
 import { fileName, tabId } from "./state/tabs.ts";
 
 /** A name whose declaration is asked for, and where it stands. */
@@ -37,6 +41,12 @@ interface Goal extends Spot {
   problem?: string | null;
 }
 
+interface Awaited {
+  /** For a declaration; a link of a page asks for none. */
+  asked?: Asked;
+  resultIn: (repositories: Repository[]) => Goal | Outcome | undefined;
+}
+
 const NO_NAME =
   "There is no name at the cursor. Put the cursor on a name, then";
 
@@ -52,18 +62,23 @@ export function useJumps(
   workspace: Workspace | undefined,
   onUsages: (name: string, place: Place) => void,
 ) {
-  const [shown, setShown] = useState<{ outcome: Outcome; page: string }>();
   const repositories = workspace?.repositories ?? [];
   const pageOf = (tab: string | undefined) => `${workspace?.id} ${tab}`;
   const page = pageOf(files.tabs.selected);
-  const { ask, drop } = useNewestAnswer(host, (asked, reply) =>
-    follow(asked, resultOf(asked, reply, repositories)),
-  );
-  const say = (outcome: Outcome) => setShown({ outcome, page });
+  const { outcome, say, unsay } = useOutcome(page, () => drop());
+  const { wait, drop } = useNewest(({ asked, resultIn }: Awaited) => {
+    const result = resultIn(repositories);
+    if (result) follow(asked, result);
+  });
 
   function forget(): void {
     drop();
-    setShown(undefined);
+    unsay();
+  }
+
+  function sayInstead(message: string | null | undefined): void {
+    forget();
+    if (message) say({ message });
   }
 
   function goTo({ problem, ...spot }: Goal): void {
@@ -74,42 +89,50 @@ export function useJumps(
       return;
     }
     files.visit(spot);
-    const reached = pageOf(tabId(place));
-    if (problem) setShown({ outcome: { message: problem }, page: reached });
+    if (problem) say({ message: problem }, pageOf(tabId(place)));
   }
 
-  function follow(asked: Asked, result: Outcome | Found): void {
+  function follow(asked: Asked | undefined, result: Goal | Outcome): void {
     if (!("place" in result)) say(result);
-    else if (isSamePlace(result.place, asked.place)) stayAt(asked, result);
-    else goTo(result);
+    else if (asked && isSamePlace(result.place, asked.place)) {
+      sayInstead(result.problem);
+      onUsages(asked.name, asked.place);
+    } else goTo(result);
   }
-
-  function stayAt({ name, place }: Asked, { problem }: Found): void {
-    forget();
-    if (problem) say({ message: problem });
-    onUsages(name, place);
-  }
-
-  const leavePage = useEffectEvent((reached: string) => {
-    drop();
-    setShown((held) => (held?.page === reached ? held : undefined));
-  });
-  useLayoutEffect(() => leavePage(page), [page]);
 
   return {
-    outcome: stillWhole(shown?.outcome, repositories),
+    outcome: stillWhole(outcome, repositories),
     forget,
     goTo,
     ask(asked: Asked): void {
-      setShown(undefined);
-      ask(asked);
+      unsay();
+      wait(declared(host, asked));
     },
     choose: follow,
-    /** `next` is what to do once the cursor is on a name. */
-    sayNoName(next: string): void {
+    /** Where a link of a page leads. A file that can't be read isn't opened. */
+    followLink(target: Target): void {
       forget();
-      say({ message: `${NO_NAME} ${next}` });
+      if (target.kind === "refused") say({ message: target.why });
+      else wait(followed(host, target));
     },
+    say: sayInstead,
+    /** `next` is what to do once the cursor is on a name. */
+    sayNoName: (next: string) => sayInstead(`${NO_NAME} ${next}`),
+  };
+}
+
+/** What is said about a page, until the user leaves it. */
+function useOutcome(page: string, onLeave: () => void) {
+  const [shown, setShown] = useState<{ outcome: Outcome; page: string }>();
+  const leavePage = useEffectEvent((reached: string) => {
+    onLeave();
+    setShown((held) => (held?.page === reached ? held : undefined));
+  });
+  useLayoutEffect(() => leavePage(page), [page]);
+  return {
+    outcome: shown?.outcome,
+    say: (outcome: Outcome, on = page) => setShown({ outcome, page: on }),
+    unsay: () => setShown(undefined),
   };
 }
 
@@ -130,26 +153,67 @@ export const declarationsOf = (host: Host) => ({
   },
 });
 
-/** Asks for declarations, and tells the answer unless it was dropped. */
-function useNewestAnswer(
-  host: Host,
-  onAnswer: (asked: Asked, reply: Reply<Found[]>) => void,
-) {
-  const [asked, setAsked] = useState<Asked>();
+/** Tells the answer that is waited for last, unless it was dropped. */
+function useNewest<Answer>(onAnswer: (answer: Answer) => void) {
+  const [awaited, setAwaited] = useState<Promise<Answer>>();
   const tell = useEffectEvent(onAnswer);
   useEffect(() => {
-    if (!asked) return;
     let isNewest = true;
-    const { place, found } = asked;
-    const answer = found
-      ? Promise.resolve({ ok: true as const, value: found })
-      : declarationsOf(host).declarationOf(place);
-    answer.then((reply) => isNewest && tell(asked, reply));
+    awaited?.then((answer) => isNewest && tell(answer));
     return () => {
       isNewest = false;
     };
-  }, [host, asked]);
-  return { ask: setAsked, drop: () => setAsked(undefined) };
+  }, [awaited]);
+  return { wait: setAwaited, drop: () => setAwaited(undefined) };
+}
+
+async function declared(host: Host, asked: Asked): Promise<Awaited> {
+  const { place, found } = asked;
+  const reply = found
+    ? { ok: true as const, value: found }
+    : await declarationsOf(host).declarationOf(place);
+  return {
+    asked,
+    resultIn: (repositories) => resultOf(asked, reply, repositories),
+  };
+}
+
+const followed = async (
+  host: Host,
+  target: Exclude<Target, { kind: "refused" }>,
+): Promise<Awaited> => {
+  const result = await resultOfLink(host, target);
+  return { resultIn: () => result };
+};
+
+async function resultOfLink(
+  host: Host,
+  target: Exclude<Target, { kind: "refused" }>,
+): Promise<Goal | Outcome | undefined> {
+  if (target.kind === "web") {
+    const { address } = target;
+    const reply = await host.request("web.open", { address }).catch(brokenOff);
+    return reply.ok ? undefined : { message: reply.error.message };
+  }
+  const { repository, path } = target.file;
+  const reply: Reply<FileContent> = await host
+    .request("files.read", { repository, path })
+    .catch(brokenOff);
+  if (!reply.ok) return { message: reply.error.message };
+  if (reply.value.kind === "deleted") return { message: missing(path) };
+  return goalOf(target);
+}
+
+const missing = (path: string) =>
+  `There is no file ${shownName(path)}. It may have been moved or renamed since the link was written.`;
+
+function goalOf({ file, line, heading }: FileTarget): Goal {
+  const isPage = line === undefined && isMarkdown(file.path);
+  return {
+    place: { ...file, line: line ?? 0, column: 0 },
+    view: isPage ? "page" : "source",
+    heading,
+  };
 }
 
 const removedWith = ({ path }: Place) =>

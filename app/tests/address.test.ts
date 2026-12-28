@@ -1,7 +1,7 @@
 import * as fc from "fast-check";
 import { expect, test } from "vitest";
 import { MOST_ADDRESS, webAddress } from "../host/web-address.ts";
-import { targetOf } from "../ui/state/address.ts";
+import { leadsTo, targetOf } from "../ui/state/address.ts";
 
 const app = { id: "app", path: "/work/app" };
 const nested = { id: "nested", path: "/work/app/vendor/nested" };
@@ -89,7 +89,7 @@ test("a library's file leads to those around it", () => {
 });
 
 test.each([
-  ["", "has no address"],
+  ["", "There is no address here"],
   ["../../../secret.md", "leads out of the repositories"],
   ["../../../app-other/secret.md", "leads out of the repositories"],
   ["/../secret.md", "leads out of the repositories"],
@@ -196,4 +196,26 @@ test("the path of any file, encoded, leads to it", async () => {
       expect(at(address)).toEqual(file(names.join("/")));
     }),
   );
+});
+
+test.each([
+  ["https://\u0430.example/x", "https://xn--80a.example/x"],
+  ["b.md", "one/docs/b.md"],
+  ["b.md#the%20place", "one/docs/b.md#the place"],
+  ["../a.py#L10", "one/a.py, line 10"],
+  ["#here", "one/docs/a.md#here"],
+  ["bad-%FF.md", "one/docs/bad-\\xFF.md"],
+  ["javascript:x", expect.stringContaining("javascript:")],
+])("before %s is followed, it says %s", (address, told) => {
+  const repositories = [{ id: "1", path: "/work/one", name: "one" }];
+  const from = { repository: "1", path: "docs/a.md" };
+  const target = targetOf(address, from, repositories);
+  expect(leadsTo(target, repositories)).toEqual(told);
+});
+
+test("a library's file is told by its whole path", () => {
+  const repositories = [{ id: "1", path: "/work/one", name: "one" }];
+  const from = { repository: "1", path: "/lib/a/README.md" };
+  const target = targetOf("b.md", from, repositories);
+  expect(leadsTo(target, repositories)).toBe("/lib/a/b.md");
 });

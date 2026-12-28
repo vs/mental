@@ -85,6 +85,16 @@ test("the page and the source of one place are two steps", () => {
   expect(leave(historyAt([b, a], 0), page).spots).toEqual([b, page, a]);
 });
 
+test("a page scrolled to another line is another step for who jumps back there", () => {
+  const top: Spot = { place: a.place, view: "page" };
+  const below: Spot = { ...top, topLine: 40 };
+  expect(jumps(below, top).spots).toEqual([below, top]);
+  expect(jumps(top, below).spots).toEqual([top, below]);
+  expect(jumps({ ...top, topLine: 0 }, top)).toEqual(noHistory);
+  expect(jumps(below, { ...below })).toEqual(noHistory);
+  expect(jumps({ ...a, topLine: 40 }, a)).toEqual(noHistory);
+});
+
 test("a file that was only shown is between the places around it", () => {
   expect(back(historyAt([a, b, c], 1), d)).toEqual(historyAt([a, b, d, c], 1));
   expect(forward(historyAt([a, b, c], 1), d)).toEqual(
