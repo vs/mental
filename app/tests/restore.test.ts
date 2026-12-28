@@ -33,6 +33,9 @@ interface Left {
   shown: string;
   selected: string;
   scrolled: number;
+  sidebarShown: boolean;
+  /** Those that the sidebar shows. */
+  openFolders: string[];
 }
 
 test("F18 starts where the user left", {
@@ -59,8 +62,6 @@ test("F18 starts where the user left", {
   await writeFile(state, "{");
   const page = await startWithDamagedState(dataFolder, state);
   expect(await ranRust()).toEqual([]);
-  await page.getByRole("button", { name: "tool", exact: true }).click();
-  await page.getByRole("button", { name: /^Libraries/ }).click();
   await page.getByRole("button", { name: "Trust tool" }).click();
   await expect.poll(ranRust, SYSTEM_WAIT).toContain("cargo");
 });
@@ -130,18 +131,24 @@ async function openAndQuit(dataFolder: string): Promise<Left> {
   await page.getByRole("button", { name: "tool", exact: true }).click();
   await page.getByRole("treeitem", { name: "src" }).click();
   await open(page, "main.rs");
+  await page.getByRole("button", { name: "Libraries of tool" }).click();
+  await page.getByRole("button", { name: "Trust tool" }).waitFor();
   await switchTo(page, "Tools", "Services");
   await page.getByRole("button", { name: "shared", exact: true }).click();
+  await page.getByRole("treeitem", { name: "src/shared" }).click();
   await open(page, "gone.py", { lasting: true });
   await open(page, "long.py", { lasting: true });
   await open(page, "uv.lock");
   await page.getByRole("tab", { name: "long.py" }).click();
+  await page.getByRole("button", { name: "Sidebar" }).click();
   await scrollAndSelect(page, 1_500);
   const left = {
     tabs: ["gone.py", "long.py", "uv.lock, temporary"],
     shown: "long.py",
     selected: "line",
     scrolled: 1_500,
+    sidebarShown: false,
+    openFolders: [],
   };
   await expectSeen(page, left);
   await app.close();
@@ -151,13 +158,21 @@ async function openAndQuit(dataFolder: string): Promise<Left> {
 async function changeAndKill(dataFolder: string, left: Left): Promise<Left> {
   const app = await launchApp(dataFolder);
   const page = await app.firstWindow();
+  await page.locator(".cm-content:focus").waitFor();
   await expectSeen(page, left);
+  await page.getByRole("button", { name: "Sidebar" }).click();
+  const shown = {
+    ...left,
+    sidebarShown: true,
+    openFolders: ["src/shared"],
+  };
+  await expectSeen(page, shown);
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await page.getByRole("tab", { name: "uv.lock", selected: true }).waitFor();
   await page.getByRole("button", { name: "Forward", exact: true }).click();
-  await expectSeen(page, left);
+  await expectSeen(page, shown);
   await scrollAndSelect(page, 2_500);
-  const changed = { ...left, scrolled: 2_500 };
+  const changed = { ...shown, scrolled: 2_500 };
   await expectSeen(page, changed);
   await wait(2_000);
   await killApp(app);
@@ -173,10 +188,14 @@ async function startWithFilesChanged(dataFolder: string) {
     shown: "long.py",
     selected: "",
     scrolled: 0,
+    sidebarShown: true,
+    openFolders: ["src/shared"],
   });
   await switchTo(page, "Services", "Tools");
   await page.getByRole("tab", { name: "main.rs", selected: true }).waitFor();
   await page.getByText("fn main()").waitFor();
+  await page.getByRole("treeitem", { name: "main.rs" }).waitFor();
+  await page.getByRole("button", { name: "Trust tool" }).waitFor();
   await switchTo(page, "Tools", "Services");
   await app.close();
 }
@@ -278,11 +297,18 @@ function seen(page: Page) {
       tab.matches(".temporary")
         ? `${tab.textContent}, temporary`
         : `${tab.textContent}`;
+    const folders = document.querySelectorAll(
+      '[aria-expanded="true"][role="treeitem"]',
+    );
     return {
       tabs: tabs.map(nameOf),
       shown: tabs.find((tab) => tab.ariaSelected === "true")?.textContent,
       selected: String(getSelection()),
       scrolled: document.querySelector(".cm-scroller")?.scrollTop,
+      sidebarShown: document.querySelector("nav")?.checkVisibility(),
+      openFolders: [...folders]
+        .filter((folder) => folder.checkVisibility())
+        .map((folder) => folder.textContent),
     };
   });
 }
