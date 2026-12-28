@@ -268,13 +268,9 @@ test.for([
   "images of %i bytes beyond the limit: %i are shown",
   async (given) => {
     const [beyond, count] = given;
-    const text =
-      '<svg xmlns="http://www.w3.org/2000/svg" width="4" height="2"/>';
     const half = MOST_PICTURED / 2;
-    const sized = (size: number) =>
-      imageIn("image/svg+xml", [text, " ".repeat(size - text.length)]);
     await openPage("![A](a.svg) ![B](b.svg)", ({ path }) =>
-      sized(path === "a.svg" ? half : half + beyond),
+      sizedImage(path === "a.svg" ? half : half + beyond),
     );
     await vi.waitFor(() => expect(pictures()).toHaveLength(count));
     if (count === 1) {
@@ -284,6 +280,45 @@ test.for([
     }
   },
 );
+
+const sizedImage = (bytes: number) => {
+  const text = '<svg xmlns="http://www.w3.org/2000/svg" width="4" height="2"/>';
+  return imageIn("image/svg+xml", [text, " ".repeat(bytes - text.length)]);
+};
+
+test("an image without room among the others gets it once they leave", async () => {
+  const { host, asked, disk } = await openPage(
+    "![A](a.svg) ![B](b.svg) ![C](c.svg)",
+    ({ path }) => sizedImage(path === "c.svg" ? 100 : MOST_PICTURED * 0.6),
+  );
+  await vi.waitFor(() => expect(pictures()).toHaveLength(2));
+  await expect.element(shownPage).toMatchTextContent("up to 100 MB of images");
+  const [first] = pictures().map(({ alt }) => alt);
+  const other = first === "A" ? "B" : "A";
+  const change = (text: string) => {
+    disk["README.md"] = text;
+    tellChanged(host, "README.md");
+  };
+  change("![A](a.svg) ![B](b.svg)");
+  await expect.poll(() => shown().textContent).not.toContain("C");
+  await new Promise((later) => setTimeout(later, 300));
+  expect(asked()).toHaveLength(3);
+  change(`![${other}](${other.toLowerCase()}.svg)`);
+  await expect.element(picture(other)).toBeVisible();
+  expect(asked()).toHaveLength(4);
+});
+
+test("an image without room among the others is shown once it is small", async () => {
+  let bytes = MOST_PICTURED;
+  const { host } = await openPage("![A](a.svg) ![B](b.svg)", ({ path }) =>
+    sizedImage(path === "a.svg" ? 100 : bytes),
+  );
+  await expect.element(shownPage).toMatchTextContent("up to 100 MB of images");
+  bytes = 100;
+  tellChanged(host, "a.svg");
+  tellChanged(host, "b.svg");
+  await vi.waitFor(() => expect(pictures()).toHaveLength(2));
+});
 
 test("moves unless less motion is asked for", async () => {
   await openPage("![A](a.gif)", () => imageIn("image/gif", [MOVING]));
@@ -318,7 +353,65 @@ test("shows no image whose motion can't be stopped", async () => {
     .mockImplementation((tell) => tell(null));
   onTestFinished(() => toBlob.mockRestore());
   await openPage("![A](c.svg)");
-  await expect.element(shownPage).toMatchTextContent("too large to be shown");
+  await expect.element(shownPage).toMatchTextContent("can't be drawn still");
+});
+
+test("what can't be drawn still says why, and keeps nothing from the others", async () => {
+  await reduceMotion();
+  const left = watchAddresses();
+  const { host, asked } = await openPage(
+    "![A](0.svg) ![B](1.svg) ![C](2.svg) ![D](3.svg) ![E](4.svg)",
+    ({ path }) =>
+      path === "4.svg"
+        ? svg(40, 20)
+        : svg(40, 20, '<foreignObject width="9" height="9"/>'),
+  );
+  await expect.element(picture("E")).toBeVisible();
+  const reasons = [...shown().querySelectorAll(".picture")];
+  expect(reasons).toHaveLength(4);
+  for (const { textContent } of reasons) {
+    expect(textContent).toContain("can't be drawn still");
+  }
+  expect(left()).toBe(1);
+  tellChanged(host, "0.svg");
+  await expect.poll(asked).toHaveLength(6);
+});
+
+test("an image that fails for no known reason keeps nothing from the others", async () => {
+  await reduceMotion();
+  const thrown: unknown[] = [];
+  const hear = (event: PromiseRejectionEvent) => {
+    thrown.push(event.reason);
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  window.addEventListener("unhandledrejection", hear, { capture: true });
+  const drawn = vi.spyOn(CanvasRenderingContext2D.prototype, "drawImage");
+  for (const _ of [1, 2, 3, 4]) {
+    drawn.mockImplementationOnce(() => {
+      throw new TypeError("a mistake");
+    });
+  }
+  onTestFinished(() => {
+    drawn.mockRestore();
+    window.removeEventListener("unhandledrejection", hear, { capture: true });
+  });
+  const { host } = await openPage(
+    Array.from({ length: 5 }, (_, at) => `![A${at}](${at}.svg)`).join(" "),
+  );
+  await vi.waitFor(() => expect(pictures()).toHaveLength(1));
+  expect(thrown.map(String)).toEqual(Array(4).fill("TypeError: a mistake"));
+  for (const at of [0, 1, 2, 3]) tellChanged(host, `${at}.svg`);
+  await vi.waitFor(() => expect(pictures()).toHaveLength(5));
+});
+
+test("stands still once less motion is asked for, and moves again", async () => {
+  await openPage("![A](a.gif)", () => imageIn("image/gif", [MOVING]));
+  await expect.element(picture("A")).toBeVisible();
+  await reduceMotion();
+  await expect.poll(() => typeOf("A")).toBe("image/png");
+  await reduceMotion(false);
+  await expect.poll(() => typeOf("A")).toBe("image/gif");
 });
 
 test("an image that the browser can't look into is shown still", async () => {

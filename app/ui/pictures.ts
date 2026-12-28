@@ -43,14 +43,24 @@ export function usePictures(host: Host): Pictures {
     () => host.on("files.changed", pictures.onChanged),
     [host, pictures],
   );
+  useEffect(() => {
+    const lessMotion = matchMedia(LESS_MOTION);
+    lessMotion.addEventListener("change", pictures.onMotionAsked);
+    return () =>
+      lessMotion.removeEventListener("change", pictures.onMotionAsked);
+  }, [pictures]);
   return pictures;
 }
+
+const LESS_MOTION = "(prefers-reduced-motion: reduce)";
 
 interface Held {
   file: OpenFile;
   shownBy: Set<() => void>;
   picture: Picture;
   bytes: number;
+  /** The room that it lacks among the others, if that is known. */
+  lacks: number;
   isReading: boolean;
   /** It changed while it was read. */
   isOutdated: boolean;
@@ -60,47 +70,30 @@ type Kept = Map<string, Held>;
 
 function picturesOf(host: Host) {
   const all: Kept = new Map();
-  /** Those of them that get their turn once another one is left. */
+  /** Those of them that get their turn once others are left. */
   const beyond = new Set<Held>();
-  const readInTurn = inTurn(MOST_READ_AT_ONCE);
-  const tellSoon = together((held: Held) => {
-    for (const tell of held.shownBy) tell();
-  });
+  const read = readerOf(host, all, beyond);
   const hasRoom = () => all.size - beyond.size < MOST_PICTURES;
-  const isHeld = (held: Held) => all.get(tabId(held.file)) === held;
-
-  function read(held: Held): void {
-    beyond.delete(held);
-    held.isOutdated = held.isReading;
-    if (held.isReading) return;
-    held.isReading = true;
-    readInTurn(async () => {
-      if (!isHeld(held)) return;
-      const picture = await readPicture(host, held, all);
-      giveBack(isHeld(held) ? held.picture : picture);
-      held.picture = picture;
-      tellSoon(held);
-      held.isReading = false;
-      if (held.isOutdated) read(held);
-    });
-  }
 
   function leave(held: Held): void {
-    if (held.shownBy.size > 0 || !isHeld(held)) return;
+    if (held.shownBy.size > 0 || !isIn(all, held)) return;
     all.delete(tabId(held.file));
     giveBack(held.picture);
     beyond.delete(held);
-    const [next] = beyond;
-    const isNextShown = next && next.shownBy.size > 0;
-    if (isNextShown && hasRoom()) read(next);
+    offerRoomSoon("left");
   }
+
+  const offerRoomSoon = together(() => {
+    const free = MOST_PICTURED - bytesOf(all);
+    for (const held of beyond) if (hasRoom() && held.lacks <= free) read(held);
+  });
 
   return {
     of: (file: OpenFile): Picture => all.get(tabId(file))?.picture ?? READING,
     /** Returns what ends it. */
     show(file: OpenFile, onChange: () => void): () => void {
       const held = all.get(tabId(file)) ?? newlyHeld(file);
-      if (!isHeld(held)) {
+      if (!isIn(all, held)) {
         all.set(tabId(file), held);
         beyond.add(held);
         if (hasRoom()) read(held);
@@ -115,16 +108,56 @@ function picturesOf(host: Host) {
     },
     onChanged(change: Payload<"files.changed">): void {
       for (const held of all.values()) {
-        if (!beyond.has(held) && isChanged(held.file, change)) read(held);
+        if (!isChanged(held.file, change)) continue;
+        held.lacks = 0;
+        if (hasRoom() || !beyond.has(held)) read(held);
       }
+    },
+    onMotionAsked(): void {
+      for (const held of all.values()) if (!beyond.has(held)) read(held);
     },
   };
 }
 
+/** Reads those that have room, a few at once, and tells who shows them. */
+function readerOf(
+  host: Host,
+  all: Kept,
+  beyond: Set<Held>,
+): (held: Held) => void {
+  const readInTurn = inTurn(MOST_READ_AT_ONCE);
+  const tellSoon = together((held: Held) => {
+    for (const tell of held.shownBy) tell();
+  });
+  return function read(held) {
+    beyond.delete(held);
+    held.isOutdated = held.isReading;
+    if (held.isReading) return;
+    held.isReading = true;
+    readInTurn(async () => {
+      if (!isIn(all, held)) return;
+      const picture = await readPicture(host, held, all).finally(() => {
+        held.isReading = false;
+      });
+      const isStillHeld = isIn(all, held);
+      if (isStillHeld && held.lacks > 0) beyond.add(held);
+      giveBack(isStillHeld ? held.picture : picture);
+      held.picture = picture;
+      tellSoon(held);
+      if (held.isOutdated) read(held);
+    });
+  };
+}
+
+const isIn = (all: Kept, held: Held) => all.get(tabId(held.file)) === held;
+
 const newlyHeld = (file: OpenFile): Held => ({
   ...{ file, shownBy: new Set(), picture: READING },
-  ...{ bytes: 0, isReading: false, isOutdated: false },
+  ...{ bytes: 0, lacks: 0, isReading: false, isOutdated: false },
 });
+
+const bytesOf = (all: Kept) =>
+  [...all.values()].reduce((sum, { bytes }) => sum + bytes, 0);
 
 /** Tells of all that came since the first one at once. */
 function together<Told>(tell: (told: Told) => void): (told: Told) => void {
@@ -148,9 +181,12 @@ function inTurn(most: number): (work: () => Promise<void>) => void {
     const work = going < most && waiting.shift();
     if (!work) return;
     going += 1;
-    await work();
-    going -= 1;
-    void next();
+    try {
+      await work();
+    } finally {
+      going -= 1;
+      void next();
+    }
   }
   return (work) => {
     waiting.push(work);
@@ -168,10 +204,13 @@ async function readPicture(
     .request("files.image", { repository, path })
     .catch(brokenOff);
   held.bytes = 0;
+  held.lacks = 0;
   if (!reply.ok) return failed(reply.error.message);
   const { length } = reply.value.bytes;
-  const taken = [...all.values()].reduce((sum, { bytes }) => sum + bytes, 0);
-  if (taken + length > MOST_PICTURED) return TOO_LARGE;
+  if (bytesOf(all) + length > MOST_PICTURED) {
+    held.lacks = length;
+    return TOO_LARGE;
+  }
   // Before it is drawn, for the others that are read at the same time.
   held.bytes = length;
   return pictureOf(reply.value);
@@ -183,7 +222,7 @@ function giveBack(picture: Picture): void {
 
 const DAMAGED = failed("The image is damaged or empty.");
 const MOVING = failed(
-  "The image may move, which the system asks to avoid, and it is too large to be shown still.",
+  "The image may move, which the system asks to avoid, and it can't be drawn still.",
 );
 
 /** It is measured first, so that the text around it moves only once. */
@@ -191,10 +230,7 @@ async function pictureOf({ type, bytes }: RepositoryImage): Promise<Picture> {
   const image = new Image();
   const picture = await loaded(image, new Blob([bytes], { type }));
   if (picture.state !== "shown") return picture;
-  const { matches: isStillAsked } = matchMedia(
-    "(prefers-reduced-motion: reduce)",
-  );
-  if (!isStillAsked) return picture;
+  if (!matchMedia(LESS_MOTION).matches) return picture;
   if (!(await canMove({ type, bytes }))) return picture;
   const still = await firstLookOf(image);
   giveBack(picture);
@@ -234,8 +270,8 @@ async function canMove({ type, bytes }: RepositoryImage): Promise<boolean> {
   }
 }
 
-/** `null` for one with a side that is too long for a drawing. */
-function firstLookOf(image: HTMLImageElement): Promise<Blob | null> {
+/** `null` for one that holds a page, or has a side too long for a drawing. */
+async function firstLookOf(image: HTMLImageElement): Promise<Blob | null> {
   const canvas = document.createElement("canvas");
   const { naturalWidth: width, naturalHeight: height } = image;
   const scale = Math.min(
@@ -245,5 +281,9 @@ function firstLookOf(image: HTMLImageElement): Promise<Blob | null> {
   canvas.width = Math.ceil(width * scale);
   canvas.height = Math.ceil(height * scale);
   canvas.getContext("2d")?.drawImage(image, 0, 0, canvas.width, canvas.height);
-  return new Promise((resolve) => canvas.toBlob(resolve));
+  try {
+    return await new Promise((resolve) => canvas.toBlob(resolve));
+  } catch {
+    return null;
+  }
 }

@@ -11,9 +11,9 @@ export function showIn(scheme: string): void {
   });
 }
 
-/** Asks the page for less motion, as the system's setting does. */
-export const reduceMotion = () =>
-  emulateMedia("prefers-reduced-motion", "reduce");
+/** Asks the page for less motion or not, as the system's setting does. */
+export const reduceMotion = (isAsked = true) =>
+  emulateMedia("prefers-reduced-motion", isAsked ? "reduce" : "");
 
 /** Gives the page the few colors of a contrast theme of the system. */
 export const forceColors = () => emulateMedia("forced-colors", "active");
