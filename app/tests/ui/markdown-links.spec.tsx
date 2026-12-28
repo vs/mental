@@ -160,6 +160,25 @@ test("is followed by the keyboard, once for a key", async () => {
   await expect.element(link("b")).toHaveAccessibleDescription("shared/b.md");
 });
 
+test("shows one address, that of the link under the pointer first", async () => {
+  await openPage("# Top\n\n[one](1.md) [two](2.md) [three](3.md)");
+  const told = () =>
+    ["one", "two", "three"].filter((name) => leadsTo(name) !== "none");
+  shown().focus();
+  await userEvent.keyboard("{Tab}{Tab}");
+  await expect.element(link("two")).toHaveFocus();
+  expect(told()).toEqual(["two"]);
+  await link("one").hover();
+  expect(told()).toEqual(["one"]);
+  await link("three").hover();
+  expect(told()).toEqual(["three"]);
+  await link("two").hover();
+  expect(told()).toEqual(["two"]);
+  await link("one").hover();
+  await heading("Top").hover();
+  expect(told()).toEqual(["two"]);
+});
+
 test("a middle click opens nothing, and a held key changes nothing", async () => {
   const { opened } = await openPage("[here](https://a.example/)");
   const here = link("here").element();

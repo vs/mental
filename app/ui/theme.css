@@ -1713,6 +1713,11 @@ h1 {
   pointer-events: none;
 }
 
+/* One address at a time, and that of a click before that of a key. */
+.markdown:has(.link:hover) .link:focus:not(:hover)::after {
+  content: none;
+}
+
 .picture {
   color: var(--muted-text);
   font-style: italic;
