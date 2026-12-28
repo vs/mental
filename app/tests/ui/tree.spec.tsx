@@ -16,6 +16,7 @@ import { show } from "../support/show.ts";
 import {
   button,
   type Disk,
+  fileReply,
   row,
   showFiles,
   shownTab,
@@ -150,10 +151,7 @@ test("nothing is drawn again when a change left everything as it was", async () 
   const host = await showFiles(smallDisk(), {
     "files.read": () => {
       reads++;
-      return {
-        ok: true,
-        value: { kind: "text", text: "# main", highlight: true },
-      };
+      return fileReply("# main");
     },
   });
   await row("src/app").click();

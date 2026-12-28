@@ -9,10 +9,18 @@ import type {
   ServerStatus,
 } from "../../host/contract.ts";
 import { contrastOn, groundOf, showIn } from "../support/contrast.ts";
+import {
+  type Answer,
+  direct,
+  found,
+  held,
+  placeIn,
+} from "../support/declared.ts";
 import { type LiveAnswers, shared } from "../support/recorded-host.ts";
 import {
   button,
   type Disk,
+  fileReply,
   panel,
   row,
   showFiles,
@@ -30,8 +38,7 @@ import {
   rest,
   scroller,
 } from "../support/source.ts";
-
-type Answer = Reply<Found[]> | Promise<Reply<Found[]>>;
+import { onSystem } from "../support/system.ts";
 
 const isMac = navigator.platform.startsWith("Mac");
 
@@ -40,18 +47,6 @@ const hold = () => userEvent.keyboard("{ControlOrMeta>}");
 const release = () => userEvent.keyboard("{/ControlOrMeta}");
 afterEach(release);
 
-const at = (path: string, line: number, column = 0) => ({
-  repository: shared.id,
-  path,
-  line: line - 1,
-  column,
-});
-const direct = (path: string, line: number): Found => ({
-  place: at(path, line),
-  installedCopy: null,
-  problem: null,
-});
-const found = (...value: Found[]): Reply<Found[]> => ({ ok: true, value });
 const refused: Reply<Found[]> = {
   ok: false,
   error: { category: "unavailable", message: "ty ended by itself." },
@@ -114,11 +109,6 @@ const PAST_WAIT_MS = 200;
 const settle = () =>
   new Promise((resolve) => setTimeout(resolve, PAST_WAIT_MS));
 
-function later() {
-  const { promise, resolve } = Promise.withResolvers<Reply<Found[]>>();
-  return { answer: promise, give: resolve };
-}
-
 /**
  * Playwright can take longer than the wait for a move of the real pointer.
  * Returns when it was there.
@@ -175,7 +165,7 @@ test("F25 shows names as links", async () => {
   await expect.element(usages("line_9")).toBeVisible();
   expect(host.asked.at(-1)).toEqual([
     "usages.find",
-    { search: expect.any(String), place: at("a.py", 9) },
+    { search: expect.any(String), place: placeIn("a.py", 9) },
   ]);
 
   await rest(5);
@@ -279,7 +269,7 @@ test("the pointer rests on a name for 100 ms before it is asked for", async () =
 
 /** The answer for line 5 is on its way. */
 async function showWaiting(answers: Parameters<typeof showNames>[0] = {}) {
-  const first = later();
+  const first = held();
   const { asked } = await showNames({ ...answers, 5: first.answer });
   await hold();
   await rest(5);
@@ -486,7 +476,7 @@ test("a change asks nothing without the key, or away from the source", async () 
 test.each(outdated)(
   "an answer that comes after %s is dropped, and asked for again",
   async (_, change) => {
-    const answers = [later(), later()];
+    const answers = [held(), held()];
     let count = 0;
     const known = await showNames({
       5: () => (answers[count++] as (typeof answers)[0]).answer,
@@ -510,7 +500,7 @@ test.each<[string, () => unknown]>([
   ["a cursor moved by key", () => userEvent.keyboard("a")],
   ["a pointer that moved on", () => rest(7)],
 ])("an answer that comes after %s is dropped", async (_, change) => {
-  const first = later();
+  const first = held();
   const { asked } = await showNames({ 5: first.answer });
   await press(3);
   await rest(5);
@@ -549,7 +539,7 @@ test("an answer that comes after Command was let go shows with the next press", 
 });
 
 test("a click before the answer jumps at once, by its own question", async () => {
-  const first = later();
+  const first = held();
   let count = 0;
   const { asked } = await showNames({
     5: () => (count++ === 0 ? first.answer : found(direct("b.py", 100))),
@@ -581,7 +571,7 @@ test("a name with several declarations is a link to their list", async () => {
 });
 
 test("a list that opens by itself takes the link away", async () => {
-  const jump = later();
+  const jump = held();
   await showNames({ 5: jump.answer, 9: found(direct("b.py", 1)) });
   await press(5);
   await userEvent.keyboard("{F12}");
@@ -620,10 +610,7 @@ test("a name in a library's file is a link", async () => {
     { 1: found(direct("b.py", 100)) },
     {},
     {
-      "files.read": () => ({
-        ok: true,
-        value: { kind: "text", text: "first = 1", highlight: true },
-      }),
+      "files.read": () => fileReply("first = 1"),
     },
   );
   await button("Libraries of shared").click();
@@ -639,7 +626,7 @@ test("a name in a library's file is a link", async () => {
   await expectLink("first");
   expect(host.asked.at(-1)).toEqual([
     "navigation.declaration",
-    at(`${root}/alib/__init__.py`, 1),
+    placeIn(`${root}/alib/__init__.py`, 1),
   ]);
   await page.getByText("first = 1").click({ position: { x: 15, y: 10 } });
   await expect.element(shownTab).toHaveAccessibleName("b.py");
@@ -663,8 +650,6 @@ test("a name far along a very long line is a link", async () => {
 });
 
 test("the key is Command on macOS, and Control elsewhere", async () => {
-  const platform = vi.spyOn(navigator, "platform", "get");
-  onTestFinished(() => platform.mockRestore());
   const { asked } = await showNames({ 5: found(direct("b.py", 100)) });
   const expectAsked = async (held: MouseEventInit, count: number) => {
     passOver(7, held);
@@ -672,20 +657,18 @@ test("the key is Command on macOS, and Control elsewhere", async () => {
     await settle();
     expect(asked()).toHaveLength(count);
   };
-  platform.mockReturnValue("MacIntel");
+  onSystem("MacIntel");
   await expectAsked({ ctrlKey: true }, 0);
   await expectAsked({ ctrlKey: true, metaKey: true }, 0);
   await expectAsked({ metaKey: true }, 1);
-  platform.mockReturnValue("Linux x86_64");
+  onSystem("Linux x86_64");
   await expectAsked({ metaKey: true }, 1);
   await expectAsked({ ctrlKey: true }, 2);
   await expectLink("line_5");
 });
 
 test("where the press selects, a press on a link opens it without asking again", async () => {
-  const platform = vi.spyOn(navigator, "platform", "get");
-  onTestFinished(() => platform.mockRestore());
-  platform.mockReturnValue("Linux x86_64");
+  onSystem("Linux x86_64");
   const { asked } = await showNames({ 5: found(direct("b.py", 100)) });
   await press(3);
   await userEvent.dblClick(lineOf(3), { position: { x: 20, y: 10 } });
@@ -829,9 +812,7 @@ async function showForMouse(
   system: string,
   answers: Parameters<typeof showNames>[0] = {},
 ) {
-  const platform = vi.spyOn(navigator, "platform", "get");
-  onTestFinished(() => platform.mockRestore());
-  platform.mockReturnValue(system);
+  onSystem(system);
   // The browser of a Mac makes no click of a press with Control.
   const key = system === "MacIntel" ? "metaKey" : "ctrlKey";
   const isHeld = vi.spyOn(MouseEvent.prototype, key, "get");
@@ -899,7 +880,7 @@ test.each(systems)(
 test.each(systems)(
   "a press with %s jumps, also when its answer comes before the release",
   async (_, system) => {
-    const answer = later();
+    const answer = held();
     const { asked, send } = await showForMouse(system, { 5: answer.answer });
     await send("mouseMoved", 5, { buttons: 0 });
     await expect.poll(asked).toEqual([5]);
@@ -932,7 +913,7 @@ test.each(systems)(
 test.each(systems)(
   "a press with %s on a link that is asked for again jumps by its own question",
   async (_, system) => {
-    const again = later();
+    const again = held();
     const answers = [
       found(direct("b.py", 100)),
       again.answer,

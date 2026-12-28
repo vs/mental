@@ -1,7 +1,10 @@
 import { expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import type {
+  FileContent,
   HostError,
+  Libraries,
+  Links,
   OpenFile,
   Params,
   Reply,
@@ -21,6 +24,7 @@ import {
 import {
   button,
   type Disk,
+  fileReply,
   panel,
   row,
   showApp,
@@ -115,21 +119,12 @@ function restart({ states = {}, files = disk, answers = {} }: Restart) {
     },
     "files.read": ({ path }) => {
       read.push(path);
-      return textOf(files, path);
+      return fileReply(files[path]);
     },
     "files.list": () => ({ ok: true, value: Object.keys(files) }),
     ...answers,
   });
   return { host, read, kept, saved };
-}
-
-function textOf(files: Disk, path: string): Reply<never> {
-  const held = files[path];
-  const value =
-    typeof held === "string"
-      ? { kind: "text", text: held, highlight: true }
-      : (held ?? { kind: "deleted" });
-  return { ok: true, value: value as never };
 }
 
 async function switchTo(from: string, to: string) {
@@ -719,7 +714,7 @@ test("the tabs of a missing repository stay until it is located", async () => {
     "files.read": ({ path }) =>
       repository.state === "missing"
         ? refusal("The folder of svc-live can't be found.")
-        : textOf(disk, path),
+        : fileReply(disk[path]),
   };
   const { host } = restart({
     states: {
@@ -859,7 +854,7 @@ test("restores the open repositories, folders and libraries", async () => {
 });
 
 test("the lists are asked for once the open tab is read, or can't be", async () => {
-  const read = Promise.withResolvers<Reply<never>>();
+  const read = Promise.withResolvers<Reply<FileContent>>();
   const { host } = restart({
     states: {
       [services.id]: sidebarOf({ repositories: filesOpen(shared) }, [
@@ -1039,7 +1034,7 @@ test("the sidebar is scrolled to where it was once its lists are there", async (
 });
 
 test("links that come above it don't move the place in the sidebar", async () => {
-  const links = Promise.withResolvers<Reply<never>>();
+  const links = Promise.withResolvers<Reply<Links>>();
   restart({
     ...twoTall(7_000),
     answers: { ...oneWorkspace, "links.list": () => links.promise },
@@ -1047,7 +1042,7 @@ test("links that come above it don't move the place in the sidebar", async () =>
   await expect.poll(() => trees().scrollTop).toBe(7_000);
   await seconds(0.3);
   const found = [{ from: shared.id, to: core.id }];
-  links.resolve({ ok: true, value: { found, problems: [] } as never });
+  links.resolve({ ok: true, value: { found, problems: [] } });
   await expect.element(button("core, linked repository")).toBeInTheDocument();
   await seconds(0.3);
   expect(trees().scrollTop).toBe(7_000);
@@ -1141,7 +1136,7 @@ test("the lists wait a second for a silent tab, and the place five for them", as
 });
 
 test("the place waits for the lists of libraries too", async () => {
-  const libraries = Promise.withResolvers<Reply<never>>();
+  const libraries = Promise.withResolvers<Reply<Libraries>>();
   const { saved } = restart({
     files: tall,
     states: {
@@ -1157,7 +1152,7 @@ test("the place waits for the lists of libraries too", async () => {
   await expect.element(row("1001.py")).toBeVisible();
   await seconds(0.3);
   expect(trees().scrollTop).toBe(0);
-  libraries.resolve({ ok: true, value: { found: [], problems: [] } as never });
+  libraries.resolve({ ok: true, value: { found: [], problems: [] } });
   await expect.poll(() => trees().scrollTop).toBe(300);
   await saveIsOver();
   expect(saved).toEqual([]);
@@ -1391,7 +1386,7 @@ test("whether the source has the focus is saved", async () => {
 });
 
 test("the source takes no focus from what the user went to since", async () => {
-  const read = Promise.withResolvers<Reply<never>>();
+  const read = Promise.withResolvers<Reply<FileContent>>();
   restart({
     states: { [services.id]: focusLeft() },
     answers: { "files.read": () => read.promise },
@@ -1400,7 +1395,7 @@ test("the source takes no focus from what the user went to since", async () => {
   await button("shared").click();
   await expect.element(button("shared")).toHaveFocus();
   (button("shared").element() as HTMLElement).blur();
-  read.resolve(textOf(disk, "a.py"));
+  read.resolve(fileReply(disk["a.py"]));
   await expect.poll(firstVisibleLine).toBe("line_100 = 100");
   await seconds(0.3);
   expect(document.activeElement).toBe(document.body);
@@ -1454,7 +1449,7 @@ test.each([
       states: { [services.id]: first, [tools.id]: inTools },
       answers: {
         "files.read": ({ repository, path }) =>
-          repository === core.id ? textOf(disk, path) : silent(),
+          repository === core.id ? fileReply(disk[path]) : silent(),
       },
     });
     await expect

@@ -53,8 +53,8 @@ export const rest = (at: number, x = 20) =>
   lineOf(at).hover({ position: { x, y: 10 }, scroll: "none" });
 
 /** On the screen, where the browser has the page in a frame. */
-export function middleOf(element: Element) {
-  const box = element.getBoundingClientRect();
+export function middleOf(shown: Element | Range) {
+  const box = shown.getBoundingClientRect();
   const { left, top } = (
     window.frameElement as HTMLElement
   ).getBoundingClientRect();
@@ -69,12 +69,14 @@ export const mouse = (
   type: "mousePressed" | "mouseMoved" | "mouseReleased",
   at: { x: number; y: number },
   buttons = 1,
+  { button = "left", modifiers = 0 } = {},
 ) =>
   cdp().send("Input.dispatchMouseEvent", {
     type,
     ...at,
-    button: type === "mouseMoved" && buttons === 0 ? "none" : "left",
+    button: type === "mouseMoved" && buttons === 0 ? "none" : button,
     buttons,
+    modifiers,
     clickCount: type === "mouseMoved" ? 0 : 1,
   } as never);
 

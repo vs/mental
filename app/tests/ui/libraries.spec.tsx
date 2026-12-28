@@ -16,6 +16,7 @@ import {
 } from "../support/recorded-host.ts";
 import {
   button,
+  fileReply,
   panel,
   row,
   showFiles,
@@ -74,11 +75,7 @@ const holding = (...repositories: Repository[]): Partial<LiveAnswers> => ({
   "workspace.list": () => workspaceList([{ ...services, repositories }]),
 });
 
-const text = (held: string) =>
-  ({
-    ok: true,
-    value: { kind: "text", text: held, highlight: true },
-  }) as const;
+const text = (held: string) => fileReply(held);
 
 const missingShared = { ...shared, state: "missing" as const };
 const other = { ...shared, id: missingSvcLive.id, name: "other" };

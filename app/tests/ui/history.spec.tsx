@@ -1,14 +1,20 @@
-import { expect, onTestFinished, test, vi } from "vitest";
+import { expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import type {
   Found,
   HostError,
   Params,
-  Place,
   Reply,
   Repository,
 } from "../../host/contract.ts";
 import { showIn, textsInSight } from "../support/contrast.ts";
+import {
+  type Answer,
+  direct,
+  found,
+  held,
+  placeIn,
+} from "../support/declared.ts";
 import {
   type LiveAnswers,
   services,
@@ -18,6 +24,7 @@ import {
 import {
   button,
   type Disk,
+  fileReply,
   panel,
   row,
   showFiles,
@@ -39,9 +46,8 @@ import {
   scrollToLine,
   selection,
 } from "../support/source.ts";
+import { onSystem } from "../support/system.ts";
 import { switchable, workspaceList } from "../support/workspace-list.ts";
-
-type Answer = Reply<Found[]> | Promise<Reply<Found[]>>;
 
 const core: Repository = {
   ...shared,
@@ -56,18 +62,6 @@ const throughCopy = page.getByText("Through an installed copy");
 const installed = button("Open the installed copy");
 const alert = panel.getByRole("alert");
 
-const placeIn = (path: string, line: number, column = 0): Place => ({
-  repository: shared.id,
-  path,
-  line: line - 1,
-  column,
-});
-const direct = (path: string, line: number): Found => ({
-  place: placeIn(path, line),
-  installedCopy: null,
-  problem: null,
-});
-const found = (...value: Found[]): Reply<Found[]> => ({ ok: true, value });
 const refused = (
   message: string,
   category: HostError["category"] = "unavailable",
@@ -142,12 +136,6 @@ const isEnabled = (which: typeof goBack, enabled: boolean) =>
   expect
     .element(which)
     .toHaveAttribute("aria-disabled", enabled ? "false" : "true");
-
-/** An answer that the test gives later. */
-function held() {
-  const { promise, resolve } = Promise.withResolvers<Reply<Found[]>>();
-  return { answer: promise, give: resolve };
-}
 
 /** Long enough for an answer that came too late to have done something. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
@@ -601,7 +589,7 @@ test("a file that can't be read is a step too", async () => {
     "files.read": ({ path }) =>
       path === "b.py"
         ? { ok: false, error: { category: "unavailable", message } }
-        : { ok: true, value: { kind: "text", text: long(), highlight: true } },
+        : fileReply(long()),
   });
   await open("a.py");
   await row("b.py").click();
@@ -621,7 +609,7 @@ test("a file that can't be read says so when back leads to it", async () => {
             ok: false,
             error: { category: "unavailable", message: "The disk is gone." },
           }
-        : { ok: true, value: { kind: "text", text: long(), highlight: true } },
+        : fileReply(long()),
   });
   await open("a.py");
   await pressName(5);
@@ -807,16 +795,7 @@ test.each<[string, () => Promise<unknown>, string]>([
   ],
   ["closed the tab", () => button("Close a.py").click(), "d.py"],
   ["moved the cursor", () => clickInPlace("line_12 = 12"), "a.py"],
-  [
-    "changed the workspace",
-    async () => {
-      await button("Workspace: Services").click();
-      await page.getByRole("menuitemradio", { name: /^Tools/ }).click();
-      await button("core").click();
-      await row("c.py").click();
-    },
-    "c.py",
-  ],
+  ["changed the workspace", () => openInTools("c.py"), "c.py"],
 ])("a late answer does nothing once the user %s", async (_, act, shown) => {
   const later = held();
   await showJumps({ "a.py:5": later.answer }, undefined, twoWorkspaces());
@@ -1002,8 +981,6 @@ test("usages listed at a declaration come with what is wrong with it", async () 
 });
 
 test("a jump goes by the key that is Command's on each system", async () => {
-  const platform = vi.spyOn(navigator, "platform", "get");
-  onTestFinished(() => platform.mockRestore());
   const { jumpsAsked } = await showJumps({
     "a.py:5": found(direct("a.py", 100)),
   });
@@ -1031,10 +1008,10 @@ test("a jump goes by the key that is Command's on each system", async () => {
     await settle();
     return jumpsAsked().length;
   };
-  platform.mockReturnValue("MacIntel");
+  onSystem("MacIntel");
   expect(await jumpsAfter({ ctrlKey: true })).toBe(0);
   expect(await jumpsAfter({ ctrlKey: true, metaKey: true })).toBe(0);
-  platform.mockReturnValue("Linux x86_64");
+  onSystem("Linux x86_64");
   expect(await jumpsAfter({ metaKey: true })).toBe(0);
   expect(await jumpsAfter({ ctrlKey: true }, 7)).toBe(0);
   expect(await jumpsAfter({ ctrlKey: true })).toBe(1);

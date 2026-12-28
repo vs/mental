@@ -1,6 +1,6 @@
 import { expect } from "vitest";
 import { type Locator, page } from "vitest/browser";
-import type { FileContent, HostError } from "../../host/contract.ts";
+import type { FileContent, HostError, Reply } from "../../host/contract.ts";
 import { App } from "../../ui/app.tsx";
 import {
   type LiveAnswers,
@@ -30,7 +30,7 @@ export async function showFiles(
 ): Promise<RecordedHost> {
   const host = showApp({
     "files.list": () => ({ ok: true, value: paths(disk) }),
-    "files.read": ({ path }) => ({ ok: true, value: contentOf(disk[path]) }),
+    "files.read": ({ path }) => fileReply(disk[path]),
     ...answers,
   });
   // Another repository of the same name has it called by the end of its path.
@@ -39,9 +39,15 @@ export async function showFiles(
   return host;
 }
 
-function contentOf(held: string | FileContent = { kind: "deleted" }) {
-  if (typeof held !== "string") return held;
-  return { kind: "text", text: held, highlight: true } as const;
+/** The answer to a read of a file: its text, a content or, for none, a gone one. */
+export function fileReply(
+  held: string | FileContent = { kind: "deleted" },
+): Reply<FileContent> {
+  const value =
+    typeof held === "string"
+      ? ({ kind: "text", text: held, highlight: true } as const)
+      : held;
+  return { ok: true, value };
 }
 
 export function tellChanged(host: RecordedHost, ...paths: string[]): void {

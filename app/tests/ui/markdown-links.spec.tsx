@@ -7,6 +7,7 @@ import {
   depthOf,
   type Disk,
   FAR,
+  fileReply,
   openReadme,
   row,
   shown,
@@ -240,7 +241,7 @@ test("says that a file isn't there, or why it can't be read, and stays", async (
         }
         const text = "[gone](gone.md#x) [out](out.md)";
         return path === "README.md"
-          ? { ok: true, value: { kind: "text", text, highlight: true } }
+          ? fileReply(text)
           : { ok: true, value: { kind: "deleted" } };
       },
     },
@@ -282,10 +283,7 @@ test.for([
 
 test("a link that is slow to open is given up once the user moves on", async () => {
   const slow = Promise.withResolvers<Reply<FileContent>>();
-  const text = (text: string): Reply<FileContent> => ({
-    ok: true,
-    value: { kind: "text", text, highlight: true },
-  });
+  const text = (text: string): Reply<FileContent> => fileReply(text);
   let reads = 0;
   await openPage(
     "[other](b.md)",

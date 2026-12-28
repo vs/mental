@@ -6,6 +6,7 @@ import type { Answers } from "../support/recorded-host.ts";
 import {
   button,
   type Disk,
+  fileReply,
   panel,
   row,
   showFiles,
@@ -139,7 +140,7 @@ test("a file changed behind another tab comes back to its line", async () => {
     "files.read": ({ path }) => {
       read.push(path);
       const held = disk[path as keyof typeof disk];
-      return { ok: true, value: { kind: "text", text: held, highlight: true } };
+      return fileReply(held);
     },
   });
   await row("long.py").dblClick();
@@ -217,10 +218,8 @@ test("a deleted file's tab stays, marked, until the file is back", async () => {
 
 test("a file that can't be read says why until it can", async () => {
   const refused: HostError = { category: "unavailable", message: "No access." };
-  const ok = (text: string): ReturnType<Answers["files.read"]> => ({
-    ok: true,
-    value: { kind: "text", text, highlight: true },
-  });
+  const ok = (text: string): ReturnType<Answers["files.read"]> =>
+    fileReply(text);
   const replies = [
     { ok: false as const, error: refused },
     ok("one"),

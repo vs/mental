@@ -1,4 +1,4 @@
-import { expect, onTestFinished, test, vi } from "vitest";
+import { expect, onTestFinished, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { App } from "../../ui/app.tsx";
 import {
@@ -19,6 +19,7 @@ import {
   shownTab,
   tab,
 } from "../support/shown-files.tsx";
+import { onSystem } from "../support/system.ts";
 import { workspaceList } from "../support/workspace-list.ts";
 
 const disk: Disk = {
@@ -127,9 +128,7 @@ test.each([
   ["MacIntel", { metaKey: true }, "⌘"],
   ["Linux x86_64", { ctrlKey: true }, "Ctrl+"],
 ])("on %s the shortcuts are the system's own", async (platform, held, sign) => {
-  const system = vi.spyOn(navigator, "platform", "get");
-  system.mockReturnValue(platform);
-  onTestFinished(() => system.mockRestore());
+  onSystem(platform);
   show(<App host={recordedHost(recorded)} />);
   await expect.element(repositories).toBeVisible();
   const titles = [

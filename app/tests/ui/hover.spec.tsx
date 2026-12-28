@@ -2,6 +2,7 @@ import { expect, onTestFinished, test, vi } from "vitest";
 import { cdp, page, userEvent } from "vitest/browser";
 import type { Found, Reply, ServerStatus } from "../../host/contract.ts";
 import { showIn, textsInSight } from "../support/contrast.ts";
+import { direct, found } from "../support/declared.ts";
 import {
   type LiveAnswers,
   type RecordedHost,
@@ -27,6 +28,7 @@ import {
   scrollToLine,
   scroller,
 } from "../support/source.ts";
+import { onSystem } from "../support/system.ts";
 
 type Answer = Reply<string | null> | Promise<Reply<string | null>>;
 
@@ -164,14 +166,7 @@ test.each<[string, (at: number) => Promise<unknown>]>([
   await expect.element(tip).not.toBeInTheDocument();
 });
 
-const several: Reply<Found[]> = {
-  ok: true,
-  value: [30, 31].map((at) => ({
-    place: { repository: shared.id, path: "a.py", line: at, column: 0 },
-    installedCopy: null,
-    problem: null,
-  })),
-};
+const several = found(direct("a.py", 31), direct("a.py", 32));
 const menu = page.getByRole("menu");
 
 test.each<[string, () => Promise<unknown>]>([
@@ -305,12 +300,6 @@ test("a signature leaves the tabs and what is above the source in sight", async 
   }
 });
 
-function onSystem(name: string) {
-  const platform = vi.spyOn(navigator, "platform", "get");
-  onTestFinished(() => platform.mockRestore());
-  return platform.mockReturnValue(name);
-}
-
 /** Presses a shortcut without touching the clipboard of this computer. */
 function pressCopy(key = "c", held: KeyboardEventInit = { metaKey: true }) {
   const press = { key, ...held, bubbles: true };
@@ -318,7 +307,7 @@ function pressCopy(key = "c", held: KeyboardEventInit = { metaKey: true }) {
 }
 
 test("the text of a signature can be selected and copied", async () => {
-  const platform = onSystem("MacIntel");
+  onSystem("MacIntel");
   await showNames({ 5: signature("line_5: int") });
   await rest(5);
   await expectTipInSource();
@@ -336,7 +325,7 @@ test("the text of a signature can be selected and copied", async () => {
   }
   pressCopy();
   pressCopy("C");
-  platform.mockReturnValue("Linux x86_64");
+  onSystem("Linux x86_64");
   pressCopy("c", { ctrlKey: true });
   await pause(100);
   await expect.element(tip).toBeVisible();
@@ -705,9 +694,7 @@ test("Escape closes a signature, and only the next one the search", async () => 
 });
 
 test("⌘I that is held asks once", async () => {
-  const system = vi.spyOn(navigator, "platform", "get");
-  system.mockReturnValue("MacIntel");
-  onTestFinished(() => system.mockRestore());
+  onSystem("MacIntel");
   const later = held();
   const { host } = await showNames({ 5: later.answer });
   await putCursor(5);
@@ -735,8 +722,6 @@ test("⌘I that is held asks once", async () => {
 
 test("a jump that lands in the same file closes a signature asked for by key", async () => {
   const { promise, resolve } = Promise.withResolvers<Reply<Found[]>>();
-  const place = { repository: shared.id, path: "a.py", line: 8, column: 0 };
-  const declared = { place, installedCopy: null, problem: null };
   await showNames(
     { 5: signature("line_5: int") },
     {},
@@ -746,7 +731,7 @@ test("a jump that lands in the same file closes a signature asked for by key", a
   await userEvent.keyboard("{F12}");
   await askByKey();
   await expect.element(tip).toBeVisible();
-  resolve({ ok: true, value: [declared] });
+  resolve(found(direct("a.py", 9)));
   await expect.poll(cursorLine).toBe("line_9 = 9");
   expect(scroller().scrollTop).toBe(0);
   await expect.element(tip).not.toBeInTheDocument();

@@ -1,11 +1,7 @@
 import { expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import type {
-  FileContent,
-  Found,
-  Reply,
-  ViewState,
-} from "../../host/contract.ts";
+import type { FileContent, ViewState } from "../../host/contract.ts";
+import { direct, found, held } from "../support/declared.ts";
 import type { LiveAnswers } from "../support/recorded-host.ts";
 import { shared } from "../support/recorded-host.ts";
 import {
@@ -215,9 +211,8 @@ test("the shortcut changes nothing while a file isn't text", async () => {
 });
 
 test("a late answer does nothing once the view is another", async () => {
-  const later = Promise.withResolvers<Reply<Found[]>>();
-  const place = { repository: shared.id, path: "a.py", line: 0, column: 0 };
-  const answers = { "navigation.declaration": () => later.promise };
+  const later = held();
+  const answers = { "navigation.declaration": () => later.answer };
   const host = await openPage({ "a.py": "one = 1" }, answers);
   await switcher.click();
   await page
@@ -228,10 +223,7 @@ test("a late answer does nothing once the view is another", async () => {
     .poll(() => host.asked.map(([name]) => name))
     .toContain("navigation.declaration");
   await userEvent.keyboard(SWITCH);
-  later.resolve({
-    ok: true,
-    value: [{ place, installedCopy: null, problem: null }],
-  });
+  later.give(found(direct("a.py", 1)));
   await new Promise((resolve) => setTimeout(resolve, 100));
   await expect.element(shownTab).toHaveAccessibleName("README.md");
   await expect.element(tab("a.py")).not.toBeInTheDocument();

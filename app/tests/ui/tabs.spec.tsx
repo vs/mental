@@ -9,6 +9,7 @@ import {
 } from "../support/recorded-host.ts";
 import {
   button,
+  fileReply,
   panel,
   row,
   showFiles,
@@ -125,7 +126,7 @@ test("beside a file that can't be read, the focus stays in the page", async () =
   await showFiles(disk, {
     "files.read": ({ path }) =>
       path === "c.py"
-        ? { ok: true, value: { kind: "text", text: "# c", highlight: true } }
+        ? fileReply("# c")
         : {
             ok: false,
             error: { category: "unavailable", message: "Not now." },
@@ -161,7 +162,7 @@ test.each([
   const host = await showFiles(disk, {
     "files.read": () =>
       isReadable
-        ? { ok: true, value: { kind: "text", text: "# a", highlight: true } }
+        ? fileReply("# a")
         : {
             ok: false,
             error: { category: "unavailable", message: "Not now." },
@@ -331,10 +332,7 @@ test("a path in two repositories opens twice, until one is removed", async () =>
   const found = [both];
   const host = await showFiles(disk, {
     "workspace.list": () => workspaceList(found),
-    "files.read": ({ repository }) => ({
-      ok: true,
-      value: { kind: "text", text: `in ${repository}`, highlight: true },
-    }),
+    "files.read": ({ repository }) => fileReply(`in ${repository}`),
   });
   await row("a.py").dblClick();
   await button("svc-live").click();
@@ -373,10 +371,7 @@ test("an answer that comes after its tab was replaced or closed is left", async 
     "files.read": async ({ path }) => {
       if (path === "a.py") await slow.promise;
       answered.push(path);
-      return {
-        ok: true,
-        value: { kind: "text", text: `# ${path}`, highlight: true },
-      };
+      return fileReply(`# ${path}`);
     },
   });
   await row("a.py").click();
@@ -394,10 +389,7 @@ test("a read that breaks off says so, and can be tried again", async () => {
   await showFiles(disk, {
     "files.read": () => {
       if (broken) throw new Error("broken off");
-      return {
-        ok: true,
-        value: { kind: "text", text: "# back", highlight: true },
-      };
+      return fileReply("# back");
     },
   });
   await row("a.py").click();
@@ -416,7 +408,7 @@ test.each(["before", "after"])(
         const read = Promise.withResolvers<string>();
         reads.push(read);
         const text = await read.promise;
-        return { ok: true, value: { kind: "text", text, highlight: true } };
+        return fileReply(text);
       },
     });
     const close = () => button("Close a.py").click();

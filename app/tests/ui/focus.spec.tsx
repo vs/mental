@@ -294,7 +294,6 @@ test.each<[string, () => Promise<unknown>, string]>([
 
 test("the arrows show where they are in the open switcher", async () => {
   await showFiles({});
-  const switcher = button(`Workspace: ${services.name}`);
   switcher.element().focus();
   await press("{Enter}");
   const items = page.getByRole("menu").element().querySelectorAll("button");

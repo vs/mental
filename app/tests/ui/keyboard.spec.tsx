@@ -1,8 +1,9 @@
-import { expect, onTestFinished, test, vi } from "vitest";
+import { expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import type { Params, Repository, Workspace } from "../../host/contract.ts";
 import { App } from "../../ui/app.tsx";
 import { ManageWorkspaces } from "../../ui/manage.tsx";
+import { direct } from "../support/declared.ts";
 import {
   type LiveAnswers,
   missingSvcLive,
@@ -16,12 +17,14 @@ import {
 import { show } from "../support/show.ts";
 import {
   button,
+  fileReply,
   panel,
   row,
   showApp,
   showFiles,
   shownTab,
 } from "../support/shown-files.tsx";
+import { onSystem } from "../support/system.ts";
 import { switchable, workspaceList } from "../support/workspace-list.ts";
 import "../../ui/theme.css";
 
@@ -97,29 +100,11 @@ function twoWorkspaces(): RecordedHost {
       return { ok: true, value: lib };
     },
     "files.list": () => ({ ok: true, value: Object.keys(files) }),
-    "files.read": ({ path }) => ({
-      ok: true,
-      value: {
-        kind: "text",
-        text: files[path as keyof typeof files],
-        highlight: true,
-      },
-    }),
+    "files.read": ({ path }) => fileReply(files[path as keyof typeof files]),
     "names.search": finding(() => host, "src/client.py"),
     "navigation.declaration": () => ({
       ok: true,
-      value: [
-        {
-          place: {
-            repository: shared.id,
-            path: "src/base.py",
-            line: 0,
-            column: 6,
-          },
-          installedCopy: null,
-          problem: null,
-        },
-      ],
+      value: [direct("src/base.py", 1)],
     }),
   });
   return host;
@@ -370,11 +355,6 @@ test("Back works with no tab open, and the source takes the focus", async () => 
   await expect.element(source("b.py")).toHaveFocus();
 });
 
-function runOn(platform: string): void {
-  vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
-  onTestFinished(() => void vi.restoreAllMocks());
-}
-
 /** A key as each layout reports it: by the letter it prints. */
 function pressAs(init: KeyboardEventInit): boolean {
   const event = new KeyboardEvent("keydown", {
@@ -399,7 +379,7 @@ test.each([
 ])(
   "a shortcut is the letter printed on the key: %s",
   async (_name, key, works) => {
-    runOn("MacIntel");
+    onSystem("MacIntel");
     await showFiles(TWO);
     expect(pressAs({ ...key, metaKey: true })).toBe(works);
     const files = page.getByRole("dialog", { name: "Search files" });
@@ -430,7 +410,7 @@ test.each([
   ["French, by the minus", minusAt("Equal")],
   ["German, by the minus", minusAt("Slash")],
 ])("Back and Forward have keys on %s", async (_name, { back, forward }) => {
-  runOn("MacIntel");
+  onSystem("MacIntel");
   await jumpFromAToB();
   expect(pressAs({ ...back, ctrlKey: true })).toBe(true);
   await expect.element(source("a.py")).toHaveFocus();
@@ -444,7 +424,7 @@ test.each([
 ])(
   "on %s, Back is told of with the keys it has there",
   async (platform, told, inMenu) => {
-    runOn(platform);
+    onSystem(platform);
     const menus: Params<"menu.show">[] = [];
     await jumpFromAToB({
       "menu.show": (menu) => {
@@ -464,7 +444,7 @@ test.each([
 );
 
 test("a shortcut takes exactly the keys it names", async () => {
-  runOn("MacIntel");
+  onSystem("MacIntel");
   await jumpFromAToB();
   const { back } = ARROWS;
   const find = { key: "f", code: "KeyF", keyCode: 70, metaKey: true };
@@ -476,7 +456,7 @@ test("a shortcut takes exactly the keys it names", async () => {
 });
 
 test("the arrows with Control stay the system's where there is no Command key", async () => {
-  runOn("Linux x86_64");
+  onSystem("Linux x86_64");
   await jumpFromAToB();
   expect(pressAs({ ...ARROWS.back, ctrlKey: true })).toBe(false);
   expect(pressAs({ ...ARROWS.back, ctrlKey: true, metaKey: false })).toBe(

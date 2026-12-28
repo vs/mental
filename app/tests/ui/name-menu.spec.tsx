@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
-import { cdp, page, userEvent } from "vitest/browser";
-import type { Found, HostError, Reply } from "../../host/contract.ts";
+import { beforeEach, describe, expect, test } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import type { Found, HostError } from "../../host/contract.ts";
 import { showIn, textsInSight } from "../support/contrast.ts";
+import { direct, found, held } from "../support/declared.ts";
 import {
   type LiveAnswers,
   type RecordedHost,
@@ -23,7 +24,10 @@ import {
   lines,
   scroller,
   scrollToLine,
+  middleOf,
+  mouse,
 } from "../support/source.ts";
+import { onSystem } from "../support/system.ts";
 import { workspaceList } from "../support/workspace-list.ts";
 
 beforeEach(() => page.viewport(1280, 800));
@@ -80,12 +84,16 @@ async function clickOn(line: string, word: string, click: Click = right) {
   const shown = page.getByText(line, { exact: true });
   await expect.element(shown).toBeVisible();
   const { left, top } = shown.element().getBoundingClientRect();
-  const { x, y } = middleOf(shown.element(), line.indexOf(word), word.length);
+  const { x, y } = middleOfWord(
+    shown.element(),
+    line.indexOf(word),
+    word.length,
+  );
   const position = { x: x - left, y: y - top };
   await shown.click({ ...click, position, scroll: "none" });
 }
 
-function middleOf(line: Element, from: number, length: number) {
+function wordIn(line: Element, from: number, length: number) {
   const texts = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
   const range = document.createRange();
   let before = 0;
@@ -97,15 +105,20 @@ function middleOf(line: Element, from: number, length: number) {
     }
     before += text.length;
   }
-  const { left, top, width, height } = range.getBoundingClientRect();
-  return { x: left + width / 2, y: top + height / 2 };
+  return range;
+}
+
+/** Within the page, wherever the browser shows its frame. */
+function middleOfWord(line: Element, from: number, length: number) {
+  const word = wordIn(line, from, length).getBoundingClientRect();
+  return { x: word.left + word.width / 2, y: word.top + word.height / 2 };
 }
 
 /** Only macOS makes the click for a menu of one with Control held. */
 async function clickWithControl(line: string, word: string) {
   if (isMac) return clickOn(line, word, { modifiers: ["Control"] });
   const shown = page.getByText(line, { exact: true }).element();
-  const { x, y } = middleOf(shown, line.indexOf(word), word.length);
+  const { x, y } = middleOfWord(shown, line.indexOf(word), word.length);
   const at = { clientX: x, clientY: y, bubbles: true, cancelable: true };
   shown.dispatchEvent(new MouseEvent("contextmenu", { ...at, ctrlKey: true }));
 }
@@ -233,9 +246,7 @@ test("a click with Control and Command opens the menu, and doesn't jump", async 
 });
 
 test("where Control asks for no menu, it places the cursor and selects", async () => {
-  const platform = vi.spyOn(navigator, "platform", "get");
-  onTestFinished(() => platform.mockRestore());
-  platform.mockReturnValue("Linux x86_64");
+  onSystem("Linux x86_64");
   await open("b.py");
   const send = (type: string, line: string, x: number) => {
     const shown = page.getByText(line, { exact: true }).element();
@@ -263,9 +274,9 @@ test.each([
   ["one declaration", 1],
   ["several declarations", 2],
 ])("a jump under way to %s is dropped for the menu", async (_, count) => {
-  const later = Promise.withResolvers<Reply<Found[]>>();
+  const later = held();
   const host = await open("a.py", {
-    "navigation.declaration": () => later.promise,
+    "navigation.declaration": () => later.answer,
   });
   await clickOn("def load(self): return None", "load", {});
   await userEvent.keyboard("{F12}");
@@ -274,12 +285,8 @@ test.each([
     .toHaveLength(1);
   await clickOn("first = Client  # why there", "Client");
   await expect.element(menu).toBeVisible();
-  const value = [4, 5].slice(0, count).map((line) => ({
-    place: { ...first, path: "b.py", line },
-    installedCopy: null,
-    problem: null,
-  }));
-  later.resolve({ ok: true, value });
+  const declared = [5, 6].map((line) => direct("b.py", line));
+  later.give(found(...declared.slice(0, count)));
   await settle();
   await expect.element(menu).toHaveAccessibleName("Actions for Client");
   await expect.element(shownTab).toHaveAccessibleName("a.py");
@@ -288,20 +295,14 @@ test.each([
 test("a press that is dragged on acts at the name it began on", async () => {
   const host = await open("a.py");
   const line = page.getByText("first = Client  # why there").element();
-  const { x, y } = middleOf(line, 0, 5);
-  const press = isMac ? { button: "left", modifiers: 2 } : { button: "right" };
-  const send = (type: string, at: { x: number; y: number }) =>
-    cdp().send("Input.dispatchMouseEvent", {
-      type,
-      ...at,
-      ...press,
-      buttons: isMac ? 1 : 2,
-      clickCount: 1,
-    } as never);
-  await send("mousePressed", { x, y });
+  const { x, y } = middleOf(wordIn(line, 0, 5));
+  const press = isMac ? { modifiers: 2 } : { button: "right" };
+  const send = (type: Parameters<typeof mouse>[0], down = 0, right = 0) =>
+    mouse(type, { x: x + right, y: y + down }, isMac ? 1 : 2, press);
+  await send("mousePressed");
   await expect.element(menu).toBeVisible();
-  await send("mouseMoved", { x: x + 90, y: y + 80 });
-  await send("mouseReleased", { x: x + 90, y: y + 300 });
+  await send("mouseMoved", 80, 90);
+  await send("mouseReleased", 300, 90);
   await expect.element(menu).toBeVisible();
   await userEvent.keyboard("{Enter}");
   await expect
