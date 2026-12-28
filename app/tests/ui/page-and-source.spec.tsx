@@ -374,6 +374,29 @@ test("a page whose file grows above the limit is source until it shrinks", async
   await expect.element(shownTab).toHaveAccessibleName(/README\.md/);
 });
 
+test("a page comes back at the line that its large source was at", async () => {
+  const large = (text: string) =>
+    ({ kind: "text", text, highlight: false }) as const;
+  const disk: Disk = { "README.md": LONG };
+  const host = await showFiles(disk);
+  await row("README.md").dblClick();
+  await pageIsRead();
+  await scrollPageTo("word 40");
+  disk["README.md"] = large(LONG);
+  tellChanged(host, "README.md");
+  await expect.element(page.getByText(/files of up to 2 MB/)).toBeVisible();
+  const longer = `${"new\n\n".repeat(100)}${LONG}`;
+  disk["README.md"] = large(longer);
+  tellChanged(host, "README.md");
+  await expect.poll(() => scroller().scrollTop).toBeGreaterThan(200 * 20.8);
+  expect(firstVisibleLine()).toBe("word 40");
+  disk["README.md"] = longer;
+  tellChanged(host, "README.md");
+  await expect.element(shownPage).toBeVisible();
+  await pageIsRead();
+  expect(Math.abs(depthOf("word 40"))).toBeLessThan(2);
+});
+
 test("the mouse selects what it is dragged over in a focused page", async () => {
   await openPage();
   shown().focus();

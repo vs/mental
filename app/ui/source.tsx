@@ -184,9 +184,7 @@ function openEditor(
       highlighted = next.highlight;
       view.dispatch({ effects: colors.reconfigure(colorsOf(next)) });
     }
-    const wasUntouched = scroll.isUntouched();
     replaceText(view, next.text);
-    scroll.settle(wasUntouched);
     scroll.tell();
   }
 
@@ -227,16 +225,14 @@ function scrollOf(view: EditorView, onScroll: SourceActions["onScroll"]) {
    * the text can be in the way of that line.
    */
   let untouchedTop: number | undefined;
-  const isUntouched = () => view.scrollDOM.scrollTop === untouchedTop;
   function tell(): void {
-    const isAtLine = isUntouched();
+    const isAtLine = view.scrollDOM.scrollTop === untouchedTop;
     if (!isAtLine) untouchedTop = undefined;
     const topLine = isAtLine ? undefined : lineAtTop(view);
     onScroll(view.scrollDOM.scrollTop, topLine);
   }
   view.scrollDOM.addEventListener("scroll", tell);
   return {
-    isUntouched,
     tell,
     settle(isAtLine: boolean): void {
       untouchedTop = isAtLine ? view.scrollDOM.scrollTop : undefined;
