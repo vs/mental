@@ -446,24 +446,23 @@ test("gives a page for any text", async () => {
   );
 });
 
-const paragraphs = (count: number) => "a\n\n".repeat(count);
+const codes = (length: number, count: number) =>
+  `\`\`\`py\n${"1".repeat(length)}\n\`\`\`\n`.repeat(count);
 
 test("reads a text of as many parts as a page can have, and no more", () => {
-  // The paragraph and its words are a part each.
-  const most = paragraphs(MOST_PARTS / 2);
-  expect(pageOf(most).blocks).toHaveLength(MOST_PARTS / 2);
-  const oneLess = `${paragraphs(MOST_PARTS / 2 - 1)}***`;
-  expect(pageOf(oneLess).blocks).toHaveLength(MOST_PARTS / 2);
+  // Colored code counts by its length, and a rule is one part.
+  const length = (MOST_PARTS / 5 - 1) * CODE_PER_PART;
+  const most = codes(length, 5);
+  const oneLess = codes(length, 4) + codes(length - CODE_PER_PART, 1);
+  expect(blocksOf(oneLess)).toHaveLength(5);
+  expect(blocksOf(most)).toHaveLength(5);
+  expect(blocksOf(`${oneLess}***`)).toHaveLength(6);
   expect(() => pageOf(`${most}***`)).toThrow("too many parts");
 });
 
-test("counts colored code by its length, and long code, which is plain, as one", () => {
-  const blocks = (length: number, count: number) =>
-    `\`\`\`py\n${"1".repeat(length)}\n\`\`\`\n`.repeat(count);
-  const least = Math.ceil((MOST_PARTS * CODE_PER_PART) / MOST_COLORED);
-  expect(() => pageOf(blocks(MOST_COLORED, least))).toThrow("too many parts");
-  const page = pageOf(blocks(MOST_COLORED + 1, least));
-  expect(page.blocks).toHaveLength(least);
+test("counts long code, which is plain, as one part", () => {
+  expect(() => pageOf(codes(MOST_COLORED, 5))).toThrow("too many parts");
+  expect(blocksOf(codes(MOST_COLORED + 1, 5))).toHaveLength(5);
 });
 
 test("repeats the address of a definition up to a length in all", () => {
