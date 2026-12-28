@@ -1,6 +1,7 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
+import { anchorsOf, type Heading } from "./anchors.ts";
 import { brokenUp, layoutCost } from "./page-text.ts";
 
 /** How deep quotes and lists are shown in one another, and marks in a line. */
@@ -81,6 +82,8 @@ export interface MarkdownPage {
   frontMatter: string | undefined;
   blocks: Block[];
   notes: Footnote[];
+  /** The line of each heading that isn't in a footnote, by its anchor. */
+  anchors: Map<string, number>;
   /** Of the file. */
   lineCount: number;
 }
@@ -120,10 +123,12 @@ export function pageOf(source: string): MarkdownPage {
     ...gather(root),
     foreign: 0,
     led: 0,
+    headings: [],
     notes: new Map(),
   };
   countBlock(file, frontMatter ?? "");
   const blocks = blocksOf(file, root.children);
+  const anchors = anchorsOf(file.headings);
   readNotes(file);
   for (const id of file.noted.keys()) noteOf(file, id);
   readNotes(file);
@@ -131,7 +136,13 @@ export function pageOf(source: string): MarkdownPage {
     uses,
     blocks,
   }));
-  return { frontMatter, blocks, notes, lineCount: lineCountOf(whole) };
+  return {
+    frontMatter,
+    blocks,
+    notes,
+    anchors,
+    lineCount: lineCountOf(whole),
+  };
 }
 
 const lineCountOf = (text: string) => text.split("\n").length;
@@ -158,6 +169,8 @@ interface File {
   addresses: Map<string, string>;
   /** The length of those that links and images have taken. */
   led: number;
+  /** In the order of the file, before those in footnotes. */
+  headings: Heading[];
   noted: Map<string, Noted>;
   /** In the order of their first marks, as far as the file is read. */
   notes: Map<string, Footnote & { number: number }>;
@@ -248,6 +261,7 @@ function blockOf(file: File, node: Node, depth: number): Block {
       return { kind: "paragraph", lines, parts: lineOf(file, node.children) };
     case "heading": {
       const parts = lineOf(file, node.children);
+      file.headings.push({ text: plainText(parts), line: lines.first });
       return { kind: "heading", lines, level: node.depth, parts };
     }
     case "blockquote":
@@ -395,6 +409,18 @@ function textOf(file: File, text: string): Inline[] {
     countText(file, part.join(""));
     return { kind: "long", pieces: part };
   });
+}
+
+/** Without what stands for an image, a mark or HTML. */
+function plainText(parts: Inline[]): string {
+  return parts
+    .map((part) => {
+      if (typeof part === "string") return part;
+      if (part.kind === "long") return part.pieces.join("");
+      if (part.kind === "raw" || part.kind === "image") return "";
+      return "parts" in part ? plainText(part.parts) : "";
+    })
+    .join("");
 }
 
 /** Each is copied on the way to the window, whose memory a small file could fill. */
