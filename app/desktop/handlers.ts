@@ -84,7 +84,6 @@ interface Settable {
   limitMs?: number | undefined;
   startLimitMs?: number | undefined;
   betweenReadsMs?: number | undefined;
-  watchWaitMs?: number;
   /** The path of the program. */
   mentalc?: string;
 }
@@ -105,7 +104,6 @@ export function desktopHandlers(
     startLimitMs = START_LIMIT_MS,
     mentalc = toolPath("mentalc"),
     betweenReadsMs,
-    watchWaitMs = WATCH_WAIT_MS,
   }: Settable = {},
 ): {
   handlers: Handlers;
@@ -122,10 +120,7 @@ export function desktopHandlers(
     limitMs,
     betweenReadsMs,
   });
-  const followed = new Followed(
-    { windows, servers, fileNames, marks },
-    watchWaitMs,
-  );
+  const followed = new Followed({ windows, servers, fileNames, marks });
   const navigation = { store, servers, caches, diskMs: limitMs };
   const searches = searchesFor(windows, navigation, fileNames);
   windows.onMainClosed(searches.stop);
@@ -623,16 +618,14 @@ interface Watch {
  */
 class Followed {
   readonly #hearing: Hearing;
-  readonly #waitMs: number;
   readonly #watches = new Map<string, Watch>();
   readonly #opened = new Set<string>();
   /** Why the system ended a watch that no search for links starts again. */
   readonly #failed = new Map<string, Failure>();
   #linksOf: string | undefined;
 
-  constructor(hearing: Hearing, waitMs: number) {
+  constructor(hearing: Hearing) {
     this.#hearing = hearing;
-    this.#waitMs = waitMs;
   }
 
   isAtWork(repository: string): boolean {
@@ -675,7 +668,7 @@ class Followed {
     const wait = setTimeout(() => {
       isLate = true;
       over.resolve();
-    }, this.#waitMs);
+    }, WATCH_WAIT_MS);
     const watch: Watch = { stop, isAtWork: false, awaited: over.promise };
     this.#watches.set(id, watch);
     started
