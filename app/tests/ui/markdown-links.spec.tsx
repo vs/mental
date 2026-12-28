@@ -4,44 +4,37 @@ import type { FileContent, Reply } from "../../host/contract.ts";
 import type { LiveAnswers } from "../support/recorded-host.ts";
 import {
   button,
+  depthOf,
   type Disk,
+  FAR,
+  openReadme,
   row,
-  showFiles,
+  shown,
+  shownPage,
   shownTab,
   tab,
 } from "../support/shown-files.tsx";
 import { cursorLine } from "../support/source.ts";
 
-const shownPage = page.getByRole("document", { name: /^Page of / });
 const textbox = page.getByRole("textbox");
-const shown = () => shownPage.element() as HTMLElement;
 /** By its text: where it leads is in its style, which has no name here. */
 const link = (text: string) =>
   page.getByRole("link").filter({ hasText: new RegExp(`^${text}$`) });
 const notice = page.getByRole("tabpanel").getByRole("alert");
 const heading = (name: string) => page.getByRole("heading", { name });
 
-const FAR = "words\n\n".repeat(60);
-
 async function openPage(
   text: string,
   others: Disk = {},
   answers: Partial<LiveAnswers> = {},
 ) {
-  const host = await showFiles({ "README.md": text, ...others }, answers);
-  await row("README.md").dblClick();
-  await expect.element(shownPage).toHaveAttribute("aria-busy", "false");
+  const host = await openReadme({ "README.md": text, ...others }, answers);
   const opened = () =>
     host.asked
       .filter(([name]) => name === "web.open")
       .map(([, params]) => params);
   return { ...host, opened };
 }
-
-/** How far below the top of the view it starts. */
-const depthOf = (name: string) =>
-  heading(name).element().getBoundingClientRect().top -
-  shown().getBoundingClientRect().top;
 
 /** What the page shows about where the link leads, before it is followed. */
 const leadsTo = (name: string) =>
@@ -54,13 +47,17 @@ test("goes to a heading of the page, and Back to where the link was", async () =
   const left = shown().scrollTop;
   for (const _ of [1, 2]) {
     await link("down").click({ scroll: "none" });
-    await expect.poll(() => Math.abs(depthOf("The place"))).toBeLessThan(2);
+    await expect
+      .poll(() => Math.abs(depthOf(heading("The place"))))
+      .toBeLessThan(2);
     await expect.element(heading("The place")).toHaveFocus();
     await button("Back").click();
     await expect.poll(() => shown().scrollTop).toBe(left);
   }
   await button("Forward").click();
-  await expect.poll(() => Math.abs(depthOf("The place"))).toBeLessThan(2);
+  await expect
+    .poll(() => Math.abs(depthOf(heading("The place"))))
+    .toBeLessThan(2);
   shown().scrollTop = left;
   await link("down").click({ scroll: "none" });
   await button("Back").click();
@@ -89,7 +86,7 @@ test("the page has the focus after a link to a start without a heading", async (
 test("goes to a heading named top, if the page has one", async () => {
   await openPage(`[up](#top)\n\n${FAR}# Top\n\n${FAR}`);
   await link("up").click();
-  await expect.poll(() => Math.abs(depthOf("Top"))).toBeLessThan(2);
+  await expect.poll(() => Math.abs(depthOf(heading("Top")))).toBeLessThan(2);
 });
 
 test("opens a Markdown file as its page, at a heading of it", async () => {
@@ -99,7 +96,7 @@ test("opens a Markdown file as its page, at a heading of it", async () => {
   await link("other").click();
   await expect.element(shownTab).toHaveAccessibleName("b.md");
   await expect.element(heading("Deep")).toBeInTheDocument();
-  await expect.poll(() => Math.abs(depthOf("Deep"))).toBeLessThan(2);
+  await expect.poll(() => Math.abs(depthOf(heading("Deep")))).toBeLessThan(2);
   await expect.element(heading("Deep")).toHaveFocus();
   await button("Back").click();
   await expect.element(shownTab).toHaveAccessibleName("README.md");

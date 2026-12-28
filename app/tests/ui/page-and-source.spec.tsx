@@ -9,16 +9,23 @@ import type {
 import type { LiveAnswers } from "../support/recorded-host.ts";
 import { shared } from "../support/recorded-host.ts";
 import {
+  depthOf,
   type Disk,
+  openReadme,
+  pageIsRead,
   row,
   showFiles,
+  shown,
+  shownPage,
   shownTab,
   tab,
   tellChanged,
 } from "../support/shown-files.tsx";
 import {
+  ABOVE_FIRST_LINE,
   cursorLine,
   firstVisibleLine,
+  LINE_HEIGHT,
   middleOf,
   mouse,
   scroller,
@@ -29,36 +36,25 @@ import { savedTab, stateOf } from "../support/view-state.ts";
 const SWITCH = "{ControlOrMeta>}e{/ControlOrMeta}";
 const BACK = "{Control>}-{/Control}";
 const FORWARD = "{Control>}{Shift>}-{/Shift}{/Control}";
-const shownPage = page.getByRole("document", { name: /^Page of / });
 const source = page.getByRole("textbox", { name: /^Source of / });
 const switcher = page.getByRole("button", { name: /^Show (source|page)$/ });
-const shown = () => shownPage.element() as HTMLElement;
 const rowsOf = (length: number, row: (at: number) => string) =>
   Array.from({ length }, (_, at) => row(at)).join("\n");
 /** Paragraphs of a line each, so that the page and the source are both long. */
 const LONG = rowsOf(300, (at) => (at % 2 ? "" : `word ${at / 2}`));
 
-async function openPage(disk: Disk = {}, answers: Partial<LiveAnswers> = {}) {
-  const host = await showFiles({ "README.md": LONG, ...disk }, answers);
-  await row("README.md").dblClick();
-  await pageIsRead();
-  return host;
-}
+const openPage = (disk: Disk = {}, answers?: Partial<LiveAnswers>) =>
+  openReadme({ "README.md": LONG, ...disk }, answers);
 
-const pageIsRead = () =>
-  expect.element(shownPage).toHaveAttribute("aria-busy", "false");
 /** After the browser told of the scroll, before it draws. */
 const scrollIsTold = () => new Promise(requestAnimationFrame);
 
 async function scrollPageTo(text: string) {
-  page.getByText(text, { exact: true }).element().scrollIntoView();
+  partOf(text).element().scrollIntoView();
   await scrollIsTold();
 }
 
-/** How far below the top of the page the part with this text starts. */
-const depthOf = (text: string) =>
-  page.getByText(text, { exact: true }).element().getBoundingClientRect().top -
-  shown().getBoundingClientRect().top;
+const partOf = (text: string) => page.getByText(text, { exact: true });
 
 const FILLER = "\n\nbelow".repeat(60);
 
@@ -126,7 +122,7 @@ test("the page goes to the line at the top of the source", async () => {
   await scrollIsTold();
   await switcher.click();
   await pageIsRead();
-  expect(Math.abs(depthOf("word 100"))).toBeLessThan(2);
+  expect(Math.abs(depthOf(partOf("word 100")))).toBeLessThan(2);
 });
 
 test("a source that is too short to scroll keeps the place of its page", async () => {
@@ -335,7 +331,7 @@ test("a restart shows the view and the place that were left", async () => {
   );
   await showFiles({ "README.md": LONG, "b.md": LONG }, answers);
   await pageIsRead();
-  expect(Math.abs(depthOf("word 40"))).toBeLessThan(2);
+  expect(Math.abs(depthOf(partOf("word 40")))).toBeLessThan(2);
   await tab("b.md").click();
   await expect.element(source).toHaveAccessibleName("Source of b.md");
 });
@@ -349,17 +345,19 @@ test("a change while the page shows is where it was in the source too", async ()
   disk["README.md"] = `new\n\nlines\n\n${LONG}`;
   tellChanged(host, "README.md");
   await vi.waitFor(() => expect(shown().textContent).toContain("lines"));
-  expect(Math.abs(depthOf("word 40"))).toBeLessThan(2);
+  expect(Math.abs(depthOf(partOf("word 40")))).toBeLessThan(2);
   await switcher.click();
   await expect.element(source).toBeVisible();
   expect(firstVisibleLine()).toBe("word 40");
   disk["README.md"] = LONG;
   tellChanged(host, "README.md");
-  await expect.poll(() => scroller().scrollTop).toBeLessThan(80 * 20.8 + 11);
+  await expect
+    .poll(() => scroller().scrollTop)
+    .toBeLessThan(ABOVE_FIRST_LINE + 80 * LINE_HEIGHT + 1);
   expect(firstVisibleLine()).toBe("word 40");
   await switcher.click();
   await pageIsRead();
-  expect(Math.abs(depthOf("word 40"))).toBeLessThan(2);
+  expect(Math.abs(depthOf(partOf("word 40")))).toBeLessThan(2);
 });
 
 test("a page whose file grows above the limit is source until it shrinks", async () => {
@@ -380,7 +378,7 @@ test("a page whose file grows above the limit is source until it shrinks", async
   tellChanged(host, "README.md");
   await expect.element(shownPage).toBeVisible();
   await pageIsRead();
-  expect(Math.abs(depthOf("word 40"))).toBeLessThan(2);
+  expect(Math.abs(depthOf(partOf("word 40")))).toBeLessThan(2);
   await expect.element(shownTab).toHaveAccessibleName(/README\.md/);
 });
 
@@ -398,13 +396,15 @@ test("a page comes back at the line that its large source was at", async () => {
   const longer = `${"new\n\n".repeat(100)}${LONG}`;
   disk["README.md"] = large(longer);
   tellChanged(host, "README.md");
-  await expect.poll(() => scroller().scrollTop).toBeGreaterThan(200 * 20.8);
+  await expect
+    .poll(() => scroller().scrollTop)
+    .toBeGreaterThan(200 * LINE_HEIGHT);
   expect(firstVisibleLine()).toBe("word 40");
   disk["README.md"] = longer;
   tellChanged(host, "README.md");
   await expect.element(shownPage).toBeVisible();
   await pageIsRead();
-  expect(Math.abs(depthOf("word 40"))).toBeLessThan(2);
+  expect(Math.abs(depthOf(partOf("word 40")))).toBeLessThan(2);
 });
 
 test("the mouse selects what it is dragged over in a focused page", async () => {

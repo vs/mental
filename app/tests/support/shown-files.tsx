@@ -1,5 +1,5 @@
 import { expect } from "vitest";
-import { page } from "vitest/browser";
+import { type Locator, page } from "vitest/browser";
 import type { FileContent, HostError } from "../../host/contract.ts";
 import { App } from "../../ui/app.tsx";
 import {
@@ -56,6 +56,27 @@ export const shownTab = page.getByRole("tab", { selected: true });
 export const panel = page.getByRole("tabpanel");
 export const button = (name: string) =>
   page.getByRole("button", { name, exact: true });
+
+export const shownPage = page.getByRole("document", { name: /^Page of / });
+export const shown = () => shownPage.element() as HTMLElement;
+export const pageIsRead = () =>
+  expect.element(shownPage).toHaveAttribute("aria-busy", "false");
+
+/** Shows these files and opens README.md, until its page is read. */
+export async function openReadme(disk: Disk, answers?: Partial<LiveAnswers>) {
+  const host = await showFiles(disk, answers);
+  await row("README.md").dblClick();
+  await pageIsRead();
+  return host;
+}
+
+/** How far below the top of the page this part of it starts. */
+export const depthOf = (part: Locator) =>
+  part.element().getBoundingClientRect().top -
+  shown().getBoundingClientRect().top;
+
+/** Paragraphs that put what follows out of sight. */
+export const FAR = "words\n\n".repeat(60);
 
 /** Has the page list the same workspaces again, with one more problem to show. */
 export async function listAgainWithProblem(

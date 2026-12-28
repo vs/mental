@@ -12,17 +12,18 @@ import { edgeColors } from "../support/pixels.ts";
 import type { LiveAnswers } from "../support/recorded-host.ts";
 import {
   button,
-  row,
-  showFiles,
+  depthOf,
+  FAR,
+  openReadme,
+  shown,
+  shownPage,
   tellChanged,
 } from "../support/shown-files.tsx";
 
-const shownPage = page.getByRole("document", { name: /^Page of / });
-const shown = () => shownPage.element() as HTMLElement;
 const picture = (name: string) => page.getByRole("img", { name, exact: true });
 const imageOf = (name: string) => picture(name).element() as HTMLImageElement;
 const pictures = () => [...shown().querySelectorAll("img")];
-const FAR = "words\n\n".repeat(60);
+const heading = page.getByRole("heading", { name: "There" });
 
 const imageIn = (
   type: ImageType,
@@ -59,9 +60,7 @@ type Images = LiveAnswers["files.image"];
 
 async function openPage(text: string, image: Images = () => svg(40, 20)) {
   const disk = { "README.md": text };
-  const host = await showFiles(disk, { "files.image": image });
-  await row("README.md").dblClick();
-  await expect.element(shownPage).toHaveAttribute("aria-busy", "false");
+  const host = await openReadme(disk, { "files.image": image });
   const asked = () =>
     host.asked
       .filter(([name]) => name === "files.image")
@@ -521,10 +520,6 @@ test("an image that the browser can't look into is shown still", async () => {
   expect(await typeOf("A")).toBe("image/png");
 });
 
-const depthOf = (name: string) =>
-  page.getByRole("heading", { name }).element().getBoundingClientRect().top -
-  shown().getBoundingClientRect().top;
-
 test("images that come late move neither the place nor the text", async () => {
   const slow = [1, 2].map(() =>
     Promise.withResolvers<Reply<RepositoryImage>>(),
@@ -534,18 +529,18 @@ test("images that come late move neither the place nor the text", async () => {
     ({ path }) => (slow[Number(path[0])] as (typeof slow)[number]).promise,
   );
   await page.getByRole("link").click();
-  await expect.poll(() => Math.abs(depthOf("There"))).toBeLessThan(2);
+  await expect.poll(() => Math.abs(depthOf(heading))).toBeLessThan(2);
   slow[0]?.resolve(await svg(400, 300));
   await expect.element(picture("A")).toBeInTheDocument();
-  await vi.waitFor(() => expect(Math.abs(depthOf("There"))).toBeLessThan(2));
+  await vi.waitFor(() => expect(Math.abs(depthOf(heading))).toBeLessThan(2));
 
   shown().scrollTop -= 100;
   await new Promise(requestAnimationFrame);
-  const depth = depthOf("There");
+  const depth = depthOf(heading);
   slow[1]?.resolve(await svg(400, 300));
   await expect.element(picture("B")).toBeInTheDocument();
   await new Promise(requestAnimationFrame);
-  expect(Math.abs(depthOf("There") - depth)).toBeLessThan(2);
+  expect(Math.abs(depthOf(heading) - depth)).toBeLessThan(2);
 });
 
 test("a wide image fits the column, and scrolls nothing", async () => {

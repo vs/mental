@@ -11,10 +11,16 @@ import {
 import { shared } from "../support/recorded-host.ts";
 import {
   button,
+  depthOf,
   type Disk,
+  FAR,
+  openReadme,
+  pageIsRead,
   panel,
   row,
   showFiles,
+  shown,
+  shownPage,
   shownTab,
   tab,
   tellChanged,
@@ -22,20 +28,14 @@ import {
 import { savedTab, stateOf } from "../support/view-state.ts";
 
 const BACK = "{Control>}-{/Control}";
-const shownPage = page.getByRole("document", { name: /^Page of / });
 const textbox = page.getByRole("textbox");
-const shown = () => shownPage.element() as HTMLElement;
 const part = (selector: string) =>
   shown().querySelector(selector) as HTMLElement;
 const styleOf = (selector: string) => getComputedStyle(part(selector));
 
 /** Opens README.md with this text and waits for its page. */
-async function openPage(text: string, others: Disk = {}) {
-  const host = await showFiles({ "README.md": text, ...others });
-  await row("README.md").dblClick();
-  await expect.element(shownPage).toHaveAttribute("aria-busy", "false");
-  return host;
-}
+const openPage = (text: string, others: Disk = {}) =>
+  openReadme({ "README.md": text, ...others });
 
 const lines = (...lines: string[]) => lines.join("\n");
 
@@ -50,7 +50,7 @@ test("F26 shows Markdown", async () => {
     ...[
       "[bad](javascript:document.title='run') ![far](https://a.example/i.png)",
     ],
-    ...["", "words\n\n".repeat(60), "[next](docs/next.md)", "", "[^1]: A note"],
+    ...["", FAR, "[next](docs/next.md)", "", "[^1]: A note"],
   );
   const host = await openPage(text, { "docs/next.md": "# Next" });
   const seen = page.getByRole("heading", { name: "Guide" });
@@ -285,8 +285,7 @@ test("names a callout without a title by its kind", async () => {
 });
 
 test("goes from a mark to its footnote and back by the keyboard", async () => {
-  const far = "words\n\n".repeat(60);
-  await openPage(`one[^a] two[^a]\n\n${far}[^a]: The note\n\n[^b]: Unmarked`);
+  await openPage(`one[^a] two[^a]\n\n${FAR}[^a]: The note\n\n[^b]: Unmarked`);
   const marks = page.getByRole("button", { name: "Footnote 1", exact: true });
   (marks.nth(1).element() as HTMLElement).focus();
   await userEvent.keyboard("{Enter}");
@@ -465,10 +464,7 @@ test("shows a changed file anew, without a jump", async () => {
   expect(shown().scrollTop).toBe(500);
 });
 
-/** How far below the top of the view the part with this text starts. */
-const depthOf = (text: string) =>
-  page.getByText(text, { exact: true }).element().getBoundingClientRect().top -
-  shown().getBoundingClientRect().top;
+const word = (at: number) => page.getByText(`word ${at}`, { exact: true });
 
 test.for([
   ["above", (text: string) => `new\n\n# Title\n\n${text}`],
@@ -481,20 +477,16 @@ test.for([
   const [, change] = to;
   const text = Array.from({ length: 200 }, (_, at) => `word ${at}`);
   const disk = { "README.md": text.join("\n\n") };
-  const host = await showFiles(disk);
-  await row("README.md").dblClick();
-  await expect.element(shownPage).toHaveAttribute("aria-busy", "false");
+  const host = await openReadme(disk);
   shown().scrollTop = 1500;
   await new Promise(requestAnimationFrame);
-  const [first = 0] = [...text.keys()].filter(
-    (at) => depthOf(`word ${at}`) >= -20,
-  );
-  const before = depthOf(`word ${first}`);
+  const [first = 0] = [...text.keys()].filter((at) => depthOf(word(at)) >= -20);
+  const before = depthOf(word(first));
   disk["README.md"] = change(disk["README.md"]);
   tellChanged(host, "README.md");
   await vi.waitFor(() => expect(shown().textContent).toContain("new"));
   await new Promise(requestAnimationFrame);
-  expect(Math.abs(depthOf(`word ${first}`) - before)).toBeLessThan(2);
+  expect(Math.abs(depthOf(word(first)) - before)).toBeLessThan(2);
 });
 
 test("takes the focus from the source that it comes in place of", async () => {
@@ -579,7 +571,7 @@ test.for([0, 2])(
       ],
     });
     await row("README.md").dblClick();
-    await expect.element(shownPage).toHaveAttribute("aria-busy", "false");
+    await pageIsRead();
     shown().scrollTop = 300;
     await page.getByRole("option").click();
     await expect.element(textbox).toBeVisible();
