@@ -54,7 +54,7 @@ Paths are under `app/`, the new component. "Fixture" means the small repositorie
 | Repository | An added folder. It is Python if its root has `pyproject.toml`, Rust if it has `Cargo.toml`, both if it has both, and plain files otherwise. |
 | Library | A package a repository depends on, at the exact version installed for it. The language's standard library counts as one. |
 | Trusted | The user has allowed the app to run Cargo and `rust-analyzer` in this Rust repository. |
-| Link | A dependency of one repository on another in the same workspace. |
+| Link | A dependency of one repository on another in the same workspace. A link of a Markdown page is something else: an address in its text, to follow by a click. |
 | Place | A file in a repository or a library, with a line and column. Source tabs, jumps, usages, history, search results and problems all hold places. |
 
 The plan adds these to the glossary. Two added folders may overlap; a file belongs to the closest one.
@@ -130,8 +130,8 @@ One new TypeScript component, `app/`, with three parts:
 
 - `.md` and `.markdown` files open as a formatted page: a view beside the code reader, chosen in the one place where further views will join. A button in the page's header and Command-E switch to the source and back at the same place. The choice belongs to the tab and is restored with it. A jump to a line shows the source. Command-F on a page opens its source at the same place, with the search.
 - It shows GitHub's Markdown: headings, emphasis, lists, task lists, quotes, callouts, tables, footnotes, rules, links and code, with Python and Rust colored. HTML in a file shows as text. The front matter, which starts with a key and its colon, shows as plain text above the page. A table is as wide as its longest line, so no text is left out. Select All selects the page alone while the page has the focus.
-- **Links** to a heading scroll there. A relative path opens that file if it is in the workspace, by the checks for every other file, and is a step of Back and Forward. `https:` opens in the user's browser. Nothing else opens.
-- **Images** are files of the repository, up to 20 MB, in PNG, JPEG, GIF, WebP or SVG, and an SVG only as an image, so that nothing in it runs. One from the internet isn't loaded, since a file could then make the app contact a server: its text and a link show instead.
+- **Links** to a heading scroll there. A relative path opens that file if it is in the workspace, or for a library's file in that library, by the checks for every other file, and is a step of Back and Forward. `#L10` leads to that line of the source. `https:` opens in the user's browser, by a click or a key only, and not with a user's name or password in it or above 8,000 characters. Where a link leads shows before the click. Nothing else opens, and what doesn't open says why.
+- **Images** are files of the workspace or the library, up to 20 MB, in PNG, JPEG, GIF, WebP or SVG, told by their first bytes, and an SVG only as an image, so that nothing in it runs. A page shows up to 1,000 images, 100 MB together and 100 million pixels each. Under reduced motion they stand still. One from the internet isn't loaded, since a file could then make the app contact a server: its text and a link show instead.
 - A file above 2 MB opens as source, with a message. So does one of more than about 100,000 parts (words in bold, cells, list items and the like, and also changes between scripts, symbols, and long text beyond ASCII, which take long to lay out), one whose repeated addresses are too long together, and one that takes longer than 10 seconds to read. What is nested more than 16 deep shows as its source inside the page.
 
 ### Building a model
