@@ -1413,6 +1413,18 @@ test("a state that comes late gives the source no focus", async () => {
   expect(document.activeElement).toBe(document.body);
 });
 
+test("the source that lost the focus to nothing isn't saved with it", async () => {
+  const { saved } = restart({ states: { [services.id]: focusLeft() } });
+  const text = page.getByRole("textbox");
+  await expect.element(text).toHaveFocus();
+  // What the browser sends when the window itself loses the focus.
+  text.element().dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+  await saveIsOver();
+  expect(saved.filter(({ state }) => !state.sourceHasFocus)).toEqual([]);
+  (text.element() as HTMLElement).blur();
+  await expect.poll(() => saved.at(-1)?.state.sourceHasFocus).toBe(false);
+});
+
 test("a source isn't saved with a focus that something else has at the start", async () => {
   const state = Promise.withResolvers<Reply<ViewState | null>>();
   const { saved } = restart({ answers: { "view.read": () => state.promise } });

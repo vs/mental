@@ -12,12 +12,18 @@ export function useSourceFocus(
   const [awaitedIn, setAwaitedIn] = useState<string>();
   const isAwaited = awaitedIn !== undefined && awaitedIn === workspace;
   useEffect(() => {
-    const follow = ({ target }: FocusEvent) => {
-      setIsFocused((target as Element).closest(".source") !== null);
+    // An element keeps the focus while the window itself is without it.
+    const follow = () => {
+      const focused = document.activeElement as Element;
+      setIsFocused(focused.closest(".source") !== null);
       setAwaitedIn(undefined);
     };
     document.addEventListener("focusin", follow);
-    return () => document.removeEventListener("focusin", follow);
+    document.addEventListener("focusout", follow);
+    return () => {
+      document.removeEventListener("focusin", follow);
+      document.removeEventListener("focusout", follow);
+    };
   }, []);
   // The text is drawn some time after the state came.
   useLayoutEffect(() => {
