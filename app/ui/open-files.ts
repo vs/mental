@@ -566,7 +566,6 @@ function startOf({ repository, path }: OpenFile): Spot {
   return {
     place: { repository, path, line: 0, column: 0 },
     view: isMarkdown(path) ? "page" : "source",
-    topLine: 0,
   };
 }
 
