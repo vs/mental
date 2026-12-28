@@ -1,7 +1,8 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 
-const REGISTRY = "registry+https://github.com/rust-lang/crates.io-index";
+export const CRATES_IO =
+  "registry+https://github.com/rust-lang/crates.io-index";
 
 /** A crate as `cargo metadata` prints it; its folder is `name` or `name-1.0.0`. */
 export function crate(folder: string, more: object = {}) {
@@ -16,7 +17,8 @@ export function crate(folder: string, more: object = {}) {
     authors: [],
     license: null,
     license_file: null,
-    source: REGISTRY,
+    source: null,
+    repository: null,
     manifest_path: join(folder, "Cargo.toml"),
     targets: [{ kind: [kind] }],
     ...given,

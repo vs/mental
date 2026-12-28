@@ -4,7 +4,12 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { crateNotices, cratesOf } from "../scripts/crate-notices.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
-import { crate, metadataOf, writeRustDocs } from "./support/rust-crates.ts";
+import {
+  CRATES_IO,
+  crate,
+  metadataOf,
+  writeRustDocs,
+} from "./support/rust-crates.ts";
 import { writeFiles } from "./support/written-files.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
@@ -133,9 +138,15 @@ test("a text that several crates share is there once, with their names", async (
   }
 });
 
-test.each([["git+https://example.com/r?rev=1#1"], [null]])(
+test.each([
+  [
+    "git+https://example.com/r?rev=1#1",
+    "\n  https://example.com/r at commit 1",
+  ],
+  [null, ""],
+])(
   "a crate from the repository %s has its root's text",
-  async (source) => {
+  async (source, address) => {
     await write({
       "outside/LICENSE": "not its own\n",
       "outside/repository/.git/HEAD": "",
@@ -144,8 +155,79 @@ test.each([["git+https://example.com/r?rev=1#1"], [null]])(
     });
     const folder = join(root, "outside/repository/crates/one");
     expect(noticesOf(crate(folder, { source }))).toEqual([
-      "one 1.0.0: LICENSE of its repository\n\nthe root's\n",
-      "one 1.0.0: vendor/LICENSE\n\na part's\n",
+      `one 1.0.0: LICENSE of its repository${address}\n\nthe root's\n`,
+      `one 1.0.0: vendor/LICENSE${address}\n\na part's\n`,
+    ]);
+  },
+);
+
+test.each([
+  ["without a license", {}, "LICENSE of its repository\n\nthe root's\n"],
+  ["with its own", { "r/a/one/LICENSE": "own\n" }, "LICENSE\n\nown\n"],
+])(
+  "a crate %s has the notices of the folders above it in its repository",
+  async (_, own, license) => {
+    await write({
+      NOTICE: "not its own\n",
+      "r/.git/HEAD": "",
+      "r/LICENSE": "the root's\n",
+      "r/NOTICE": "thanks\n",
+      "r/notice.py": "code\n",
+      "r/LICENSES/Zlib.txt": "zlib\n",
+      "r/a/COPYRIGHT": "holders\n",
+      "r/a/one/README.md": "",
+      ...own,
+    });
+    expect(noticesOf(crate(join(root, "r/a/one")))).toEqual(
+      [
+        "one 1.0.0: COPYRIGHT of its repository\n\nholders\n",
+        `one 1.0.0: ${license}`,
+        "one 1.0.0: NOTICE of its repository\n\nthanks\n",
+      ].toSorted(),
+    );
+  },
+);
+
+test.each([
+  ["https://example.com/one", CRATES_IO, "https://example.com/one"],
+  ["https://example.com/one", null, "https://example.com/one"],
+  ["http://ann:secret@example.com/one", CRATES_IO, "http://example.com/one"],
+  [null, CRATES_IO, "https://crates.io/crates/one/1.0.0"],
+  ["https://", CRATES_IO, "https://crates.io/crates/one/1.0.0"],
+  ["git@example.com:one", CRATES_IO, "https://crates.io/crates/one/1.0.0"],
+  [
+    "ssh://git@example.com/one",
+    CRATES_IO,
+    "https://crates.io/crates/one/1.0.0",
+  ],
+  [
+    "https://example.com/other",
+    "git+https://ann:secret@example.com/one?token=secret#12ab",
+    "https://example.com/one at commit 12ab",
+  ],
+  [
+    null,
+    "git+ssh://git@example.com/one#12ab",
+    "ssh://example.com/one at commit 12ab",
+  ],
+])(
+  "a crate with the repository %s from %s has its address below its name",
+  async (repository, source, address) => {
+    await write({ "one/LICENSE": "one's\n", "one/NOTICE": "thanks\n" });
+    const one = crate(join(root, "one"), { repository, source });
+    expect(noticesOf(one)).toEqual([
+      `one 1.0.0: LICENSE\n  ${address}\n\none's\n`,
+      `one 1.0.0: NOTICE\n  ${address}\n\nthanks\n`,
+    ]);
+  },
+);
+
+test.each([[null], ["registry+https://example.com/index"]])(
+  "a crate from %s without a repository has no address",
+  async (source) => {
+    await write({ "one/LICENSE": "one's\n" });
+    expect(noticesOf(crate(join(root, "one"), { source }))).toEqual([
+      "one 1.0.0: LICENSE\n\none's\n",
     ]);
   },
 );

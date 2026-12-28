@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { z } from "zod";
 import { RULE } from "./notices.ts";
@@ -8,6 +8,7 @@ const PART_LICENSE = /\/(licen[cs]e|copying|unlicense)/i;
 const NOTICE = /(notice|copyright)[^/]*$/i;
 const CODE = /\.(c|h|py|rs)$/i;
 const NOT_SHIPPED = /^(\.git|target)(\/|$)/;
+const CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index";
 
 const metadataText = z.object({
   packages: z.array(
@@ -19,6 +20,7 @@ const metadataText = z.object({
       license: z.string().nullable(),
       license_file: z.string().nullable(),
       source: z.string().nullable(),
+      repository: z.string().nullable(),
       manifest_path: z.string(),
       targets: z.array(z.object({ kind: z.array(z.string()) })),
     }),
@@ -66,8 +68,9 @@ function isMacro({ targets }: Crate): boolean {
 
 /**
  * Every license text and notice of the crates and of Rust's standard library,
- * each once, below the names of all that come with it. `rustDocs` is the
- * folder of the documentation that Rust is installed with.
+ * each once, below the names of all that come with it and the addresses of
+ * their sources. `rustDocs` is the folder of the documentation that Rust is
+ * installed with.
  */
 export function crateNotices(crates: Crate[], rustDocs: string): string {
   const standard = standardTexts(rustDocs);
@@ -122,13 +125,47 @@ function noticesOf(crate: Crate, standard: Map<string, string>): Notice[] {
   if (license_file !== null && !files.includes(license_file)) {
     files.push(license_file);
   }
+  const isPublished = source?.startsWith("registry+");
+  const above = isPublished ? [] : foldersAbove(folder).map(repositoryTexts);
+  const isLicense = ([title]: Notice) =>
+    title === license_file || LICENSE.test(title);
   const texts = textsIn(folder, files);
-  if (!texts.some(([file]) => file === license_file || LICENSE.test(file))) {
-    const isPublished = source?.startsWith("registry+");
-    const shared = isPublished ? [] : repositoryTexts(folder);
-    texts.push(...(shared.length > 0 ? shared : agreedTexts(crate, standard)));
+  if (!texts.some(isLicense)) {
+    const shared = above
+      .map((notices) => notices.filter(isLicense))
+      .find(({ length }) => length > 0);
+    texts.push(...(shared ?? agreedTexts(crate, standard)));
   }
-  return texts.map(([title, text]) => [`${name} ${version}: ${title}`, text]);
+  texts.push(...above.flat().filter((notice) => !isLicense(notice)));
+  const address = addressOf(crate);
+  const below = address === undefined ? "" : `\n  ${address}`;
+  return texts.map(([title, text]) => [
+    `${name} ${version}: ${title}${below}`,
+    text,
+  ]);
+}
+
+/** Where the crate's source is, without a name or a password in the address. */
+function addressOf(crate: Crate): string | undefined {
+  const { name, version, source, repository } = crate;
+  if (source?.startsWith("git+")) {
+    const url = new URL(source.slice("git+".length));
+    const commit = url.hash.slice(1);
+    url.hash = "";
+    url.search = "";
+    return `${withoutUser(url)} at commit ${commit}`;
+  }
+  const url = URL.parse(repository ?? "");
+  if (url && /^https?:$/.test(url.protocol)) return withoutUser(url);
+  return source === CRATES_IO
+    ? `https://crates.io/crates/${name}/${version}`
+    : undefined;
+}
+
+function withoutUser(url: URL): string {
+  url.username = "";
+  url.password = "";
+  return url.href;
 }
 
 function filesIn(folder: string): string[] {
@@ -155,23 +192,30 @@ function textOf(path: string): string {
   return readFileSync(path, "utf8").replaceAll("\r\n", "\n").trim();
 }
 
-/** The licenses in the nearest folder above that has any, in its repository. */
-function repositoryTexts(folder: string): Notice[] {
-  const repository = repositoryOf(folder);
-  let above = folder;
-  let texts: Notice[] = [];
-  while (repository && above !== repository && texts.length === 0) {
-    above = dirname(above);
-    const files = readdirSync(above).filter((file) => LICENSE.test(file));
-    texts = textsIn(above, files);
-  }
-  return texts.map(([file, text]) => [`${file} of its repository`, text]);
+/** The folders around the crate, up to that of its repository if it has one. */
+function foldersAbove(
+  folder: string,
+  repository = repositoryOf(folder),
+): string[] {
+  if (repository === undefined || folder === repository) return [];
+  const above = dirname(folder);
+  return [above, ...foldersAbove(above, repository)];
 }
 
 function repositoryOf(folder: string): string | undefined {
   if (existsSync(join(folder, ".git"))) return folder;
   const above = dirname(folder);
   return above === folder ? undefined : repositoryOf(above);
+}
+
+function repositoryTexts(folder: string): Notice[] {
+  const files = readdirSync(folder).filter(
+    (file) => isText(file) && statSync(join(folder, file)).isFile(),
+  );
+  return textsIn(folder, files).map(([file, text]) => [
+    `${file} of its repository`,
+    text,
+  ]);
 }
 
 /** The standard texts of what the crate's license expression asks for. */

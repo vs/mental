@@ -24,7 +24,12 @@ import tools from "../desktop/tools.json" with { type: "json" };
 import { packageApp } from "../scripts/mac-package.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import { refuseNextSwap } from "./support/refused-swap.ts";
-import { crate, metadataOf, writeRustDocs } from "./support/rust-crates.ts";
+import {
+  CRATES_IO,
+  crate,
+  metadataOf,
+  writeRustDocs,
+} from "./support/rust-crates.ts";
 import { standIn } from "./support/stand-in.ts";
 import { writeFiles } from "./support/written-files.ts";
 
@@ -71,8 +76,10 @@ beforeEach(async () => {
   await writeRustDocs(join(root, "rust/share/doc/rust"));
   const crates = [
     crate(join(root, "mentalc"), { name: "mental-mentalc", source: null }),
-    crate(join(root, "ruff/crates/ruff_db"), { source: "git+https://ruff" }),
-    crate(join(root, "serde")),
+    crate(join(root, "ruff/crates/ruff_db"), {
+      source: "git+https://example.com/ruff?rev=12ab#12ab",
+    }),
+    crate(join(root, "serde"), { source: CRATES_IO }),
   ];
   const metadata = metadataOf(crates, { mentalc: ["ruff_db", "serde"] });
   await writeFile(join(root, "metadata"), metadata);
@@ -227,8 +234,8 @@ test("F21 packages for others", async () => {
   const crates = await readFile(join(notices, "crates.txt"), "utf8");
   for (const text of [
     "mental-mentalc 1.0.0: LICENSE of its repository\n\nCopyright (c) 2026",
-    "ruff_db 1.0.0: LICENSE of its repository\n\nty's license\n",
-    "serde 1.0.0: LICENSE-MIT\n\nserde's license\n",
+    "ruff_db 1.0.0: LICENSE of its repository\n  https://example.com/ruff at commit 12ab\n\nty's license\n",
+    "serde 1.0.0: LICENSE-MIT\n  https://crates.io/crates/serde/1.0.0\n\nserde's license\n",
     "Rust's standard library: MIT, as rust.html says\n\nstandard MIT\n",
   ]) {
     expect(crates).toContain(text);
