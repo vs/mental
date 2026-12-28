@@ -1011,20 +1011,20 @@ const oneWorkspace = switchable([
   { ...services, repositories: [shared, core] },
   { ...tools, repositories: [] },
 ]);
+const tallList: Reply<string[]> = { ok: true, value: Object.keys(tall) };
 /** With the first repository listed, and the other one not until `release`. */
 async function restartHalfListed() {
   const held = Promise.withResolvers<Reply<string[]>>();
-  const reply: Reply<string[]> = { ok: true, value: Object.keys(tall) };
   const { saved } = restart({
     ...twoTall(7_000),
     answers: {
       ...oneWorkspace,
       "files.list": ({ repository }: { repository: string }) =>
-        repository === core.id ? held.promise : reply,
+        repository === core.id ? held.promise : tallList,
     },
   });
   await expect.element(row("1001.py").first()).toBeVisible();
-  return { saved, release: () => held.resolve(reply) };
+  return { saved, release: () => held.resolve(tallList) };
 }
 
 test("the sidebar is scrolled to where it was once its lists are there", async () => {
@@ -1097,6 +1097,107 @@ test("a silent repository holds the place in the sidebar for five seconds", asyn
   expect(trees().scrollTop).toBe(nearest);
   await saveIsOver();
   expect(saved).toEqual([]);
+});
+
+const noLibraries: Pick<Restart, "states" | "answers"> = {
+  states: {
+    [services.id]: sidebarOf({
+      scrollTop: 7_000,
+      repositories: {
+        [shared.id]: { files: openTree(), libraries: openTree() },
+      },
+    }),
+  },
+  answers: {
+    "libraries.list": () => ({
+      ok: true,
+      value: {
+        found: [],
+        problems: [
+          {
+            message: "uv is silent.",
+            command: null,
+            asksTrust: false,
+            cargoMessage: null,
+          },
+        ],
+      },
+    }),
+  },
+};
+
+test.each<[string, Pick<Restart, "states" | "answers">]>([
+  [
+    "a list is refused",
+    {
+      answers: {
+        ...oneWorkspace,
+        "files.list": ({ repository }) =>
+          repository === core.id ? refusal("Git is silent.") : tallList,
+      },
+    },
+  ],
+  [
+    "a repository is missing",
+    {
+      answers: switchable([
+        {
+          ...services,
+          repositories: [shared, { ...core, state: "missing" }],
+        },
+        { ...tools, repositories: [] },
+      ]),
+    },
+  ],
+  ["the libraries have a problem", noLibraries],
+])(
+  "a place that isn't there since %s is kept until the sidebar is used",
+  async (_, more) => {
+    const { saved } = restart({ ...twoTall(7_000), ...more });
+    await expect.poll(() => trees().scrollTop).toBeGreaterThan(1_000);
+    expect(trees().scrollTop).toBeLessThan(6_000);
+    await saveIsOver();
+    expect(saved).toEqual([]);
+    trees().dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+    trees().scrollTop = 200;
+    await expect.poll(() => saved.at(-1)?.state.sidebar.scrollTop).toBe(200);
+  },
+);
+
+test("a place that was given up isn't taken up later", async () => {
+  let ofCore: Reply<string[]> = refusal("Git is silent.");
+  const { host, saved } = restart({
+    ...twoTall(7_000),
+    answers: {
+      ...oneWorkspace,
+      "files.list": ({ repository }) =>
+        repository === core.id ? ofCore : tallList,
+    },
+  });
+  await expect.poll(() => trees().scrollTop).toBeGreaterThan(1_000);
+  const nearest = trees().scrollTop;
+  ofCore = tallList;
+  host.tell("files.changed", { repository: core.id, paths: ["1001.py"] });
+  await expect.poll(() => page.getByRole("tree").elements()).toHaveLength(2);
+  await seconds(5.5);
+  expect(trees().scrollTop).toBe(nearest);
+  expect(saved).toEqual([]);
+});
+
+test("a scroll is saved by itself, also long after the start", async () => {
+  const { saved } = restart({
+    files: tall,
+    states: {
+      [services.id]: sidebarOf({
+        scrollTop: 300.4,
+        repositories: filesOpen(shared),
+      }),
+    },
+  });
+  await expect.poll(() => trees().scrollTop).toBeGreaterThanOrEqual(300);
+  await seconds(5.5);
+  trees().scrollTop = 500;
+  await expect.poll(() => saved.at(-1)?.state.sidebar.scrollTop).toBe(500);
 });
 
 test("each workspace has its own place in the sidebar", async () => {

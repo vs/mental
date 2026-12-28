@@ -7,6 +7,7 @@ import {
   useState,
 } from "react";
 import type { ViewState } from "../host/contract.ts";
+import { isFocusGiven } from "./lost-focus.ts";
 
 /** How long the lists in the sidebar can hold back the place in it. */
 const LISTS_LIMIT_MS = 5_000;
@@ -70,12 +71,12 @@ interface Placing {
 
 /**
  * Scrolls the sidebar to its place once its lists are there, and follows it
- * from then on. What the user does in it first ends the wait. So does the
- * limit, but that keeps the place for the next start.
+ * from then on. What the user does in it first ends the wait, and so does the
+ * limit. A place that isn't there is kept until the user uses the sidebar.
  */
 export function useSidebarPlace(
   trees: RefObject<HTMLElement | null>,
-  { place, repositories }: Pick<SidebarState, "place" | "repositories">,
+  { place }: Pick<SidebarState, "place">,
   arrived: { lists: boolean; links: boolean },
   onChange: () => void,
 ): void {
@@ -90,24 +91,25 @@ export function useSidebarPlace(
     place.setTop(scrolled.scrollTop);
     onChange();
   });
-  const use = useEffectEvent((scrolled: HTMLElement, { target }: Event) => {
-    // The app itself gives the list the focus when what had it is gone.
-    if (target === repositories.current) return;
+  const use = useEffectEvent((scrolled: HTMLElement) => {
+    if (isFocusGiven()) return;
     place.use();
     now.current = { key, does: "follow" };
     follow(scrolled);
   });
-  const giveUp = useEffectEvent((waiting: string) => {
+  const settle = useEffectEvent((waiting: string) => {
     if (now.current?.does !== "wait") return;
     scroll();
-    now.current = { key: waiting, does: "nothing" };
+    const { scrollTop } = trees.current as HTMLElement;
+    const isThere = scrollTop > place.top() - 1;
+    now.current = { key: waiting, does: isThere ? "follow" : "nothing" };
   });
 
   useLayoutEffect(() => {
     if (now.current?.key !== key) now.current = { key, does: "wait" };
     if (now.current.does !== "wait" || !arrived.lists) return;
-    scroll();
-    if (arrived.links) now.current = { key, does: "follow" };
+    if (arrived.links) settle(key);
+    else scroll();
   });
   useLayoutEffect(
     () => () => {
@@ -116,13 +118,13 @@ export function useSidebarPlace(
     [],
   );
   useEffect(() => {
-    const limit = setTimeout(() => giveUp(key), LISTS_LIMIT_MS);
+    const limit = setTimeout(() => settle(key), LISTS_LIMIT_MS);
     return () => clearTimeout(limit);
   }, [key]);
   useEffect(() => {
     const scrolled = trees.current as HTMLElement;
     const onScroll = () => follow(scrolled);
-    const onUse = (event: Event) => use(scrolled, event);
+    const onUse = () => use(scrolled);
     scrolled.addEventListener("scroll", onScroll);
     for (const each of USES) scrolled.addEventListener(each, onUse);
     return () => {
