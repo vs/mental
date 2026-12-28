@@ -1070,6 +1070,11 @@ test.each<[string, () => Promise<void> | void, number]>([
     },
     0,
   ],
+  [
+    "goes to a button",
+    () => (button("shared").element() as HTMLElement).focus(),
+    0,
+  ],
 ])(
   "the sidebar stays where it is once the user %s in it",
   async (_, act, top) => {
@@ -1095,6 +1100,29 @@ test("a silent repository holds the place in the sidebar for five seconds", asyn
   release();
   await seconds(0.5);
   expect(trees().scrollTop).toBe(nearest);
+  await saveIsOver();
+  expect(saved).toEqual([]);
+});
+
+test("the place waits for the lists of libraries too", async () => {
+  const libraries = Promise.withResolvers<Reply<never>>();
+  const { saved } = restart({
+    files: tall,
+    states: {
+      [services.id]: sidebarOf({
+        scrollTop: 300,
+        repositories: {
+          [shared.id]: { files: openTree(), libraries: openTree() },
+        },
+      }),
+    },
+    answers: { "libraries.list": () => libraries.promise },
+  });
+  await expect.element(row("1001.py")).toBeVisible();
+  await seconds(0.3);
+  expect(trees().scrollTop).toBe(0);
+  libraries.resolve({ ok: true, value: { found: [], problems: [] } as never });
+  await expect.poll(() => trees().scrollTop).toBe(300);
   await saveIsOver();
   expect(saved).toEqual([]);
 });
