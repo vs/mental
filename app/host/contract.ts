@@ -70,6 +70,17 @@ const browserAddress = z.string().superRefine((given, context) => {
   }
 });
 
+const image = z.strictObject({
+  type: z.enum([
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
+    "image/svg+xml",
+  ]),
+  bytes: z.instanceof(Uint8Array<ArrayBuffer>),
+});
+
 const library = z.strictObject({
   name: z.string(),
   version: z.string(),
@@ -473,6 +484,11 @@ export const requests = {
     params: openFile,
     result: fileContent,
   },
+  /** The error's message says why the file is no image that a page can show. */
+  "files.image": {
+    params: openFile,
+    result: image,
+  },
   /**
    * Those of the files that no longer open and don't come back by themselves.
    * What can't be told now, as of a disk that doesn't answer, isn't gone.
@@ -694,6 +710,8 @@ export type Found = z.infer<typeof found>;
 export type Usage = z.infer<typeof usage>;
 export type NamedPlace = z.infer<typeof namedPlace>;
 export type FileContent = z.infer<typeof fileContent>;
+export type RepositoryImage = z.infer<typeof image>;
+export type ImageType = RepositoryImage["type"];
 
 export type Language = z.infer<typeof language>;
 export type ServerState = z.infer<typeof serverState>;

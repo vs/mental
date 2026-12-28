@@ -1222,7 +1222,7 @@ test("any text in an environment's files gives libraries or a problem", async ()
 
 test("a library's files open, inside the repository or not", async () => {
   const site = await outsideEnvironment();
-  const { read } = await opened(folder);
+  const { ask, read } = await opened(folder);
   expect(await read(join(site, "blib/__init__.py"))).toMatchObject({
     ok: true,
     value: { kind: "text", text: "class Beta:\n    size: int = 1\n" },
@@ -1230,6 +1230,10 @@ test("a library's files open, inside the repository or not", async () => {
   expect(
     await read(join(fixture.root, "python/lib/python3.13/os.py")),
   ).toMatchObject({ ok: true, value: { kind: "text" } });
+  await writeFile(join(site, "blib/__init__.py"), "GIF89a");
+  expect(
+    await ask("files.image", { path: join(site, "blib/__init__.py") }),
+  ).toMatchObject({ ok: true, value: { type: "image/gif" } });
   await rm(join(site, "blib/__init__.py"));
   expect(await read(join(site, "blib/__init__.py"))).toEqual({
     ok: true,
@@ -1276,10 +1280,13 @@ test("a listed file that links out of its library isn't opened", async () => {
   await symlink(secret, join(site, "evil.py"));
   await symlink(dirname(secret), join(site, "evil"));
   await symlink(dirname(secret), join(site, "secret"));
-  const { read } = await opened(folder);
+  const { ask, read } = await opened(folder);
   for (const name of ["evil.py", "evil/key", "secret/key"]) {
     const file = join(site, name);
     expect(await read(file)).toEqual(unlisted(folder, file));
+    expect(await ask("files.image", { path: file })).toEqual(
+      unlisted(folder, file),
+    );
   }
   expect(await read(secret)).toEqual(refused);
 });

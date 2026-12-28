@@ -54,6 +54,7 @@ const pages: Record<
       "files.gone",
       "files.list",
       "files.read",
+      "files.image",
       "web.open",
       "navigation.declaration",
       "navigation.hover",

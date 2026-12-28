@@ -9,7 +9,7 @@ const LARGEST_HIGHLIGHTED_BYTES = 2_000_000;
 export const LARGEST_OPENED_BYTES = 20_000_000;
 
 type FileBytes =
-  | { kind: "bytes"; bytes: Uint8Array }
+  | { kind: "bytes"; bytes: Uint8Array<ArrayBuffer> }
   | { kind: "not-a-file" }
   | Extract<FileContent, { kind: "too-large" | "deleted" }>;
 

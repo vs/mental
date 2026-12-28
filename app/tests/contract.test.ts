@@ -58,6 +58,7 @@ afterEach(() => {
 
 async function desktopHost(): Promise<Host> {
   const { path: mentalc } = await standInMentalc(fixture.root);
+  await writeFile(join(fixture.shared, "logo.svg"), "<svg/>");
   const store = new WorkspaceStore(join(fixture.root, "data"));
   const { handlers, stop } = desktopHandlers(
     store,
@@ -87,6 +88,8 @@ function asking(host: Host) {
   return { ask, answered };
 }
 
+const CLIENT = { path: "src/shared/client.py", line: 0, column: 6 };
+
 test("both hosts keep the contract", async () => {
   for (const host of [await desktopHost(), recordedHost(recorded)]) {
     const { ask, answered } = asking(host);
@@ -104,12 +107,12 @@ test("both hosts keep the contract", async () => {
     await ask("menu.show", { page: "main", commands: [] });
     const located = await ask("workspace.locate", { repository });
     const [path] = await ask("files.list", { repository });
-    const file = await ask("files.read", { repository, path: String(path) });
-    await ask("files.gone", { files: [{ repository, path: String(path) }] });
-    expect(file.kind).toBe("text");
+    const file = { repository, path: String(path) };
+    expect(await ask("files.read", file)).toMatchObject({ kind: "text" });
+    await ask("files.gone", { files: [file] });
+    await ask("files.image", { repository, path: "logo.svg" });
     await ask("web.open", { address: "https://elsewhere.example/" });
-    const start = { path: "src/shared/client.py", line: 0, column: 6 };
-    const place = { repository, ...start };
+    const place = { repository, ...CLIENT };
     expect(await ask("navigation.declaration", place)).toEqual([
       { place, installedCopy: null, problem: null },
     ]);

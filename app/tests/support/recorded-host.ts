@@ -111,6 +111,10 @@ export const recorded: Answers = {
     ok: true,
     value: { kind: "text", text: "class Client:\n    pass\n", highlight: true },
   }),
+  "files.image": () => ({
+    ok: true,
+    value: { type: "image/gif", bytes: new Uint8Array() },
+  }),
   "web.open": () => ({ ok: true, value: undefined }),
   "navigation.declaration": (place) => ({
     ok: true,

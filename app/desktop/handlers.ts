@@ -21,6 +21,7 @@ import { BuildRecords } from "./builds/record.ts";
 import { isRefused } from "./disk-names.ts";
 import { asFailure, Failure } from "./failure.ts";
 import { follow } from "./files/follow.ts";
+import { readImage } from "./files/image.ts";
 import { readSource } from "./files/read.ts";
 import { LIST_LIMIT_MS, listFiles } from "./files/tree.ts";
 import { goneFiles } from "./gone-files.ts";
@@ -176,7 +177,7 @@ function fileHandlers(
   limitMs: number,
 ): Pick<
   Handlers,
-  "files.gone" | "files.list" | "files.read" | "libraries.list"
+  "files.gone" | "files.image" | "files.list" | "files.read" | "libraries.list"
 > {
   const repositoryWith = (repository: string) =>
     store.withRepository(repository, (each) => each);
@@ -204,6 +205,12 @@ function fileHandlers(
     "files.list": ({ repository }) =>
       answerWithin(limitMs, diskIsSlow, () => list(repository)),
     "files.read": (file) => answerWithin(limitMs, diskIsSlow, () => read(file)),
+    "files.image": ({ repository, path }) =>
+      answerWithin(limitMs, diskIsSlow, async () =>
+        readImage(
+          await readableFile(await repositoryWith(repository), path, caches),
+        ),
+      ),
     "files.gone": ({ files }) =>
       goneFiles(files, repositoryWith, caches, limitMs),
     "libraries.list": ({ repository }) =>

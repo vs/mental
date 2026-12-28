@@ -976,6 +976,7 @@ const ofMain = [
   "build.list",
   "build.start",
   "files.gone",
+  "files.image",
   "files.list",
   "files.read",
   "navigation.declaration",
