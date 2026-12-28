@@ -142,7 +142,10 @@ export class SavedFile<T> {
       if (this.#due === undefined) this.#unsaved ??= due;
       if (this.#isFailing) return;
       this.#isFailing = true;
-      this.#tell({ category: "unavailable", message: this.#unwritten(error) });
+      const message = this.#unwritten(error);
+      // No page is left to show what fails at a quit.
+      console.error(message);
+      this.#tell({ category: "unavailable", message });
       return;
     }
     this.#isFailing = false;

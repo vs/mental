@@ -207,6 +207,9 @@ test("a failing write is told once, for its workspace, and tried again", async (
   await save(at(1));
   await vi.waitFor(async () => expect(await problems()).toHaveLength(1));
   expect((await problems())[0]).toMatch(/view-states.*ENOSPC: injected/);
+  expect(await ask("workspace.list", {})).toMatchObject({
+    value: { problems: [{ category: "validation" }] },
+  });
   expect(send.mock.calls).toEqual([
     ["workspace.changed", { dropped: [], located: [] }],
   ]);

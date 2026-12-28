@@ -90,11 +90,11 @@ interface Settable {
 
 /**
  * Answers every request, and tells the pages what changes: in the workspaces,
- * in a repository from the first time its files are listed or one is read, and in
- * those of the workspace whose links were asked for last. `stop` ends the latter two, the
- * language servers and the builds, and settles once those programs have ended.
- * `showFirst` opens the window the app starts with. The limit on each request is
- * longer than a list's own, which says more.
+ * in a repository from the first time its files are listed or one is read, and
+ * in those of the workspace whose links were asked for last. `stop` ends the
+ * latter two, the language servers and the builds, and settles once those
+ * programs have ended. `showFirst` opens the window the app starts with. The
+ * limit on each request is longer than a list's own, which says more.
  */
 export function desktopHandlers(
   store: WorkspaceStore,
@@ -298,7 +298,10 @@ async function followedLinks(
   return { found, problems: [...unfollowed.flat(), ...problems] };
 }
 
-/** Each page shows the problems it is given with the workspaces. */
+/**
+ * Each page shows the problems it is given with the workspaces. None of a saved
+ * file is "unavailable": the page would offer to try again, which is no help.
+ */
 async function listed(
   store: WorkspaceStore,
   windows: Windows,
@@ -307,7 +310,13 @@ async function listed(
   const { problems, ...workspaces } = await store.list();
   return {
     ...workspaces,
-    problems: [...problems, ...windows.problems(), ...states.problems()],
+    problems: [
+      ...problems,
+      ...[...windows.problems(), ...states.problems()].map(({ message }) => ({
+        category: "validation" as const,
+        message,
+      })),
+    ],
   };
 }
 

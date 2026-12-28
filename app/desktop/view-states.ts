@@ -69,15 +69,10 @@ export class ViewStates {
     });
   }
 
-  /**
-   * Of the open workspace, since no other one shows. Not as "unavailable": the
-   * page would offer to try again, which is no help.
-   */
+  /** Of the open workspace, since no other one shows. */
   problems(): HostError[] {
     return [...this.#held].flatMap(([workspace, { problem }]) =>
-      problem !== null && this.#store.isOpen(workspace)
-        ? [{ category: "validation", message: problem.message }]
-        : [],
+      problem !== null && this.#store.isOpen(workspace) ? [problem] : [],
     );
   }
 
@@ -94,8 +89,6 @@ export class ViewStates {
           "It tries again every few seconds, and until then it saves nothing that you open in this workspace. If the file can't be read for good, delete it: the app then writes it again.",
       },
       (problem) => {
-        // Also in the log, since no page is left to show what fails at a quit.
-        if (problem) console.error(problem.message);
         if (problem !== held.problem) this.#note(held, problem);
       },
     );

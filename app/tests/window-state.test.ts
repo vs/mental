@@ -228,7 +228,7 @@ test("a disk that doesn't answer holds the start for its limit only", async () =
   expect(state).toMatchObject({ mode: "normal", zoomLevel: 0 });
   expect(state.problems()).toEqual([
     {
-      category: "validation",
+      category: "unavailable",
       message: `The app can't tell where the main window was and how far it was zoomed, since ${path} took longer than 0.05 s to read. Move, resize or zoom the main window, and the app writes the file again.`,
     },
   ]);

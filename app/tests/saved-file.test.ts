@@ -24,12 +24,14 @@ let folder: string;
 let path: string;
 let told: (HostError | null)[];
 const tell = vi.fn<(problem: HostError | null) => void>();
+const said = vi.spyOn(console, "error");
 let file: SavedFile<{ format: 1; at: number }>;
 
 beforeEach(async () => {
   folder = await mkdtemp(join(tmpdir(), "mental-saved-"));
   path = join(folder, "state.json");
   told = [];
+  said.mockReset();
   tell.mockReset().mockImplementation((problem) => void told.push(problem));
   file = new SavedFile(
     {
@@ -152,6 +154,7 @@ test("a write that fails is told once, and tried again at the next change", asyn
   save(4);
   await file.flush();
   expect(told).toEqual([problem, null, problem]);
+  expect(said.mock.calls).toEqual([[problem.message], [problem.message]]);
 });
 
 test("a value that couldn't be written is tried again by the next flush", async () => {

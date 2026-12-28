@@ -95,10 +95,8 @@ export class WindowState {
     else if (reply.value !== null) this.#state = reply.value;
   }
 
-  /** Not as "unavailable": the page would offer to try again, which is no help. */
   problems(): HostError[] {
-    if (this.#problem === null) return [];
-    return [{ category: "validation", message: this.#problem.message }];
+    return this.#problem === null ? [] : [this.#problem];
   }
 
   zoom(change: ZoomChange): void {
@@ -153,9 +151,7 @@ export class WindowState {
     this.#file.save(state);
   }
 
-  /** Also in the log, since no page is left to show what fails at a quit. */
   #noteSave(problem: HostError | null): void {
-    if (problem) console.error(problem.message);
     if (problem === this.#problem) return;
     this.#problem = problem;
     this.#tell();
