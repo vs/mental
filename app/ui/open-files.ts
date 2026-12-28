@@ -292,17 +292,20 @@ function useFolders<T>(
   };
 }
 
+type FoldersOf = ReadonlyMap<string, ReadonlySet<string>>;
+
+const openIn = (folders: FoldersOf, repository: string) =>
+  folders.get(repository) ?? nothingOpen;
+
 /** `filesOf` tells what a repository has now, and nothing until it is known. */
 function useOpenFolders(filesOf: (repository: string) => string[]) {
-  const [foldersOf, setFoldersOf] = useState<
-    ReadonlyMap<string, ReadonlySet<string>>
-  >(new Map());
+  const [foldersOf, setFoldersOf] = useState<FoldersOf>(new Map());
   /** Those restored, whose folders can be gone by now. */
   const unchecked = useRef(new Set<string>());
 
   /** The tree itself is its folder `""`. */
   function openFolders(repository: string): ReadonlySet<string> {
-    return foldersOf.get(repository) ?? nothingOpen;
+    return openIn(foldersOf, repository);
   }
 
   function isOpen(repository: string): boolean {
@@ -311,7 +314,7 @@ function useOpenFolders(filesOf: (repository: string) => string[]) {
 
   function toggleFolder(repository: string, folder: FolderRow): void {
     setFoldersOf((held) => {
-      const open = held.get(repository) ?? nothingOpen;
+      const open = openIn(held, repository);
       return new Map(held).set(repository, toggled(open, folder));
     });
   }
@@ -322,7 +325,7 @@ function useOpenFolders(filesOf: (repository: string) => string[]) {
       if (paths.length === 0) continue;
       unchecked.current.delete(repository);
       setFoldersOf((held) => {
-        const open = held.get(repository) ?? nothingOpen;
+        const open = openIn(held, repository);
         return new Map(held).set(repository, foldersThere(open, paths));
       });
     }
