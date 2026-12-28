@@ -76,6 +76,32 @@ test("breaks long words within the column, and a copy has them whole", async () 
   expect(shown().scrollWidth).toBe(shown().clientWidth);
 });
 
+const selectAll = () =>
+  userEvent.keyboard(
+    navigator.platform.startsWith("Mac")
+      ? "{Meta>}a{/Meta}"
+      : "{Control>}a{/Control}",
+  );
+
+test("selects all of the page and nothing else", async () => {
+  await openPage("# One\n\ntwo[^1]\n\n[^1]: three");
+  const selected = () => getSelection()?.toString().split(/\s+/).join(" ");
+  await shownPage.click();
+  await selectAll();
+  expect(selected()).toBe("One two1 three");
+  getSelection()?.empty();
+  part("sup button").focus();
+  await selectAll();
+  expect(selected()).toBe("One two1 three");
+});
+
+test("leaves the rest of the window to select elsewhere", async () => {
+  await openPage("# One");
+  (document.activeElement as HTMLElement).blur();
+  await selectAll();
+  expect(getSelection()?.toString()).toContain("README.md");
+});
+
 test("draws an empty file as an empty page", async () => {
   await openPage("");
   expect(shown().textContent).toBe("");

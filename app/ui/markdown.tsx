@@ -12,6 +12,7 @@ import {
   memo,
   type ReactNode,
   type RefObject,
+  useEffect,
   useEffectEvent,
   useImperativeHandle,
   useLayoutEffect,
@@ -55,6 +56,7 @@ export function MarkdownView(props: {
     if (isRead) view.scrollTop = spot.pageTop ?? 0;
   });
   useLayoutEffect(() => goTo(arrived, isRead), [arrived, isRead]);
+  useEffect(() => selectOnly(scroller.current as HTMLElement), []);
 
   return (
     <div
@@ -73,6 +75,21 @@ export function MarkdownView(props: {
       )}
     </div>
   );
+}
+
+/**
+ * Has "Select all" select this view alone while it has the focus, whether a key
+ * or the menu asks for it. Returns what ends that.
+ */
+function selectOnly(view: HTMLElement): () => void {
+  function select(event: Event): void {
+    const isAll = event.target === document.body;
+    if (!isAll || !view.contains(document.activeElement)) return;
+    event.preventDefault();
+    getSelection()?.selectAllChildren(view);
+  }
+  document.addEventListener("selectstart", select);
+  return () => document.removeEventListener("selectstart", select);
 }
 
 const Page = memo(({ page }: { page: MarkdownPage }) => {

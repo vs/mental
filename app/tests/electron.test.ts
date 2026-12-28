@@ -260,7 +260,7 @@ test("the built app runs its own ty for an open file, and ends it", async () => 
 });
 
 test("shows a Markdown file as a page, and one too deep for it as source", async () => {
-  const { page } = await launchWithShared({
+  const { app, page } = await launchWithShared({
     "GUIDE.md": "# The guide\n\n- [x] built\n\n<b>raw</b>\n",
     "deep.md": `${">".repeat(10_000)} deep`,
   });
@@ -268,6 +268,14 @@ test("shows a Markdown file as a page, and one too deep for it as source", async
   await page.getByRole("heading", { name: "The guide", level: 1 }).waitFor();
   await page.getByRole("img", { name: "Done" }).waitFor();
   await page.getByText("<b>raw</b>").waitFor();
+  await page.getByRole("document", { name: "Page of GUIDE.md" }).click();
+  // As the menu does.
+  await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0]?.webContents.selectAll(),
+  );
+  await expect
+    .poll(() => page.evaluate(() => String(getSelection())))
+    .toBe("The guide\nbuilt\n\n<b>raw</b>");
   await page.getByRole("treeitem", { name: "deep.md" }).click();
   await page.getByText("too involved to show as a page").waitFor();
   await page.getByRole("textbox").waitFor();
