@@ -191,10 +191,11 @@ async function pictureOf({ type, bytes }: RepositoryImage): Promise<Picture> {
   const image = new Image();
   const picture = await loaded(image, new Blob([bytes], { type }));
   if (picture.state !== "shown") return picture;
-  const isStill =
-    !matchMedia("(prefers-reduced-motion: reduce)").matches ||
-    !(await canMove({ type, bytes }));
-  if (isStill) return picture;
+  const { matches: isStillAsked } = matchMedia(
+    "(prefers-reduced-motion: reduce)",
+  );
+  if (!isStillAsked) return picture;
+  if (!(await canMove({ type, bytes }))) return picture;
   const still = await firstLookOf(image);
   giveBack(picture);
   return still ? { ...picture, url: URL.createObjectURL(still) } : MOVING;
