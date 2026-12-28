@@ -193,6 +193,26 @@ test.each<[string, string, string | undefined, unknown[]]>([
   ["between lines", "---\na: b\n---\nc", "a: b\n", [paragraph("c")]],
   ["alone", "---\na: b\n---", "a: b\n", []],
   ["with a comment first", "---\n# a\nb: c\n---\n", "# a\nb: c\n", []],
+  ["with a quoted key", '---\n"a b": c\n---\n', '"a b": c\n', []],
+  ["with a key alone in its line", "---\na:\n- b\n---\n", "a:\n- b\n", []],
+  [
+    "with old line ends",
+    "---\ra: b\r---\rc\r\rd",
+    "a: b\n",
+    [paragraph("c"), paragraph("d")],
+  ],
+  [
+    "not from a page that starts with a rule and a title",
+    "---\n# a\n\nb\n\n***\n---\n",
+    undefined,
+    [
+      { kind: "rule" },
+      { kind: "heading", level: 1, parts: ["a"] },
+      paragraph("b"),
+      { kind: "rule" },
+      { kind: "rule" },
+    ],
+  ],
   [
     "with Windows line ends",
     "---\r\na: b\r\n---\r\nc",

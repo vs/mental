@@ -102,9 +102,9 @@ export function pageOf(source: string): MarkdownPage {
   return { frontMatter, blocks, notes };
 }
 
-/** A first line that names nothing, as after a rule, starts none. */
+/** Starts with a key and its colon, after comments at most. */
 const FRONT_MATTER =
-  /^---[ \t]*\n(?=#|["'\p{L}_][^\n:]*:\s)(.*?\n)---[ \t]*(?:\n|$)/su;
+  /^---[ \t]*\n(?=(?:#[^\n]*\n)*["'\p{L}_][^\n:]*:\s)(.*?\n)---[ \t]*(?:\n|$)/su;
 
 type Root = ReturnType<typeof fromMarkdown>;
 type Node = Root["children"][number];
