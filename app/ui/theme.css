@@ -677,6 +677,26 @@ main > .unlisted {
   min-height: 0;
 }
 
+.syntax-keyword {
+  color: var(--accent-text);
+}
+
+.syntax-string {
+  color: var(--warning);
+}
+
+.syntax-value {
+  color: var(--danger);
+}
+
+.syntax-meta {
+  color: var(--info);
+}
+
+.syntax-comment {
+  color: var(--muted-text);
+}
+
 .notice {
   position: absolute;
   top: 48px;

@@ -17,15 +17,12 @@ import type { Language } from "../host/contract.ts";
 const colors = HighlightStyle.define([
   {
     tag: [tags.keyword, tags.operatorKeyword, tags.modifier, tags.self],
-    color: "var(--accent-text)",
+    class: "syntax-keyword",
   },
-  {
-    tag: [tags.string, tags.character],
-    color: "var(--warning)",
-  },
-  { tag: [tags.number, tags.bool, tags.null], color: "var(--danger)" },
-  { tag: tags.meta, color: "var(--info)" },
-  { tag: tags.comment, color: "var(--muted-text)" },
+  { tag: [tags.string, tags.character], class: "syntax-string" },
+  { tag: [tags.number, tags.bool, tags.null], class: "syntax-value" },
+  { tag: tags.meta, class: "syntax-meta" },
+  { tag: tags.comment, class: "syntax-comment" },
 ]);
 
 /** The words that name nothing. `self` is a keyword, but also a name. */
