@@ -275,7 +275,8 @@ function blockOf(file: File, node: Node, depth: number): Block {
     case "code": {
       const language = (node.lang ?? "").toLowerCase();
       const text = countBlock(file, node.value);
-      return { kind: "code", lines: linesWithin(lines, text), language, text };
+      const within = linesWithin(file, node, text);
+      return { kind: "code", lines: within, language, text };
     }
     case "table":
       return tableOf(file, lines, node);
@@ -301,11 +302,12 @@ function linesOf({ above }: File, node: Node): Lines {
   return { first: above + start.line - 1, end: above + end.line };
 }
 
-/** The lines of a code's text, which can have a mark above it and one below. */
-function linesWithin({ first, end }: Lines, text: string): Lines {
-  const count = lineCountOf(text);
-  const start = count < end - first ? first + 1 : first;
-  return { first: start, end: start + count };
+/** The lines of a code's text, which starts below its fence if it has one. */
+function linesWithin(file: File, node: Node, text: string): Lines {
+  const { first, end } = linesOf(file, node);
+  const isFenced = /^[`~]/.test(sourceOf(file, node));
+  const start = isFenced ? Math.min(first + 1, end - 1) : first;
+  return { first: start, end: start + lineCountOf(text) };
 }
 
 function sourceOf({ text }: File, node: Node): string {

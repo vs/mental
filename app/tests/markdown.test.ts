@@ -502,6 +502,36 @@ test.each<[string, string, [string, number, number][]]>([
     ],
   ],
   [
+    "indented code with a line of spaces below it",
+    "    a\n    \n\n- b\n\n      c\n      d\n      \n\n>     e\n>     \n",
+    [
+      ["code", 0, 1],
+      ["paragraph", 3, 4],
+      ["code", 5, 7],
+      ["code", 9, 10],
+    ],
+  ],
+  [
+    "indented code that looks like a fence",
+    "    ```\n    \n\n>     ```\n>     \n\n-     ~~~\n      \n",
+    [
+      ["code", 0, 1],
+      ["code", 3, 4],
+      ["code", 6, 7],
+    ],
+  ],
+  [
+    "fenced code without a last fence, or with nothing before it",
+    "- ```\n  a\n\n> ~~~\n\n~~~\n\n~~~\n\n  ```\n  b\n",
+    [
+      ["code", 1, 3],
+      ["code", 3, 4],
+      ["code", 6, 7],
+      ["code", 10, 11],
+    ],
+  ],
+  ["code of a mark alone", "```", [["code", 0, 1]]],
+  [
     "a table",
     "a\n\n|b|\n|-|\n|c|\n|d|",
     [
