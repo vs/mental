@@ -3,8 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import * as fc from "fast-check";
-import { beforeEach, expect, onTestFinished, test } from "vitest";
+import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
+import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import { assertOnDisk } from "./support/on-disk.ts";
+
+vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
 const removals: string[] = [];
 

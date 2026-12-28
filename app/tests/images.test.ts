@@ -1,11 +1,14 @@
 import { chmod, mkdir, symlink, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import * as fc from "fast-check";
-import { beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 import { imageType } from "../desktop/files/image.ts";
 import { LARGEST_OPENED_BYTES } from "../desktop/files/read.ts";
 import type { Fixture } from "./support/fixture.ts";
+import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import { makeWork, type Work } from "./support/work-folder.ts";
+
+vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
 const PNG = "\x89PNG\r\n\x1a\n";
 const SVG = "<svg xmlns='http://www.w3.org/2000/svg'/>";

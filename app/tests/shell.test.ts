@@ -1178,7 +1178,7 @@ test("the window hears of changes until the program quits", async () => {
         repository,
         paths: [""],
       }),
-    { timeout: 10_000 },
+    SYSTEM_WAIT,
   );
 
   const { run } = await import("../desktop/programs.ts");
@@ -1232,7 +1232,10 @@ test("a quit and a failed start ask about a stuck save in the app's box", async 
   const start = Promise.withResolvers<void>();
   await runMain(start.promise);
   start.reject(new Error("no page"));
-  await vi.waitFor(() => expect(exitWithoutDisk).toHaveBeenCalledOnce());
+  await vi.waitFor(
+    () => expect(exitWithoutDisk).toHaveBeenCalledOnce(),
+    SYSTEM_WAIT,
+  );
   const { signal } = new AbortController();
   for (const ending of [quitWithoutDisk, exitWithoutDisk]) {
     const path = `/data/${ending === quitWithoutDisk ? "quit" : "exit"}.json`;

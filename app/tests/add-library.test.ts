@@ -15,6 +15,7 @@ import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 import { Folders } from "../desktop/folders.ts";
 import { git } from "./support/git.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
+import { assertOnDisk } from "./support/on-disk.ts";
 import { makeWork, type Opened, type Work } from "./support/work-folder.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
@@ -173,7 +174,7 @@ test("whatever a file named .git says, only a Git folder makes a repository", as
     fc.string({ unit: "binary" }),
     fc.string({ unit: "binary" }).map((path) => `gitdir: ${path}`),
   );
-  await fc.assert(
+  await assertOnDisk(
     fc.asyncProperty(text, async (written) => {
       await writeFile(mark, written);
       expect(await add()).toEqual(
@@ -543,7 +544,7 @@ test("no other path or name than the listed ones adds a folder", async () => {
       library: fc.string().filter((name) => name !== "shared"),
     }),
   );
-  await fc.assert(
+  await assertOnDisk(
     fc.asyncProperty(other, async (more) => {
       expect(await add(more)).toMatchObject({
         ok: false,

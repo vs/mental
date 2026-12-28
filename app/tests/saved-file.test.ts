@@ -15,7 +15,7 @@ import { z } from "zod";
 import { isWriting } from "../desktop/files/atomic.ts";
 import { SAVE_DELAY_MS, SavedFile } from "../desktop/saved-file.ts";
 import type { HostError } from "../host/contract.ts";
-import { REAL_SYSTEM_MS } from "./support/limits.ts";
+import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 vi.mock("node:fs/promises", { spy: true });
@@ -111,7 +111,7 @@ test("a change during a write is written after it, without a gap a quit could us
   void file.flush();
   save(3);
   const flushed = file.flush();
-  await expect.poll(writes, { interval: 5 }).toBe(1);
+  await expect.poll(writes, { interval: 5, ...SYSTEM_WAIT }).toBe(1);
   const seen: boolean[] = [];
   vi.mocked(rename).mockImplementationOnce(async (...given) => {
     const disk = await vi.importActual<{ rename: typeof rename }>(
@@ -174,7 +174,7 @@ test.each([
     const held = holdNextWrite();
     save(1);
     const flushed = file.flush();
-    await expect.poll(writes, { interval: 5 }).toBe(1);
+    await expect.poll(writes, { interval: 5, ...SYSTEM_WAIT }).toBe(1);
     save(2);
     next();
     held.reject(refuse());

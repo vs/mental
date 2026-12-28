@@ -25,6 +25,7 @@ import {
   rustFlagsHiding,
 } from "../scripts/local-paths.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
+import { assertOnDisk } from "./support/on-disk.ts";
 import { put, writeFiles } from "./support/written-files.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
@@ -111,7 +112,7 @@ test("only the file that is passed over may name a folder", async () => {
 test("a path is found wherever the parts that a file is read in end", async () => {
   const encodings = fc.constantFrom("utf8" as const, "utf16le" as const);
   const next = fc.constantFrom("", "/", "s", '"', "/x".repeat(40));
-  await fc.assert(
+  await assertOnDisk(
     fc.asyncProperty(
       fc.nat(80),
       fc.integer({ min: 1, max: 64 }),

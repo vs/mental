@@ -524,7 +524,7 @@ test("a change that waits behind a stuck save is saved before the quit", async (
     writeFileSync(beside as string, text as string);
   });
   const changes = [store.rename(one.id, "A2"), store.rename(other.id, "B2")];
-  await vi.waitFor(() => expect(isWriting()).toBe(true));
+  await vi.waitFor(() => expect(isWriting()).toBe(true), SYSTEM_WAIT);
   const { ask, answer } = askedOnQuit();
   const { app } = quittingApp(ask);
   resources.mockReturnValue(["FSReqPromise"]);

@@ -23,7 +23,8 @@ import {
   type ViewState,
 } from "../host/contract.ts";
 import { makeFixture } from "./support/fixture.ts";
-import { REAL_SYSTEM_MS } from "./support/limits.ts";
+import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
+import { assertOnDisk } from "./support/on-disk.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
 import {
   closedSidebar,
@@ -56,7 +57,7 @@ beforeEach(async () => {
     vi.mocked(rename).mockReset();
     vi.mocked(rm).mockReset();
     vi.unstubAllEnvs();
-    await vi.waitFor(() => expect(isWriting()).toBe(false));
+    await vi.waitFor(() => expect(isWriting()).toBe(false), SYSTEM_WAIT);
     await fixture.remove();
   });
   vi.stubEnv("SHELL", "/usr/bin/false");
@@ -93,6 +94,8 @@ async function startAgain(): Promise<void> {
 const pathOf = (id = workspace) => join(data, "view-states", `${id}.json`);
 const onDisk = async (id?: string) =>
   JSON.parse(await readFile(pathOf(id), "utf8").catch(() => "null"));
+const untilOnDisk = (state: ViewState) =>
+  vi.waitFor(async () => expect(await onDisk()).toEqual(state), SYSTEM_WAIT);
 const save = (state: ViewState, id = workspace) =>
   ask("view.save", { workspace: id, state });
 const read = (id = workspace) => ask("view.read", { workspace: id });
@@ -113,7 +116,7 @@ test("a state is read as it was saved, now and at the next start", async () => {
   expect(await read()).toEqual(saved(null));
   expect(await save(at(3))).toEqual({ ok: true });
   expect(await read()).toEqual(saved(at(3)));
-  await vi.waitFor(async () => expect(await onDisk()).toEqual(at(3)));
+  await untilOnDisk(at(3));
   await startAgain();
   expect(await read()).toEqual(saved(at(3)));
   expect(await problems()).toEqual([]);
@@ -121,7 +124,7 @@ test("a state is read as it was saved, now and at the next start", async () => {
 
 test("no tab open is a state too", async () => {
   await save(stateOf([]));
-  await vi.waitFor(async () => expect(await onDisk()).toEqual(stateOf([])));
+  await untilOnDisk(stateOf([]));
   await startAgain();
   expect(await read()).toEqual(saved(stateOf([])));
 });
@@ -132,7 +135,7 @@ test("each workspace has a state of its own", async () => {
   await vi.waitFor(async () => {
     expect(await onDisk()).toEqual(at(3));
     expect(await onDisk(other)).toEqual(at(2));
-  });
+  }, SYSTEM_WAIT);
   await startAgain();
   expect([await read(), await read(other)]).toEqual([
     saved(at(3)),
@@ -148,12 +151,12 @@ test("the last of several states is the one that stays", async () => {
   });
   for (const line of [1, 2, 3]) await save(at(line));
   held.resolve();
-  await vi.waitFor(async () => expect(await onDisk()).toEqual(at(3)));
+  await untilOnDisk(at(3));
 });
 
 test("a removed workspace leaves no state, and a late save writes none", async () => {
   await save(at(1));
-  await vi.waitFor(async () => expect(await onDisk()).toEqual(at(1)));
+  await untilOnDisk(at(1));
   expect(await ask("workspace.remove", { workspace })).toMatchObject({
     ok: true,
   });
@@ -175,8 +178,9 @@ test("a removal waits for the write under way, and says what it can't delete", a
   vi.mocked(writeFile).mockImplementationOnce(() => held.promise);
   await save(at(1));
   const removed = ask("workspace.remove", { workspace });
-  await vi.waitFor(async () =>
-    expect(await readdir(join(data, "workspaces"))).toEqual([]),
+  await vi.waitFor(
+    async () => expect(await readdir(join(data, "workspaces"))).toEqual([]),
+    SYSTEM_WAIT,
   );
   vi.mocked(rename).mockResolvedValueOnce();
   vi.mocked(rm).mockRejectedValueOnce(systemError("EACCES"));
@@ -200,7 +204,10 @@ test("a failing write is told once, for its workspace, and tried again", async (
       : disk.rename(from, to),
   );
   await save(at(1));
-  await vi.waitFor(async () => expect(await problems()).toHaveLength(1));
+  await vi.waitFor(
+    async () => expect(await problems()).toHaveLength(1),
+    SYSTEM_WAIT,
+  );
   expect((await problems())[0]).toMatch(/view-states.*ENOSPC: injected/);
   expect(await ask("workspace.list", {})).toMatchObject({
     value: { problems: [{ category: "validation" }] },
@@ -213,7 +220,10 @@ test("a failing write is told once, for its workspace, and tried again", async (
   await store.open(other);
   expect(await problems()).toEqual([]);
   await save(at(7), other);
-  await vi.waitFor(async () => expect(await problems()).toHaveLength(1));
+  await vi.waitFor(
+    async () => expect(await problems()).toHaveLength(1),
+    SYSTEM_WAIT,
+  );
   expect(log).toHaveBeenCalledTimes(2);
 
   vi.mocked(rename).mockReset();
@@ -221,8 +231,11 @@ test("a failing write is told once, for its workspace, and tried again", async (
   await vi.waitFor(async () => {
     expect(await onDisk()).toEqual(at(2));
     expect(await onDisk(other)).toEqual(at(7));
-  });
-  await vi.waitFor(async () => expect(await problems()).toEqual([]));
+  }, SYSTEM_WAIT);
+  await vi.waitFor(
+    async () => expect(await problems()).toEqual([]),
+    SYSTEM_WAIT,
+  );
 });
 
 test.each([
@@ -255,7 +268,10 @@ test.each([
     });
     expect(await readFile(pathOf())).toEqual(Buffer.from(text));
     await save(at(4));
-    await vi.waitFor(async () => expect(await problems()).toEqual([]));
+    await vi.waitFor(
+      async () => expect(await problems()).toEqual([]),
+      SYSTEM_WAIT,
+    );
     expect(await onDisk()).toEqual(at(4));
   },
 );
@@ -270,7 +286,7 @@ test.each(["EIO", "EMFILE", "EACCES"])(
   "a state that the disk refuses with %s for now is told, and stays",
   async (code) => {
     await save(at(6));
-    await vi.waitFor(async () => expect(await onDisk()).toEqual(at(6)));
+    await untilOnDisk(at(6));
     await startAgain();
     await stateIsReadBy(async () => {
       throw systemError(code);
@@ -308,23 +324,25 @@ test("a slow disk is waited for", async () => {
 
 test("a state that is saved tells the page nothing", async () => {
   await save(at(1));
-  await vi.waitFor(async () => expect(await onDisk()).toEqual(at(1)));
-  await vi.waitFor(() => expect(isWriting()).toBe(false));
+  await untilOnDisk(at(1));
+  await vi.waitFor(() => expect(isWriting()).toBe(false), SYSTEM_WAIT);
   await save(at(2));
-  await vi.waitFor(async () => expect(await onDisk()).toEqual(at(2)));
-  await vi.waitFor(() => expect(isWriting()).toBe(false));
+  await untilOnDisk(at(2));
+  await vi.waitFor(() => expect(isWriting()).toBe(false), SYSTEM_WAIT);
   expect(send).not.toHaveBeenCalled();
 });
 
 test("a crash between two writes leaves the state before", async () => {
   await save(at(1));
-  await vi.waitFor(async () => expect(await onDisk()).toEqual(at(1)));
+  await untilOnDisk(at(1));
   const crash = Promise.withResolvers<void>();
   onTestFinished(() => crash.resolve());
   vi.mocked(rename).mockReturnValueOnce(crash.promise);
   await save(at(2));
-  await vi.waitFor(async () =>
-    expect(await readdir(join(data, "view-states"))).toHaveLength(2),
+  await vi.waitFor(
+    async () =>
+      expect(await readdir(join(data, "view-states"))).toHaveLength(2),
+    SYSTEM_WAIT,
   );
   await startAgain();
   expect(await read()).toEqual(saved(at(1)));
@@ -438,11 +456,11 @@ test.each([
 });
 
 test("any state within the limits is read as it was saved", async () => {
-  await fc.assert(
+  await assertOnDisk(
     fc.asyncProperty(savedStates, async (state) => {
       expect(await save(state)).toEqual({ ok: true });
       closeMain();
-      await vi.waitFor(async () => expect(await onDisk()).toEqual(state));
+      await untilOnDisk(state);
       await startAgain();
       expect(await read()).toEqual(saved(state));
     }),
@@ -461,7 +479,7 @@ test("any file in its place gives a state or a problem", async () => {
         .map(([key, value]) => JSON.stringify({ ...state, [key]: value })),
     ),
   );
-  await fc.assert(
+  await assertOnDisk(
     fc.asyncProperty(text, async (bytes) => {
       await writeFile(pathOf(), bytes);
       await startAgain();

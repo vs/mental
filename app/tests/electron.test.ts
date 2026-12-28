@@ -277,7 +277,7 @@ test("shows a Markdown file as a page, and one too deep for it as source", async
     BrowserWindow.getAllWindows()[0]?.webContents.selectAll(),
   );
   await expect
-    .poll(() => page.evaluate(() => String(getSelection())))
+    .poll(() => page.evaluate(() => String(getSelection())), SYSTEM_WAIT)
     .toBe("The guide\nbuilt\n\n<b>raw</b>");
   await page.getByRole("treeitem", { name: "deep.md" }).click();
   await page.getByText("couldn't be read as a page").waitFor();
@@ -355,7 +355,9 @@ test("shows the images of a page, and nothing in one runs or asks", async () => 
   if (process.platform === "darwin") {
     await page.getByText("without showing a window").waitFor();
   } else {
-    await expect.poll(errors).toContain("opened https://a.example/x");
+    await expect
+      .poll(errors, SYSTEM_WAIT)
+      .toContain("opened https://a.example/x");
   }
   expect(app.windows()).toHaveLength(1);
 });

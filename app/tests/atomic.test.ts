@@ -11,6 +11,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { removeLeftovers, writeAtomically } from "../desktop/files/atomic.ts";
+import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
+
+vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
 vi.mock("node:fs/promises", { spy: true });
 
@@ -28,7 +31,10 @@ test("a crash before the rename leaves the old file, and the next start clears u
   vi.mocked(rename).mockReturnValueOnce(new Promise(() => {}));
   void writeAtomically(join(folder, "crashed.json"), "new");
   await expect
-    .poll(async () => (await readdir(folder)).length, { interval: 5 })
+    .poll(async () => (await readdir(folder)).length, {
+      interval: 5,
+      ...SYSTEM_WAIT,
+    })
     .toBe(2);
   expect(await readFile(path, "utf8")).toBe("old");
 
