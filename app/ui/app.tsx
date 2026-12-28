@@ -27,6 +27,7 @@ import { Sidebar } from "./sidebar.tsx";
 import type { SidePanelProps } from "./side-panel.tsx";
 import { type SidebarState, useSidebar } from "./sidebar-state.ts";
 import { SidebarToggle } from "./sidebar-toggle.tsx";
+import { useSourceFocus } from "./source-focus.ts";
 import { SourcePage, SourceTabs } from "./source-tabs.tsx";
 import type { Spot } from "./state/history.ts";
 import { toldApart } from "./state/tabs.ts";
@@ -82,7 +83,8 @@ function useApp(host: Host) {
   const { found, open, ask, list } = known;
   const workspace = found.find(({ id }) => id === open);
   const sidebar = useSidebar(workspace?.id ?? "");
-  const files = useOpenFiles(host, workspace, list, { sidebar });
+  const page = usePageParts();
+  const files = useOpenFiles(host, workspace, list, { sidebar, ...page });
   const { selected } = files;
   const links = useLinks(host, workspace);
   const servers = useServers(host, workspace, files.tabs.tabs);
@@ -91,7 +93,6 @@ function useApp(host: Host) {
   const usages = inPlaceOf(builds, useUsages(host, workspace));
   const jumps = useJumps(host, files, workspace, usages.find);
   const [reader, setReader] = useState<Reader | null>(null);
-  const page = usePageParts();
   const trust = ({ id, path }: Repository) =>
     ask("workspace.trust", { repository: id, path });
 
@@ -148,10 +149,9 @@ type PageParts = ReturnType<typeof usePageParts>;
 
 /** What takes the focus in the page: the open file's text, or all of it. */
 function usePageParts() {
-  return {
-    source: useRef<HTMLElement>(null),
-    main: useRef<HTMLElement>(null),
-  };
+  const source = useRef<HTMLElement>(null);
+  const main = useRef<HTMLElement>(null);
+  return { source, main, sourceFocus: useSourceFocus(source) };
 }
 
 /** Whatever names a repository here then says which one it is. */

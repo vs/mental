@@ -45,7 +45,8 @@ export function useViewState(
 
   const show = useEffectEvent((id: string, state: ViewState) => {
     holdsAlready(id, state);
-    act.restore(id, restored(state));
+    const sourceHasFocus = state.sourceHasFocus && !lateIn.has(id);
+    act.restore(id, restored({ ...state, sourceHasFocus }));
     setRestoredIn((held) => new Set(held).add(id));
   });
   const leaveOut = useEffectEvent((files: OpenFile[]) => {

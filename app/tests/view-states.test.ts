@@ -387,11 +387,13 @@ test.each(["files", "libraries"])(
   },
 );
 
-test("a file from before the sidebar was kept still opens", async () => {
-  const { sidebar: _, ...older } = at(1);
+test("a file from before the sidebar and the focus were kept still opens", async () => {
+  const { sidebar: _, sourceHasFocus: __, ...older } = at(1);
   await mkdir(join(data, "view-states"));
   await writeFile(pathOf(), JSON.stringify(older));
-  expect(await read()).toEqual(saved({ ...at(1), sidebar: closedSidebar }));
+  expect(await read()).toEqual(
+    saved({ ...at(1), sidebar: closedSidebar, sourceHasFocus: false }),
+  );
 });
 
 const sidebarWith = (wrong: object) => ({

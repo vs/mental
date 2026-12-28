@@ -1187,6 +1187,68 @@ test("a sidebar that was hidden and shown again stays shown when its state comes
   await expect.element(navigation).toBeVisible();
 });
 
+const focusLeft = (tabs = [tabAt("a.py", 100)]): ViewState => ({
+  ...stateOf(tabs),
+  sourceHasFocus: true,
+});
+
+test("the source has the focus again, and its keys work at once", async () => {
+  const { saved } = restart({ states: { [services.id]: focusLeft() } });
+  await expect.element(page.getByRole("textbox")).toHaveFocus();
+  await expect.poll(firstVisibleLine).toBe("line_100 = 100");
+  await userEvent.keyboard("{ArrowDown}");
+  await expect.poll(() => saved.at(-1)?.state.tabs[0]?.line).toBe(100);
+  expect(saved.at(-1)?.state.sourceHasFocus).toBe(true);
+});
+
+test("without the focus in the source, a start gives it to nothing", async () => {
+  restart({ states: { [services.id]: stateOf([tabAt("a.py", 100)]) } });
+  await expect.poll(firstVisibleLine).toBe("line_100 = 100");
+  await seconds(0.3);
+  expect(document.activeElement).toBe(document.body);
+});
+
+test("whether the source has the focus is saved", async () => {
+  const { saved } = restart({
+    states: { [services.id]: stateOf([tabAt("a.py", 1)]) },
+  });
+  await lineOf(3).click({ scroll: "none", position: { x: 2, y: 10 } });
+  await expect.poll(() => saved.at(-1)?.state.sourceHasFocus).toBe(true);
+  await sidebarButton.click();
+  await expect.poll(() => saved.at(-1)?.state.sourceHasFocus).toBe(false);
+});
+
+test("the source takes no focus from what the user went to since", async () => {
+  const read = Promise.withResolvers<Reply<never>>();
+  restart({
+    states: { [services.id]: focusLeft() },
+    answers: { "files.read": () => read.promise },
+  });
+  await expect.element(tab("a.py")).toBeVisible();
+  await button("shared").click();
+  await expect.element(button("shared")).toHaveFocus();
+  (button("shared").element() as HTMLElement).blur();
+  read.resolve(textOf(disk, "a.py"));
+  await expect.poll(firstVisibleLine).toBe("line_100 = 100");
+  await seconds(0.3);
+  expect(document.activeElement).toBe(document.body);
+});
+
+test("a state that comes late gives the source no focus", async () => {
+  await restartLate(focusLeft(), async () => {});
+  await expect.poll(firstVisibleLine).toBe("line_100 = 100");
+  await seconds(0.3);
+  await expect.element(page.getByRole("textbox")).not.toHaveFocus();
+});
+
+test("the source takes no focus on a switch to another workspace", async () => {
+  const inTools = focusLeft([{ ...tabAt("a.py", 100), repository: core.id }]);
+  restart({ states: { [tools.id]: inTools } });
+  await switchTo("Services", "Tools");
+  await expect.poll(firstVisibleLine).toBe("line_100 = 100");
+  await expect.element(button("Workspace: Tools")).toHaveFocus();
+});
+
 test("what is said closes by itself and gives the focus to the page", async () => {
   await restartLate(stateOf([tabAt("a.py", 100)]), async () => {
     await expect.element(button("Close"), { timeout: 4_000 }).toBeVisible();

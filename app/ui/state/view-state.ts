@@ -25,6 +25,7 @@ export interface View {
     scrollTop: () => number;
     repositories: OpenTrees[];
   };
+  sourceHasFocus: boolean;
 }
 
 /** The open folders of a repository. A tree itself is its folder `""`. */
@@ -36,7 +37,7 @@ interface OpenTrees {
 
 export interface Restored
   extends Pick<View, "tabs" | "history">,
-    Pick<ViewState, "sidebar"> {
+    Pick<ViewState, "sidebar" | "sourceHasFocus"> {
   /** Where each tab was left. */
   spots: Spot[];
 }
@@ -47,11 +48,12 @@ export const nothingOpen: ViewState = {
   active: null,
   history: { places: [], at: -1 },
   sidebar: { shown: true, scrollTop: 0, repositories: {} },
+  sourceHasFocus: false,
 };
 
 /** Of more tabs than a state holds, the oldest are left out, never the open one. */
 export function viewStateOf(view: View): ViewState {
-  const { tabs, history, spotOf, sidebar } = view;
+  const { tabs, history, spotOf, sidebar, sourceHasFocus } = view;
   const { selected } = tabs;
   const excess = tabs.tabs.length - MOST_SAVED_TABS;
   const oldest = tabs.tabs
@@ -79,6 +81,7 @@ export function viewStateOf(view: View): ViewState {
           ]),
       ),
     },
+    sourceHasFocus,
   };
 }
 
@@ -129,6 +132,7 @@ export function restored(state: ViewState): Restored {
     history: { spots: places.map(spotFrom), at },
     spots: state.tabs.map(({ lasting: _, ...place }) => spotFrom(place)),
     sidebar: state.sidebar,
+    sourceHasFocus: state.sourceHasFocus,
   };
 }
 

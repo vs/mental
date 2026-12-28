@@ -14,6 +14,7 @@ import type {
 } from "../host/contract.ts";
 import { useAnswers } from "./answers.ts";
 import type { SidebarState } from "./sidebar-state.ts";
+import type { SourceFocus } from "./source-focus.ts";
 import type { Spot } from "./state/history.ts";
 import {
   changesLanguages,
@@ -47,6 +48,7 @@ const nothingOpen: ReadonlySet<string> = new Set();
 /** What is left and found again with the tabs. */
 interface LeftPlace {
   sidebar: SidebarState;
+  sourceFocus: SourceFocus;
 }
 
 export type OpenFiles = ReturnType<typeof useOpenFiles>;
@@ -339,7 +341,7 @@ function useSavedTabs(
   host: Host,
   shown: Workspace | undefined,
   { listings, libraries }: Lists,
-  { sidebar }: LeftPlace,
+  { sidebar, sourceFocus }: LeftPlace,
 ) {
   const { restore, history, ...tabs } = useTabs(host, shown);
   const { keepFiles, spotOf } = tabs;
@@ -357,6 +359,7 @@ function useSavedTabs(
       libraries.restore(repository, saved.libraries);
     }
     sidebar.restore(id, before.sidebar);
+    if (id === shown?.id && before.sourceHasFocus) sourceFocus.restore();
   }
 
   const viewState = useViewState(
@@ -371,6 +374,7 @@ function useSavedTabs(
         scrollTop: sidebar.place.top,
         repositories,
       },
+      sourceHasFocus: sourceFocus.isThere,
     },
     {
       restore: (id, before) => flushSync(() => restoreAll(id, before)),

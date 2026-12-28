@@ -214,6 +214,8 @@ export const viewState = z
       scrollTop: 0,
       repositories: {},
     }),
+    /** Whether the keyboard focus was in the open file's text. */
+    sourceHasFocus: z.boolean().default(false),
   })
   .refine(({ tabs, active }) => (active ?? -1) < tabs.length, {
     message: "Expected a tab there",

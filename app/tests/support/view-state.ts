@@ -25,6 +25,7 @@ export function stateOf(tabs: SavedTab[]): ViewState {
     active: tabs.length === 0 ? null : 0,
     history: { places: [], at: -1 },
     sidebar: closedSidebar,
+    sourceHasFocus: false,
   };
 }
 
@@ -83,7 +84,7 @@ export const savedStates: fc.Arbitrary<ViewState> = fc
     places: fc.array(spot),
     active: fc.nat(),
     at: fc.nat(),
-    rest: fc.record({ sidebar }),
+    rest: fc.record({ sidebar, sourceHasFocus: fc.boolean() }),
   })
   .map(({ tabs, places, active, at, rest }) => ({
     format: 1,

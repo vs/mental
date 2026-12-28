@@ -39,6 +39,7 @@ const viewOf = (tabs: TabsState, more: Partial<View> = {}): View => ({
   history: noHistory,
   spotOf: ({ path }) => spot(path),
   sidebar: { shown: true, scrollTop: () => 0, repositories: [] },
+  sourceHasFocus: false,
   ...more,
 });
 const pathsOf = (tabs: { path: string }[]) => tabs.map(({ path }) => path);
@@ -75,6 +76,7 @@ test("with nothing open there is nothing to restore", () => {
     history: noHistory,
     spots: [],
     sidebar: closedSidebar,
+    sourceHasFocus: false,
   });
   expect(viewStateOf(again(nothing))).toEqual(nothingOpen);
 });
@@ -111,6 +113,7 @@ test("no text of a file is saved, and no scroll above its top", () => {
     active: 0,
     history: { places: [place], at: 0 },
     sidebar: { shown: false, scrollTop: 0, repositories: {} },
+    sourceHasFocus: false,
   });
   expect(viewState.parse(saved)).toEqual(saved);
 });
