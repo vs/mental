@@ -43,7 +43,10 @@ const bytes = fc.oneof(
     .array(fc.constantFrom(...pieces), { maxLength: 8 })
     .map((parts) => new Uint8Array(latin1(parts.join("")))),
 );
-const nameBytes = bytes.map((all) => all.filter((byte) => byte % 47 !== 0));
+/** A file name holds neither NUL nor a slash. */
+const nameBytes = bytes.map((all) =>
+  all.filter((byte) => byte !== 0 && byte !== 0x2f),
+);
 
 test("any name comes back from the string that stands for it", async () => {
   await fc.assert(
