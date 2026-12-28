@@ -282,10 +282,9 @@ test.for([
   },
 );
 
-const sizedImage = (bytes: number) => {
-  const text = '<svg xmlns="http://www.w3.org/2000/svg" width="4" height="2"/>';
-  return imageIn("image/svg+xml", [text, " ".repeat(bytes - text.length)]);
-};
+/** What follows the end of a GIF is no part of it. */
+const sizedImage = (bytes: number) =>
+  imageIn("image/gif", [MOVING, " ".repeat(bytes - MOVING.length)]);
 
 test("an image without room among the others gets it once they leave", async () => {
   const { host, asked, disk } = await openPage(
@@ -456,6 +455,16 @@ test("stands still once less motion is asked for, and moves again", async () => 
   await expect.poll(() => typeOf("A")).toBe("image/png");
   await reduceMotion(false);
   await expect.poll(() => typeOf("A")).toBe("image/gif");
+});
+
+test("what has no room isn't read again for less motion", async () => {
+  const { asked } = await openPage("![A](a.svg) ![B](b.svg)", ({ path }) =>
+    sizedImage(path === "a.svg" ? 100 : MOST_PICTURED),
+  );
+  await expect.element(shownPage).toMatchTextContent("up to 100 MB of images");
+  await reduceMotion();
+  await expect.poll(() => typeOf("A")).toBe("image/png");
+  expect(asked().toSorted()).toEqual(["a.svg", "a.svg", "b.svg"]);
 });
 
 test("a still image is drawn no larger than the page shows it", async () => {
