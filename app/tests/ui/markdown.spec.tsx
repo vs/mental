@@ -793,6 +793,23 @@ test("takes no focus once it is read, unless a jump went to it", async () => {
   expect(document.activeElement).toBe(document.body);
 });
 
+test("the page takes the focus of the source that stood in for it", async () => {
+  const workers = standInWorkers();
+  const disk = { "README.md": "# One" };
+  const host = await showFiles(disk);
+  await row("README.md").dblClick();
+  await expect.element(shownPage).toHaveAttribute("aria-busy", "true");
+  workers[0]?.onerror();
+  await textbox.click();
+  await expect.element(textbox).toHaveFocus();
+  disk["README.md"] = "# Two";
+  tellChanged(host, "README.md");
+  await expect.poll(() => workers.length).toBe(2);
+  workers[1]?.answer();
+  await expect.element(page.getByRole("heading")).toHaveTextContent("Two");
+  await expect.element(shownPage).toHaveFocus();
+});
+
 test("gives up a file that takes too long to read", async () => {
   const ended = vi.fn();
   let startedAt = 0;

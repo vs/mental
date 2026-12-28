@@ -42,6 +42,7 @@ function MarkdownFile(
   const { content, reading } = useMarkdownPage(props.content);
   const isFailed = reading === "failed";
   useRestoreLostFocusAfter(!isFailed, textRef);
+  useRestoreLostFocusAfter(isFailed, textRef);
   if (isFailed) {
     return (
       <SourceInstead {...props}>
