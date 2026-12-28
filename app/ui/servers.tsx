@@ -32,7 +32,7 @@ import { Problem } from "./problem.tsx";
 import { type Refusal, useRefusal, useRefusals } from "./refusal.ts";
 import type { Tab } from "./state/tabs.ts";
 import { StateText } from "./state-text.tsx";
-import { LANGUAGE_NAMES } from "./wording.ts";
+import { counted, LANGUAGE_NAMES } from "./wording.ts";
 
 type Server = Params<"servers.restart">;
 
@@ -280,7 +280,7 @@ function timesRefused(troubled: Shown[], servers: KnownServers): number {
 function markOf(troubled: Shown[], refused: number): string {
   const title = titleOf(troubled);
   if (refused === 0) return title;
-  return `${title}, ${refused} ${refused === 1 ? "request" : "requests"} refused`;
+  return `${title}, ${counted(refused, "request", "requests")} refused`;
 }
 
 function titleOf(troubled: Shown[]): string {
