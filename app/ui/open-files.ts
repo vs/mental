@@ -252,8 +252,8 @@ function useFolders<T>(
 ) {
   const { answers, ask, isAsked, keepOnly } = useAnswers<T>(same);
   const { forget, ...folders } = useOpenFolders((repository) => {
-    const { value, error } = answers.get(repository) ?? {};
-    return value && !error ? pathsOf(value) : [];
+    const { value } = answers.get(repository) ?? {};
+    return value ? pathsOf(value) : [];
   });
   const { isOpen } = folders;
 
