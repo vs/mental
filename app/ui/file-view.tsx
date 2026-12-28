@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { FileContent, Host } from "../host/contract.ts";
+import { shownName } from "../host/raw-name.ts";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
 import { MarkdownView } from "./markdown.tsx";
 import type { Links } from "./markdown-links.tsx";
@@ -67,10 +68,13 @@ function SourceInstead({
   children,
   ...source
 }: FileViewProps & { children: ReactNode }) {
+  const { heading } = source.spotNow();
   return (
     <>
       <p role="status" className="source-instead">
         {children}
+        {heading &&
+          ` The link leads to its heading #${shownName(heading)}: search the source for it.`}
       </p>
       <SourceView {...source} spot={source.spotNow()} />
     </>

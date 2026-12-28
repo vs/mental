@@ -263,6 +263,26 @@ test("says on the page reached that it has no such heading", async () => {
   await expect.element(notice).toMatchTextContent("no heading #gone");
 });
 
+test.for([
+  ["that is too large", { kind: "text", text: "# Far", highlight: false }],
+  ["that can't be read", `${">".repeat(10_000)} deep`],
+] as const)(
+  "names the heading it leads to in a page %s",
+  async ([, content]) => {
+    await openPage("[far](b.md#far%20off) [whole](b.md)", { "b.md": content });
+    const status = page.getByRole("tabpanel").getByRole("status");
+    await link("far").click();
+    await expect.element(textbox).toBeVisible();
+    await expect
+      .element(status)
+      .toMatchTextContent("The link leads to its heading #far off");
+    await button("Back").click();
+    await link("whole").click();
+    await expect.element(textbox).toBeVisible();
+    await expect.element(status).not.toMatchTextContent("heading");
+  },
+);
+
 test("a link that is slow to open is given up once the user moves on", async () => {
   const slow = Promise.withResolvers<Reply<FileContent>>();
   const text = (text: string): Reply<FileContent> => ({
