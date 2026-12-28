@@ -125,7 +125,9 @@ function runOn(system: string, processor: string) {
 function program(name: string, body: string) {
   return standIn(
     join(root, "programs", name),
-    `echo "${name} $*" >> '${root}/ran'\n${body}`,
+    `echo "${name} $*" >> '${root}/ran'
+echo "${name} \${RUSTUP_TOOLCHAIN-as pinned}" >> '${root}/toolchains'
+${body}`,
   );
 }
 
@@ -261,6 +263,20 @@ test("F21 packages for others", async () => {
   expect(await ran()).toContain(
     "cargo metadata --format-version 1 --locked --filter-platform aarch64-apple-darwin\n",
   );
+});
+
+test("Rust is the pinned one, whatever the environment names", async () => {
+  vi.stubEnv("RUSTUP_TOOLCHAIN", "nightly");
+  await packageApp(app);
+  const used = await readFile(join(root, "toolchains"), "utf8");
+  expect(
+    used.split("\n").filter((line) => /^(rustc|cargo) /.test(line)),
+  ).toEqual([
+    "rustc as pinned",
+    "cargo as pinned",
+    "cargo as pinned",
+    "cargo as pinned",
+  ]);
 });
 
 test.each([

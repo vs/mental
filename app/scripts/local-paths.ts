@@ -59,6 +59,14 @@ function refuseShort(folder: string): void {
 }
 
 /**
+ * The environment for Cargo and the compiler, in which `rust-toolchain.toml`
+ * says which Rust they are. rustup would take this variable's before it.
+ */
+export function pinnedRust(): NodeJS.ProcessEnv {
+  return { ...process.env, RUSTUP_TOOLCHAIN: undefined };
+}
+
+/**
  * The compiler flags that the user's settings give a build in the checkout,
  * and those that put neutral names for the folders into what it makes. Cargo
  * reads flags from one place only, so its own answer is asked for, by a build
@@ -88,7 +96,7 @@ export function rustFlagsHiding(
       ...["--target", target],
       ...["--target-dir", join(probe, "target")],
     ],
-    { cwd: checkout, timeout: LIMIT_MS },
+    { cwd: checkout, env: pinnedRust(), timeout: LIMIT_MS },
   );
   const usual = readFileSync(join(probe, "flags"), "utf8").split(FLAG_END);
   const hiding = folders.map(

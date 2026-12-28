@@ -21,6 +21,7 @@ import { drawIcon, NAME, run, swap } from "./electron-bundle.ts";
 import {
   type BuildFolder,
   buildFolders,
+  pinnedRust,
   refuseLocalPaths,
   rustFlagsHiding,
 } from "./local-paths.ts";
@@ -66,9 +67,7 @@ export async function packageApp(app: string): Promise<string> {
         output(app, "git", ["describe", "--always", "--dirty", "--exclude=*"]),
     );
     console.log(`Packaging commit ${commit.trim()}`);
-    const rust = await step("find Rust", CORRECT_CARGO, () =>
-      output(dirname(app), "rustc", ["--print", "sysroot"]).trim(),
-    );
+    const rust = await findRust(dirname(app));
     const folders = await step(
       "name the folders of this Mac",
       "Correct that",
@@ -119,9 +118,22 @@ async function step<T>(
   }
 }
 
-function output(cwd: string, program: string, args: string[]): string {
+function findRust(root: string): Promise<string> {
+  const args = ["--print", "sysroot"];
+  return step("find Rust", CORRECT_CARGO, () =>
+    output(root, "rustc", args, pinnedRust()).trim(),
+  );
+}
+
+function output(
+  cwd: string,
+  program: string,
+  args: string[],
+  env = process.env,
+): string {
   return execFileSync(program, args, {
     cwd,
+    env,
     encoding: "utf8",
     maxBuffer: COMMAND_BYTES,
     timeout: COMMAND_LIMIT_MS,
@@ -176,10 +188,11 @@ function versionOf(app: string): string {
 }
 
 function builtCrates(root: string): Crate[] {
-  const printed = output(root, "cargo", [
-    ...["metadata", "--format-version", "1", "--locked"],
+  const options = [
+    ...["--format-version", "1", "--locked"],
     ...["--filter-platform", RUST_TARGET],
-  ]);
+  ];
+  const printed = output(root, "cargo", ["metadata", ...options], pinnedRust());
   return cratesOf(printed, PROGRAM_CRATE);
 }
 
@@ -213,7 +226,7 @@ async function makePrograms(
   await step("build mentalc", CORRECT_CARGO, () =>
     execFileSync("cargo", ["build", "--release", "--locked", ...options], {
       cwd: root,
-      env: { ...process.env, CARGO_ENCODED_RUSTFLAGS: flags },
+      env: { ...pinnedRust(), CARGO_ENCODED_RUSTFLAGS: flags },
       stdio: "inherit",
       timeout: BUILD_LIMIT_MS,
     }),
