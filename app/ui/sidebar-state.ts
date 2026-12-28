@@ -111,12 +111,6 @@ export function useSidebarPlace(
     if (arrived.links) settle(key);
     else scroll();
   });
-  useLayoutEffect(
-    () => () => {
-      now.current = undefined;
-    },
-    [],
-  );
   useEffect(() => {
     const limit = setTimeout(() => settle(key), LISTS_LIMIT_MS);
     return () => clearTimeout(limit);

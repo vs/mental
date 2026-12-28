@@ -1226,6 +1226,13 @@ test("a scroll is saved by itself, also long after the start", async () => {
   await seconds(5.5);
   trees().scrollTop = 500;
   await expect.poll(() => saved.at(-1)?.state.sidebar.scrollTop).toBe(500);
+  await sidebarButton.click();
+  await expect.element(navigation).not.toBeInTheDocument();
+  await sidebarButton.click();
+  await expect.element(navigation).toBeVisible();
+  await expect.poll(() => trees().scrollTop).toBe(500);
+  trees().scrollTop = 600;
+  await expect.poll(() => saved.at(-1)?.state.sidebar.scrollTop).toBe(600);
 });
 
 test("each workspace has its own place in the sidebar", async () => {
