@@ -1,7 +1,7 @@
 import { expect, onTestFinished, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import type { ViewState } from "../../host/contract.ts";
-import { MOST_COLORED } from "../../ui/state/markdown.ts";
+import { MOST_COLORED, pageOf } from "../../ui/state/markdown.ts";
 import {
   contrastOn,
   forceColors,
@@ -551,6 +551,105 @@ test("shows the source of a file that can't be read as a page", async () => {
   await expect.element(textbox).toBeVisible();
   await expect.element(shownTab).toHaveAccessibleName(/README\.md/);
   await expect.element(panel).toBeVisible();
+});
+
+/** Stands in for the workers that read pages. The test says when each answers. */
+function standInWorkers() {
+  const made: StandIn[] = [];
+  class StandIn {
+    onmessage: (event: { data: unknown }) => void = () => {};
+    onerror: () => void = () => {};
+    text = "";
+    isEnded = false;
+    constructor() {
+      made.push(this);
+    }
+    postMessage(text: string) {
+      this.text = text;
+    }
+    terminate() {
+      this.isEnded = true;
+    }
+    answer() {
+      this.onmessage({ data: pageOf(this.text) });
+    }
+  }
+  vi.stubGlobal("Worker", StandIn);
+  onTestFinished(() => void vi.unstubAllGlobals());
+  return made;
+}
+
+test("shows the source at once when the reading fails", async () => {
+  const workers = standInWorkers();
+  await showFiles({ "README.md": "text" });
+  await row("README.md").dblClick();
+  await expect.element(shownPage).toHaveAttribute("aria-busy", "true");
+  workers[0]?.onerror();
+  expect(workers[0]?.isEnded).toBe(true);
+  await expect.element(textbox).toHaveTextContent("text");
+});
+
+test("ends the reading of a file whose tab closes", async () => {
+  const workers = standInWorkers();
+  await showFiles({ "README.md": "text" });
+  await row("README.md").dblClick();
+  await expect.element(shownPage).toHaveAttribute("aria-busy", "true");
+  expect(workers.map(({ isEnded }) => isEnded)).toEqual([false]);
+  await button("Close README.md").click();
+  await expect.element(shownPage).not.toBeInTheDocument();
+  expect(workers.map(({ isEnded }) => isEnded)).toEqual([true]);
+});
+
+test("reads a file once, however often it shows", async () => {
+  const workers = standInWorkers();
+  await showFiles({ "README.md": "# One", "a.py": "word" });
+  await row("README.md").dblClick();
+  await expect.element(shownPage).toHaveAttribute("aria-busy", "true");
+  workers[0]?.answer();
+  await expect.element(page.getByRole("heading")).toBeVisible();
+  await row("a.py").dblClick();
+  await expect.element(textbox).toBeVisible();
+  await tab("README.md").click();
+  await expect.element(page.getByRole("heading")).toBeVisible();
+  expect(workers).toHaveLength(1);
+});
+
+test("a file that keeps changing shows what was read, then its newest text", async () => {
+  const workers = standInWorkers();
+  const disk = { "log.md": "# 0" };
+  const host = await showFiles(disk);
+  await row("log.md").dblClick();
+  await expect.element(shownPage).toHaveAttribute("aria-busy", "true");
+  const reads = () =>
+    host.asked.filter(([name]) => name === "files.read").length;
+  const change = async (text: string) => {
+    const before = reads();
+    disk["log.md"] = text;
+    tellChanged(host, "log.md");
+    await expect.poll(reads).toBeGreaterThan(before);
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+  };
+  await change("# 1");
+  await change("# 2");
+  expect(workers.map(({ text }) => text)).toEqual(["# 0"]);
+  expect(workers[0]?.isEnded).toBe(false);
+  workers[0]?.answer();
+  await expect.element(page.getByRole("heading")).toHaveTextContent("0");
+  await expect
+    .poll(() => workers.map(({ text }) => text))
+    .toEqual(["# 0", "# 2"]);
+  // Two failures one after the other, with another change between them.
+  await change("# 3");
+  workers[1]?.onerror();
+  await expect.element(textbox).toHaveTextContent("# 3");
+  await expect.poll(() => workers.at(-1)?.text).toBe("# 3");
+  await change("# 4");
+  workers[2]?.onerror();
+  await expect.poll(() => workers.at(-1)?.text).toBe("# 4");
+  workers[3]?.answer();
+  await expect.element(page.getByRole("heading")).toHaveTextContent("4");
+  expect(workers).toHaveLength(4);
 });
 
 test("gives up a file that takes too long to read", async () => {

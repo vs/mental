@@ -1,4 +1,4 @@
-import { startTransition, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import type { MarkdownPage } from "./state/markdown.ts";
 
 /** The parser takes minutes for some small texts. */
@@ -11,20 +11,23 @@ const readings = new WeakMap<object, Reading>();
 
 /**
  * The page of a Markdown text, or nothing until it is read. While a changed text
- * is read, the page before it stays.
+ * is read, the page before it stays. A text that changes during a reading waits
+ * for its end, or a file that keeps changing would never show.
  */
 export function useMarkdownPage(content: {
   text: string;
 }): Reading | undefined {
-  const [latest, setLatest] = useState(() => readings.get(content));
+  const [asked, setAsked] = useState(content);
+  const [latest, setLatest] = useState({ reading: readings.get(content) });
+  if (asked !== content && readings.has(asked)) setAsked(content);
   useEffect(() => {
-    if (readings.has(content)) return;
-    return readPage(content.text, (reading) => {
-      readings.set(content, reading);
-      startTransition(() => setLatest(reading));
+    if (readings.has(asked)) return;
+    return readPage(asked.text, (reading) => {
+      readings.set(asked, reading);
+      setLatest({ reading });
     });
-  }, [content]);
-  return readings.get(content) ?? latest;
+  }, [asked]);
+  return latest.reading;
 }
 
 /** Reads beside the window, which answers meanwhile. Returns what ends it. */
