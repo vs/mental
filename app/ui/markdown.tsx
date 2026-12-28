@@ -100,7 +100,7 @@ const Page = memo(({ page }: { page: MarkdownPage }) => {
       {drawn(blocks, drawnBlock)}
       {notes.length > 0 && (
         <section className="footnotes" aria-label="Footnotes">
-          <ol>{drawn(notes, drawnNote)}</ol>
+          <ol style={roomFor(notes.length)}>{drawn(notes, drawnNote)}</ol>
         </section>
       )}
     </article>
@@ -246,6 +246,11 @@ function drawnCallout({ name, title, blocks }: Callout): ReactNode {
   );
 }
 
+/** The room beside a list for its longest number. */
+const roomFor = (last: number) => ({
+  paddingLeft: `max(28px, calc(${String(last).length}ch + 10px))`,
+});
+
 function drawnList({ start, isLoose, items }: List): ReactNode {
   const className = isLoose ? "loose" : undefined;
   const shown = drawn(items, ({ isDone, blocks }) =>
@@ -261,7 +266,11 @@ function drawnList({ start, isLoose, items }: List): ReactNode {
   return start === undefined ? (
     <ul className={className}>{shown}</ul>
   ) : (
-    <ol className={className} start={start}>
+    <ol
+      className={className}
+      start={start}
+      style={roomFor(start + items.length - 1)}
+    >
       {shown}
     </ol>
   );

@@ -1580,7 +1580,7 @@ h1 {
   font-weight: 600;
 }
 
-.markdown :is(ul, ol) {
+.markdown ul {
   padding-left: 28px;
 }
 
@@ -1594,6 +1594,16 @@ h1 {
 
 .markdown :is(blockquote, .callout, .loose > li) {
   --gap: 16px;
+}
+
+/* What is nested deep would leave its text no room, or move the whole page. */
+.markdown article > :is(ul, ol, blockquote, .callout),
+.footnotes > ol {
+  overflow-x: auto;
+}
+
+.markdown :is(ul, ol, blockquote, .callout) :is(li, blockquote, .callout) {
+  min-width: 10em;
 }
 
 .markdown li::marker {

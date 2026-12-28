@@ -137,6 +137,69 @@ test.each([USUAL, SMALLEST])(
   },
 );
 
+/** The width of a text in the font of an element. */
+function widthOf(text: string, element: Element): number {
+  const probe = document.createElement("span");
+  probe.textContent = text;
+  probe.style.whiteSpace = "pre";
+  element.append(probe);
+  const { width } = probe.getBoundingClientRect();
+  probe.remove();
+  return width;
+}
+
+test.each([
+  ["1", "9. a"],
+  ["99", "98. a\n1. b"],
+  ["100", "99. a\n1. b"],
+  ["12345", "12345. a"],
+  ["999999999", "999999999. a"],
+])("the number %s of a list is all in sight", async (number, text) => {
+  await showFiles({ "a.md": text });
+  await row("a.md").click();
+  const lists = page.getByRole("document").getByRole("list");
+  await expect.element(lists).toBeVisible();
+  const list = lists.element();
+  const room = Number.parseFloat(getComputedStyle(list).paddingLeft);
+  expect(room).toBeGreaterThanOrEqual(widthOf(`${number}. `, list));
+});
+
+test("the number of a footnote is all in sight", async () => {
+  const text = Array.from(
+    { length: 1000 },
+    (_, at) => `[^${at}]\n\n[^${at}]: a`,
+  ).join("\n\n");
+  await showFiles({ "a.md": text });
+  await row("a.md").click();
+  const notes = page.getByRole("region", { name: "Footnotes" });
+  await expect.element(notes).toBeInTheDocument();
+  const list = notes.getByRole("list").element();
+  const room = Number.parseFloat(getComputedStyle(list).paddingLeft);
+  expect(room).toBeGreaterThanOrEqual(widthOf("1000. ", list));
+});
+
+test.each([
+  ["quotes", "> ".repeat(16), "blockquote"],
+  ["lists", "- ".repeat(16), "ul"],
+  ["both", "> - ".repeat(8), "blockquote"],
+])(
+  "what is nested deep in %s moves by itself, and can be read",
+  async (_, marks, outer) => {
+    await page.viewport(...SMALLEST);
+    const nested = `${marks}word word word`;
+    await showFiles({
+      "a.md": `${nested}\n\nplain\n\n[^1]\n\n[^1]: ${nested}`,
+    });
+    await row("a.md").click();
+    await button("Sidebar").click();
+    await expect.element(page.getByText("plain")).toBeVisible();
+    expect(Object.keys(movable()).sort()).toEqual([outer, "ol"].sort());
+    for (const text of page.getByText("word word word").elements()) {
+      expect(text.getBoundingClientRect().width).toBeGreaterThan(100);
+    }
+  },
+);
+
 const TO_LINE_END = navigator.platform.startsWith("Mac")
   ? "{Meta>}{ArrowRight}{/Meta}"
   : "{End}";
