@@ -1,3 +1,4 @@
+import type * as fs from "node:fs/promises";
 import {
   mkdir,
   readdir,
@@ -35,6 +36,8 @@ import { systemError } from "./support/work-folder.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 vi.mock("node:fs/promises", { spy: true });
+
+const disk = await vi.importActual<typeof fs>("node:fs/promises");
 
 let data: string;
 let store: WorkspaceStore;
@@ -139,10 +142,6 @@ test("each workspace has a state of its own", async () => {
 
 test("the last of several states is the one that stays", async () => {
   const held = Promise.withResolvers<void>();
-  const disk =
-    await vi.importActual<typeof import("node:fs/promises")>(
-      "node:fs/promises",
-    );
   vi.mocked(writeFile).mockImplementationOnce(async (...given) => {
     await held.promise;
     return disk.writeFile(...given);
@@ -195,10 +194,6 @@ test("a failing write is told once, for its workspace, and tried again", async (
   const log = vi.spyOn(console, "error").mockReturnValue();
   onTestFinished(() => log.mockRestore());
   const other = (await store.create("Other")).id;
-  const disk =
-    await vi.importActual<typeof import("node:fs/promises")>(
-      "node:fs/promises",
-    );
   vi.mocked(rename).mockImplementation((from, to) =>
     dirname(`${to}`).endsWith("view-states")
       ? Promise.reject(systemError("ENOSPC"))
@@ -267,10 +262,6 @@ test.each([
 
 /** The disk answers for the state as `answer` does, and as ever otherwise. */
 async function stateIsReadBy(answer: () => Promise<unknown>): Promise<void> {
-  const disk =
-    await vi.importActual<typeof import("node:fs/promises")>(
-      "node:fs/promises",
-    );
   vi.mocked(readFile).mockImplementation(((path: string, how: never) =>
     path === pathOf() ? answer() : disk.readFile(path, how)) as never);
 }

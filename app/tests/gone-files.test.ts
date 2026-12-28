@@ -1,3 +1,4 @@
+import type * as fs from "node:fs/promises";
 import {
   chmod,
   mkdir,
@@ -20,6 +21,8 @@ import { makeWork, type Opened, type Work } from "./support/work-folder.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 vi.mock("node:fs/promises", { spy: true });
+
+const disk = await vi.importActual<typeof fs>("node:fs/promises");
 
 const { HOME } = process.env;
 let work: Work;
@@ -44,10 +47,6 @@ function goneOf({ ask, repository }: Opened) {
 async function beforeEachLookup(
   act: (path: string) => Promise<void>,
 ): Promise<void> {
-  const disk =
-    await vi.importActual<typeof import("node:fs/promises")>(
-      "node:fs/promises",
-    );
   vi.mocked(realpath).mockImplementation((async (
     path: string,
     how: "buffer",
