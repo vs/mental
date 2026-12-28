@@ -547,7 +547,9 @@ test("shows the source of a file that can't be read as a page", async () => {
   const text = `${">".repeat(10_000)} deep`;
   await showFiles({ "README.md": text });
   await row("README.md").dblClick();
-  await expect.element(page.getByText(/too involved/)).toBeVisible();
+  await expect
+    .element(page.getByText(/couldn't be read as a page/))
+    .toBeVisible();
   await expect.element(textbox).toBeVisible();
   await expect.element(shownTab).toHaveAccessibleName(/README\.md/);
   await expect.element(panel).toBeVisible();

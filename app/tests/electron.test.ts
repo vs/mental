@@ -277,7 +277,7 @@ test("shows a Markdown file as a page, and one too deep for it as source", async
     .poll(() => page.evaluate(() => String(getSelection())))
     .toBe("The guide\nbuilt\n\n<b>raw</b>");
   await page.getByRole("treeitem", { name: "deep.md" }).click();
-  await page.getByText("too involved to show as a page").waitFor();
+  await page.getByText("couldn't be read as a page").waitFor();
   await page.getByRole("textbox").waitFor();
 });
 

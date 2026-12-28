@@ -50,7 +50,7 @@ function MarkdownFile(
   if (isFailed) {
     return (
       <SourceInstead {...props}>
-        This file is too involved to show as a page, so here is its source.
+        This file couldn't be read as a page, so here is its source.
       </SourceInstead>
     );
   }
