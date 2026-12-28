@@ -460,7 +460,8 @@ function inlineOf(file: File, node: Node, depth: number): Inline | Inline[] {
     case "imageReference": {
       const address =
         node.type === "image" ? node.url : addressOf(file, node.identifier);
-      const alt = node.alt || address || "Image";
+      const isInAddress = address.toLowerCase().startsWith("data:");
+      const alt = node.alt || (isInAddress ? "" : address) || "Image";
       return { kind: "image", address, alt, parts: textOf(file, alt) };
     }
     case "footnoteReference":

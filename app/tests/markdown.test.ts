@@ -197,6 +197,22 @@ test.each<[string, string, unknown[]]>([
       { kind: "quote", blocks: [] },
     ],
   ],
+  [
+    "an image that holds itself, without its bytes as its text",
+    "![](data:image/png;base64,AAAA)![](DATA:,a)![a](data:,b)",
+    [
+      paragraph(
+        {
+          kind: "image",
+          address: "data:image/png;base64,AAAA",
+          alt: "Image",
+          parts: ["Image"],
+        },
+        { kind: "image", address: "DATA:,a", alt: "Image", parts: ["Image"] },
+        { kind: "image", address: "data:,b", alt: "a", parts: ["a"] },
+      ),
+    ],
+  ],
   ["a reference to nothing as its text", "[a][b]", [paragraph("[a][b]")]],
 ])("reads %s", (_, text, expected) => {
   expect(blocksOf(text)).toEqual(expected);
