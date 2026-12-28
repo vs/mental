@@ -321,6 +321,7 @@ test("numbers footnotes by their first marks, and lists those without any", () =
 });
 
 const quotes = (count: number) => `${"> ".repeat(count)}a`;
+const lists = (count: number) => `${"- ".repeat(count)}a`;
 const strong = (count: number) => `${"**".repeat(count)}a${"**".repeat(count)}`;
 
 test.each<[number, (count: number) => string, string]>([
@@ -328,6 +329,9 @@ test.each<[number, (count: number) => string, string]>([
   [MOST_NESTED, quotes, "a"],
   [MOST_NESTED + 1, quotes, "> a"],
   [MOST_NESTED + 2, quotes, "> > a"],
+  [MOST_NESTED - 1, lists, "a"],
+  [MOST_NESTED, lists, "a"],
+  [MOST_NESTED + 1, lists, "- a"],
   [MOST_NESTED - 1, strong, "a"],
   [MOST_NESTED, strong, "a"],
   [MOST_NESTED + 1, strong, "**a**"],
