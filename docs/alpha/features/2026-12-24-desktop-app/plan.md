@@ -380,8 +380,8 @@ From the user's answers of 2026-12-27 to Q188 (watches in a process of their own
 
 `feat(app): Package every license and no local path`
 
-- Files: create `app/scripts/crate-notices.ts`, `app/tests/crate-notices.test.ts`; change `app/scripts/mac-package.ts`, `CHANGELOG.md`, `CONTRIBUTING.md`, `docs/alpha/dependencies.md`; test `app/tests/mac-package.test.ts`.
-- Interfaces: consumes `cargo metadata --locked --offline` and `cargo build --release`; produces `crateNotices(): Promise<Notice[]>`, in the form the npm packages' notices have.
+- Files: create `app/scripts/crate-notices.ts`, `app/scripts/local-paths.ts`, `app/tests/crate-notices.test.ts`, `app/tests/local-paths.test.ts`, `app/tests/support/rust-crates.ts`, `app/tests/support/written-files.ts`; change `app/scripts/mac-package.ts`, `CHANGELOG.md`, `CONTRIBUTING.md`, `README.md`; test `app/tests/mac-package.test.ts`.
+- Interfaces: consumes `cargo metadata --locked --offline` and `cargo build --release`; produces `cratesOf(printed, program): Crate[]` and `crateNotices(crates, rustDocs): string`, one text as for the npm packages.
 - Steps:
   1. Spike: list the crates that are in the release build of `mentalc` (normal dependencies for the host's platform, no build or test ones), and which have no license file in their package. Record how rustc's `--remap-path-prefix` is passed without changing any other build's flags or cache, and which paths are left in the binary after it (unverified).
   2. Write tests of `crateNotices`: a crate with several license files, one with none, one whose text is in its repository's root only, one with a license expression and no text, and the workspace's own crates. A crate without a text fails with its name and what to do. Run them. Expected: fail, since the module doesn't exist.
