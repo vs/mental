@@ -1,6 +1,6 @@
 import { expect, onTestFinished, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import type { ViewState } from "../../host/contract.ts";
+import type { Params, ViewState } from "../../host/contract.ts";
 import { MOST_COLORED, pageOf } from "../../ui/state/markdown.ts";
 import {
   contrastOn,
@@ -481,16 +481,60 @@ test.for([
   await expect.element(shownPage).toBeVisible();
 });
 
+test("a jump within the shown page goes to the source, and back to the page", async () => {
+  const place = { repository: shared.id, path: "README.md" };
+  const host = await showFiles(
+    { "README.md": `# One\n\n${"word\n\n".repeat(200)}`, "a.py": "word" },
+    {
+      "usages.find": () => ({
+        ok: true,
+        value: { searching: [shared.id], problems: [], omitsUses: false },
+      }),
+    },
+  );
+  await row("a.py").dblClick();
+  await expect.element(textbox).toHaveTextContent("word");
+  (textbox.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Shift>}{F12}{/Shift}");
+  const isSearch = ([name]: [string, ...unknown[]]) => name === "usages.find";
+  await expect.poll(() => host.asked.filter(isSearch)).toHaveLength(1);
+  const [, asked] = host.asked.find(isSearch) as [
+    string,
+    Params<"usages.find">,
+  ];
+  host.tell("usages.found", {
+    search: asked.search,
+    usages: [
+      {
+        place: { ...place, line: 2, column: 0 },
+        line: "word",
+        name: { from: 0, to: 4 },
+        match: "exact",
+      },
+    ],
+  });
+  await row("README.md").dblClick();
+  await expect.element(shownPage).toHaveAttribute("aria-busy", "false");
+  shown().scrollTop = 300;
+  await page.getByRole("option").click();
+  await expect.element(textbox).toBeVisible();
+  await expect.element(shownPage).not.toBeInTheDocument();
+  await button("Back").click();
+  await expect.element(shownPage).toBeVisible();
+  expect(shown().scrollTop).toBe(300);
+});
+
 test("a place saved in the source is restored there, and saved unchanged", async () => {
   const text = "words\n\n".repeat(200);
   const saved: ViewState[] = [];
-  const at = (path: string, line: number, scrollTop: number) => ({
+  const at = (path: string, line: number, scrollTop: number, column = 0) => ({
     ...savedTab(shared.id, path),
     line,
+    column,
     scrollTop,
   });
   await showFiles(
-    { "a.md": text, "b.md": text, "c.md": text },
+    { "a.md": text, "b.md": text, "c.md": text, "d.md": text, "e.md": text },
     {
       "view.read": () => ({
         ok: true,
@@ -498,6 +542,8 @@ test("a place saved in the source is restored there, and saved unchanged", async
           at("a.md", 40, 700),
           at("b.md", 0, 700),
           at("c.md", 0, 0),
+          at("d.md", 2, 0),
+          at("e.md", 0, 0, 3),
         ]),
       }),
       "view.save": ({ state }) => {
@@ -507,8 +553,12 @@ test("a place saved in the source is restored there, and saved unchanged", async
     },
   );
   await expect.element(textbox).toBeVisible();
-  await tab("b.md").click();
-  await expect.element(textbox).toBeVisible();
+  for (const name of ["b.md", "d.md", "e.md"]) {
+    await tab(name).click();
+    await expect
+      .element(page.getByRole("textbox", { name: `Source of ${name}` }))
+      .toBeVisible();
+  }
   await tab("c.md").click();
   await expect.element(shownPage).toBeVisible();
   await expect
@@ -521,6 +571,8 @@ test("a place saved in the source is restored there, and saved unchanged", async
   ).toEqual([
     [40, 700],
     [0, 700],
+    [0, 0],
+    [2, 0],
     [0, 0],
   ]);
 });
@@ -602,6 +654,15 @@ test("ends the reading of a file whose tab closes", async () => {
   expect(workers.map(({ isEnded }) => isEnded)).toEqual([true]);
 });
 
+test("a page is no stop for the Tab key until it is read", async () => {
+  const workers = standInWorkers();
+  await showFiles({ "README.md": "# One" });
+  await row("README.md").dblClick();
+  await expect.element(shownPage).toHaveAttribute("tabindex", "-1");
+  workers[0]?.answer();
+  await expect.element(shownPage).toHaveAttribute("tabindex", "0");
+});
+
 test("reads a file once, however often it shows", async () => {
   const workers = standInWorkers();
   await showFiles({ "README.md": "# One", "a.py": "word" });
@@ -652,6 +713,20 @@ test("a file that keeps changing shows what was read, then its newest text", asy
   workers[3]?.answer();
   await expect.element(page.getByRole("heading")).toHaveTextContent("4");
   expect(workers).toHaveLength(4);
+});
+
+test("takes no focus once it is read, unless a jump went to it", async () => {
+  const workers = standInWorkers();
+  await showFiles({ "a.py": "word", "b.py": "word", "README.md": "# One" });
+  await row("a.py").dblClick();
+  await row("b.py").dblClick();
+  await button("Back").click();
+  await row("README.md").dblClick();
+  await expect.element(shownPage).toHaveAttribute("aria-busy", "true");
+  (document.activeElement as HTMLElement).blur();
+  workers[0]?.answer();
+  await expect.element(page.getByRole("heading")).toBeVisible();
+  expect(document.activeElement).toBe(document.body);
 });
 
 test("gives up a file that takes too long to read", async () => {

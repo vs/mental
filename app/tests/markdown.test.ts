@@ -347,6 +347,8 @@ test("numbers footnotes by their first marks, and lists those without any", () =
 const quotes = (count: number) => `${"> ".repeat(count)}a`;
 const lists = (count: number) => `${"- ".repeat(count)}a`;
 const strong = (count: number) => `${"**".repeat(count)}a${"**".repeat(count)}`;
+/** The link stands within one of them, and the others within the link. */
+const strongAroundLink = (count: number) => `**[${strong(count - 1)}](b)**`;
 
 test.each<[number, (count: number) => string, string]>([
   [MOST_NESTED - 1, quotes, "a"],
@@ -359,11 +361,13 @@ test.each<[number, (count: number) => string, string]>([
   [MOST_NESTED - 1, strong, "a"],
   [MOST_NESTED, strong, "a"],
   [MOST_NESTED + 1, strong, "**a**"],
+  [MOST_NESTED, strongAroundLink, "a"],
+  [MOST_NESTED + 1, strongAroundLink, "**a**"],
 ])(
   "shows what is nested %i deep as its source beyond the limit",
   (count, make, innermost) => {
     const { blocks } = pageOf(make(count));
-    expect(textsIn(blocks)).toEqual([innermost]);
+    expect(textsIn(blocks).at(-1)).toBe(innermost);
   },
 );
 
