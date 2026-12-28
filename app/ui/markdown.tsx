@@ -135,15 +135,26 @@ function drawnInline(part: Inline): ReactNode {
     case "deleted":
       return <del>{drawnParts(part.parts)}</del>;
     case "code":
-      return <code>{part.text}</code>;
+      return <code>{drawnParts(part.parts)}</code>;
     case "raw":
-      return <span className="raw">{part.text}</span>;
+      return <span className="raw">{drawnParts(part.parts)}</span>;
     case "break":
       return <br />;
+    case "long":
+      return (
+        <span className="long">
+          {drawn(part.pieces, (piece, at) => (
+            <>
+              {at > 0 && <wbr />}
+              {piece}
+            </>
+          ))}
+        </span>
+      );
     case "link":
       return <Link address={part.address}>{drawnParts(part.parts)}</Link>;
     case "image":
-      return <Picture address={part.address} text={part.text} />;
+      return <Picture address={part.address}>{drawnParts(part.parts)}</Picture>;
     case "mark":
       return drawnMark(part.note, part.use);
   }
@@ -159,10 +170,10 @@ function Link(props: { address: string; children: ReactNode }) {
 }
 
 /** What stands for an image, which isn't loaded. */
-function Picture({ address, text }: { address: string; text: string }) {
+function Picture(props: { address: string; children: ReactNode }) {
   return (
-    <span className="picture" title={address}>
-      {text || address}
+    <span className="picture" title={props.address}>
+      {props.children}
     </span>
   );
 }

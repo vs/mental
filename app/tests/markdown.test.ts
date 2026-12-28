@@ -11,6 +11,7 @@ import {
   MOST_PARTS,
   pageOf,
 } from "../ui/state/markdown.ts";
+import { MOST_UNBROKEN } from "../ui/state/page-text.ts";
 
 const blocksOf = (text: string) => pageOf(text).blocks;
 const paragraph = (...parts: Inline[]) => ({ kind: "paragraph", parts });
@@ -133,9 +134,9 @@ test.each<[string, string, unknown[]]>([
       { kind: "raw", text: "<!-- note -->" },
       paragraph(
         "a ",
-        { kind: "raw", text: "<b onclick=x>" },
+        { kind: "raw", parts: ["<b onclick=x>"] },
         "b",
-        { kind: "raw", text: "</b>" },
+        { kind: "raw", parts: ["</b>"] },
         " <i>",
       ),
     ],
@@ -151,7 +152,7 @@ test.each<[string, string, unknown[]]>([
         " ",
         { kind: "deleted", parts: ["c"] },
         " ",
-        { kind: "code", text: "d" },
+        { kind: "code", parts: ["d"] },
         { kind: "break" },
         "e",
       ),
@@ -177,9 +178,9 @@ test.each<[string, string, unknown[]]>([
     "![a](b.png)![c]![](d.png)\n\n> [c]: e.png",
     [
       paragraph(
-        { kind: "image", address: "b.png", text: "a" },
-        { kind: "image", address: "e.png", text: "c" },
-        { kind: "image", address: "d.png", text: "" },
+        { kind: "image", address: "b.png", parts: ["a"] },
+        { kind: "image", address: "e.png", parts: ["c"] },
+        { kind: "image", address: "d.png", parts: ["d.png"] },
       ),
       { kind: "quote", blocks: [] },
     ],
@@ -487,6 +488,102 @@ test("reads a text of as many parts as a page can have, and no more", () => {
 test("counts long code, which is plain, as one part", () => {
   expect(() => pageOf(codes(MOST_COLORED, 5))).toThrow("too many parts");
   expect(blocksOf(codes(MOST_COLORED + 1, 5))).toHaveLength(5);
+});
+
+const word = "x".repeat(MOST_UNBROKEN);
+const broken: Inline = { kind: "long", pieces: [word, "y"] };
+
+test.each<[string, string]>([
+  ["a paragraph", `${word}y`],
+  ["a heading", `# ${word}y`],
+  ["a list", `- ${word}y`],
+  ["the title of a callout", `> [!note] ${word}y`],
+  ["a callout", `> [!note]\n> ${word}y`],
+  ["the head of a table", `|${word}y|\n|-|`],
+  ["a cell of a table", `|a|\n|-|\n|${word}y|`],
+  ["a footnote", `[^a]\n\n[^a]: ${word}y`],
+  ["a link", `[${word}y](a)`],
+  ["what stands for an image", `![${word}y](a)`],
+  ["the address of an image without a text", `![](${word}y)`],
+  ["emphasis", `*${word}y*`],
+  ["code in a line", `a \`${word}y\``],
+])("breaks up a long word in %s", (_, text) => {
+  expect(JSON.stringify(pageOf(text))).toContain(JSON.stringify(broken));
+});
+
+test.each<[string, string, string]>([
+  ["HTML", `a <b c="${"x".repeat(MOST_UNBROKEN)}">`, 'xxx">'],
+  ["what is nested too deep", strong(60), "*".repeat(77)],
+])("breaks up a long word in %s within a line", (_, text, end) => {
+  const all = JSON.stringify(blocksOf(text));
+  expect(all).toContain('{"kind":"long"');
+  expect(all).toContain(`"${end.replaceAll('"', '\\"')}"]}`);
+});
+
+test("leaves the text of a block of code whole, whose lines don't wrap", () => {
+  const text = `${word}y`;
+  expect(blocksOf(`\`\`\`\n${text}\n\`\`\`\n\n<!--${text}-->`)).toEqual([
+    { kind: "code", language: "", text },
+    { kind: "raw", text: `<!--${text}-->` },
+  ]);
+});
+
+/** Of a script whose lines break anywhere, so that they make no long word. */
+const letters = (count: number) => "你".repeat(count);
+/** The most that costs, with these parts beside it, no more than a page can. */
+function mostOf(costOf: (count: number) => number, beside: number): number {
+  let count = 0;
+  while (beside + costOf(count + 1) <= MOST_PARTS) count += 1;
+  return count;
+}
+/** Of code that is too long for colors, which cost too. */
+const long = "x".repeat(MOST_COLORED);
+const costOfLetters = (count: number) => count / 20 + (count / 400) ** 2;
+
+test.each<[string, (count: number) => string, number]>([
+  // The paragraph and its text are two parts, and the first letter no change.
+  ["a line", (count) => `-${"ש- ".repeat(count)}`, 2],
+  ["code", (count) => `~~~\n${long}${"ש- ".repeat(count)}\n~~~`, 1],
+  ["HTML", (count) => `<!--${"ש- ".repeat(count)}-->`, 1],
+  ["front matter", (count) => `---\na: ${"ש- ".repeat(count)}\n---\n`, 0],
+])("limits the changes of script in %s", (_, make, beside) => {
+  const costOf = (count: number) => 2 * 4 * count + costOfLetters(count);
+  const most = mostOf(costOf, beside);
+  expect(() => pageOf(make(most))).not.toThrow();
+  expect(() => pageOf(make(most + 1))).toThrow("too many parts");
+});
+
+test("limits the characters of no known script", () => {
+  const costOf = (count: number) =>
+    2 * 4 * count + 16 * count + costOfLetters(count);
+  const most = mostOf(costOf, 2);
+  expect(() => pageOf(`-${"∀- ".repeat(most)}`)).not.toThrow();
+  expect(() => pageOf(`-${"∀- ".repeat(most + 1)}`)).toThrow("too many parts");
+});
+
+test.each<[string, (letters: string) => string, number]>([
+  ["a line", (letters) => letters, 2],
+  ["a heading", (letters) => `# ${letters}`, 2],
+  ["a line of several parts", (letters) => `*a* \`${letters}\``, 5],
+  ["code", (letters) => `~~~\n${letters}\n~~~`, 1],
+  ["a cell", (letters) => `|a|\n|-|\n|${letters}|`, 7],
+])("limits the letters beyond ASCII in %s", (_, make, beside) => {
+  const most = mostOf(costOfLetters, beside);
+  expect(() => pageOf(make(letters(most)))).not.toThrow();
+  expect(() => pageOf(make(letters(most + 1)))).toThrow("too many parts");
+});
+
+test("counts a long word twice, whose lines break at any letter", () => {
+  const most = mostOf((count) => costOfLetters(2 * count), 2);
+  expect(() => pageOf("ب".repeat(most))).not.toThrow();
+  expect(() => pageOf("ب".repeat(most + 1))).toThrow("too many parts");
+});
+
+test("counts the letters beyond ASCII for each block, not for the file", () => {
+  const half = letters(mostOf(costOfLetters, 10) / 2);
+  expect(() => pageOf(`${half}\n\n${half}`)).not.toThrow();
+  expect(() => pageOf(`${half}*${half}*${half}`)).toThrow("too many parts");
+  expect(() => pageOf("x".repeat(1_900_000))).not.toThrow();
 });
 
 test("repeats the address of a definition up to a length in all", () => {

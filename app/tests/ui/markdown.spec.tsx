@@ -51,6 +51,31 @@ test("opens a Markdown file as a page, and other files as source", async () => {
   await expect.element(shownPage).not.toBeInTheDocument();
 });
 
+test("breaks long words within the column, and a copy has them whole", async () => {
+  // This one takes a second for each 25,000 letters in one piece on a Mac.
+  const words = "x".repeat(20_000);
+  const flags = "🇫🇷".repeat(100);
+  const text = `${words} ${flags}`;
+  await openPage(
+    lines(`# ${text}`, "", text, "", `\`${text}\``, "", `> [!tip] ${text}`),
+  );
+  for (const selector of ["h1", "article > p", "code", ".callout-title"]) {
+    const holder = part(selector);
+    getSelection()?.selectAllChildren(holder);
+    expect(getSelection()?.toString().trim()).toBe(text);
+    expect(holder.querySelectorAll("wbr")).toHaveLength(199 + 3);
+  }
+  const ends = new Map<number, number>();
+  for (const { top, right } of part("article > p > .long").getClientRects()) {
+    ends.set(top, Math.max(right, ends.get(top) ?? 0));
+  }
+  const edge = part("article > p").getBoundingClientRect().right;
+  for (const end of [...ends.values()].slice(0, -1)) {
+    expect(edge - end).toBeLessThan(20);
+  }
+  expect(shown().scrollWidth).toBe(shown().clientWidth);
+});
+
 test("draws an empty file as an empty page", async () => {
   await openPage("");
   expect(shown().textContent).toBe("");

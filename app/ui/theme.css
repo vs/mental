@@ -1664,6 +1664,10 @@ h1 {
   border-bottom: 1px solid var(--line);
 }
 
+.long:not(.table *) {
+  word-break: break-all;
+}
+
 .link {
   color: var(--accent-text);
   text-decoration: underline;

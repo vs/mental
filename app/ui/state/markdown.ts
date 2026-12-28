@@ -1,26 +1,26 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
+import { brokenUp, layoutCost } from "./page-text.ts";
 
 /** How deep quotes and lists are shown in one another, and marks in a line. */
 export const MOST_NESTED = 16;
 
 export type Inline =
   | string
-  | { kind: "emphasis" | "strong" | "deleted"; parts: Inline[] }
-  | { kind: "code"; text: string }
-  | Raw
+  /** Raw is what is shown as it stands in the file. */
+  | {
+      kind: "emphasis" | "strong" | "deleted" | "code" | "raw";
+      parts: Inline[];
+    }
   | { kind: "break" }
+  /** A long word, which can break between its pieces too. */
+  | { kind: "long"; pieces: string[] }
   | { kind: "link"; address: string; parts: Inline[] }
-  | { kind: "image"; address: string; text: string }
+  /** The parts are what stands for it. */
+  | { kind: "image"; address: string; parts: Inline[] }
   /** Leads to a footnote. `use` counts the marks of the same one. */
   | { kind: "mark"; note: number; use: number };
-
-/** What is shown as it stands in the file. */
-interface Raw {
-  kind: "raw";
-  text: string;
-}
 
 export interface Callout {
   kind: "callout";
@@ -53,7 +53,8 @@ export type Block =
   | { kind: "code"; language: string; text: string }
   | Table
   | { kind: "rule" }
-  | Raw;
+  /** What is shown as it stands in the file. */
+  | { kind: "raw"; text: string };
 
 export interface Footnote {
   /** How many marks lead to it. */
@@ -75,6 +76,13 @@ export const MOST_PARTS = 100_000;
 export const MOST_LED = 2_000_000;
 /** Of colored code. */
 export const CODE_PER_PART = 5;
+/** What a change of script or direction in a text costs. */
+const PARTS_PER_CHANGE = 4;
+/** What a character of no known script costs besides. */
+const PARTS_PER_RARE = 16;
+const FOREIGN_PER_PART = 20;
+/** A block costs the square of its characters beyond ASCII by this, as well. */
+const FOREIGN_PER_ROOT = 400;
 /** A longer block of code is plain. */
 export const MOST_COLORED = 100_000;
 
@@ -90,7 +98,14 @@ export function pageOf(source: string): MarkdownPage {
     extensions: [gfm()],
     mdastExtensions: [gfmFromMarkdown()],
   });
-  const file: File = { text, ...gather(root), led: 0, notes: new Map() };
+  const file: File = {
+    text,
+    ...gather(root),
+    foreign: 0,
+    led: 0,
+    notes: new Map(),
+  };
+  countBlock(file, frontMatter ?? "");
   const blocks = blocksOf(file, root.children);
   readNotes(file);
   for (const id of file.noted.keys()) noteOf(file, id);
@@ -113,6 +128,10 @@ type Noted = NodeOf<"footnoteDefinition">;
 
 interface File {
   text: string;
+  /** What the page costs, as far as the file is read. */
+  parts: number;
+  /** Characters beyond ASCII in the block that is read. */
+  foreign: number;
   /** Where links and images lead that name a definition. */
   addresses: Map<string, string>;
   /** The length of those that links and images have taken. */
@@ -123,15 +142,14 @@ interface File {
 }
 
 /** Definitions can stand anywhere, and the first of a name counts. */
-function gather(root: Root): Pick<File, "addresses" | "noted"> {
+function gather(root: Root): Pick<File, "addresses" | "noted" | "parts"> {
   const addresses: File["addresses"] = new Map();
   const noted: File["noted"] = new Map();
   const left: Node[] = [...root.children].reverse();
   let parts = 0;
   for (let node = left.pop(); node; node = left.pop()) {
     parts += partsOf(node);
-    if (parts > MOST_PARTS)
-      throw new RangeError("The text has too many parts.");
+    checkParts(parts);
     if (node.type === "definition" && !addresses.has(node.identifier)) {
       addresses.set(node.identifier, node.url);
     }
@@ -142,12 +160,35 @@ function gather(root: Root): Pick<File, "addresses" | "noted"> {
       for (const child of node.children.toReversed()) left.push(child);
     }
   }
-  return { addresses, noted };
+  return { addresses, noted, parts };
+}
+
+function checkParts(parts: number): void {
+  if (parts > MOST_PARTS) throw new RangeError("The text has too many parts.");
 }
 
 function partsOf(node: Node): number {
   const isColored = node.type === "code" && node.value.length <= MOST_COLORED;
   return isColored ? 1 + node.value.length / CODE_PER_PART : 1;
+}
+
+/** Counts a text of the block that is read, as it is drawn. */
+function countText(file: File, text: string): void {
+  const { changes, rare, foreign } = layoutCost(text);
+  file.parts += changes * PARTS_PER_CHANGE + rare * PARTS_PER_RARE;
+  file.parts -= costOf(file.foreign);
+  file.foreign += foreign;
+  file.parts += costOf(file.foreign);
+  checkParts(file.parts);
+}
+
+const costOf = (foreign: number) =>
+  foreign / FOREIGN_PER_PART + (foreign / FOREIGN_PER_ROOT) ** 2;
+
+function countBlock(file: File, text: string): string {
+  file.foreign = 0;
+  countText(file, text);
+  return text;
 }
 
 /** A note can have marks of others, which are then read too. */
@@ -180,34 +221,39 @@ function blocksOf(file: File, nodes: Node[], depth = 0): Block[] {
 function blockOf(file: File, node: Node, depth: number): Block {
   switch (node.type) {
     case "paragraph":
-      return { kind: "paragraph", parts: inlinesOf(file, node.children) };
+      return { kind: "paragraph", parts: lineOf(file, node.children) };
     case "heading": {
-      const parts = inlinesOf(file, node.children);
+      const parts = lineOf(file, node.children);
       return { kind: "heading", level: node.depth, parts };
     }
     case "blockquote":
-      if (depth === MOST_NESTED) return sourceOf(file, node);
+      if (depth === MOST_NESTED) return rawOf(file, sourceOf(file, node));
       return quoteOf(blocksOf(file, node.children, depth + 1));
     case "list":
-      if (depth === MOST_NESTED) return sourceOf(file, node);
+      if (depth === MOST_NESTED) return rawOf(file, sourceOf(file, node));
       return listOf(file, node, depth + 1);
     case "code": {
       const language = (node.lang ?? "").toLowerCase();
-      return { kind: "code", language, text: node.value };
+      return { kind: "code", language, text: countBlock(file, node.value) };
     }
     case "table":
       return tableOf(file, node);
     case "thematicBreak":
       return { kind: "rule" };
     default:
-      return { kind: "raw", text: (node as NodeOf<"html">).value };
+      return rawOf(file, (node as NodeOf<"html">).value);
   }
 }
 
+const rawOf = (file: File, text: string): Block => ({
+  kind: "raw",
+  text: countBlock(file, text),
+});
+
 /** The parser gives a place to all but what it finds within a text. */
-function sourceOf({ text }: File, { position }: Node): Raw {
+function sourceOf({ text }: File, { position }: Node): string {
   const { start, end } = position as NonNullable<Node["position"]>;
-  return { kind: "raw", text: text.slice(start.offset, end.offset) };
+  return text.slice(start.offset, end.offset);
 }
 
 const CALLOUT = /^\[!([^\]\n]+)\][+-]?[ \t]*/;
@@ -261,13 +307,29 @@ function listOf(file: File, node: NodeOf<"list">, depth: number): List {
 
 function tableOf(file: File, { align, children }: NodeOf<"table">): Table {
   const [head, ...rows] = children.map((row) =>
-    row.children.map((cell) => inlinesOf(file, cell.children)),
+    row.children.map((cell) => lineOf(file, cell.children)),
   ) as [Inline[][], ...Inline[][][]];
   return { kind: "table", aligned: align as Table["aligned"], head, rows };
 }
 
-function inlinesOf(file: File, nodes: Node[], depth = 0): Inline[] {
-  return nodes.map((node) => inlineOf(file, node, depth));
+/** The text of a block. */
+function lineOf(file: File, nodes: Node[]): Inline[] {
+  file.foreign = 0;
+  return inlinesOf(file, nodes, 0);
+}
+
+function inlinesOf(file: File, nodes: Node[], depth: number): Inline[] {
+  return nodes.flatMap((node) => inlineOf(file, node, depth));
+}
+
+function textOf(file: File, text: string): Inline[] {
+  countText(file, text);
+  return brokenUp(text).map((part) => {
+    if (typeof part === "string") return part;
+    // Letters that join are shaped again where a line breaks.
+    countText(file, part.join(""));
+    return { kind: "long", pieces: part };
+  });
 }
 
 /** Each is copied on the way to the window, whose memory a small file could fill. */
@@ -278,17 +340,19 @@ function addressOf(file: File, id: string): string {
   return address;
 }
 
-function inlineOf(file: File, node: Node, depth: number): Inline {
+function inlineOf(file: File, node: Node, depth: number): Inline | Inline[] {
   switch (node.type) {
     case "emphasis":
     case "strong":
     case "delete": {
-      if (depth === MOST_NESTED) return sourceOf(file, node);
+      if (depth === MOST_NESTED) {
+        return { kind: "raw", parts: textOf(file, sourceOf(file, node)) };
+      }
       const kind = node.type === "delete" ? "deleted" : node.type;
       return { kind, parts: inlinesOf(file, node.children, depth + 1) };
     }
     case "inlineCode":
-      return { kind: "code", text: node.value };
+      return { kind: "code", parts: textOf(file, node.value) };
     case "break":
       return { kind: "break" };
     // None stands in another, so they need no limit.
@@ -303,13 +367,17 @@ function inlineOf(file: File, node: Node, depth: number): Inline {
     case "imageReference": {
       const address =
         node.type === "image" ? node.url : addressOf(file, node.identifier);
-      return { kind: "image", address, text: node.alt as string };
+      return {
+        kind: "image",
+        address,
+        parts: textOf(file, node.alt || address),
+      };
     }
     case "footnoteReference":
       return markOf(file, node.identifier);
     case "html":
-      return { kind: "raw", text: node.value };
+      return { kind: "raw", parts: textOf(file, node.value) };
     default:
-      return (node as NodeOf<"text">).value;
+      return textOf(file, (node as NodeOf<"text">).value);
   }
 }
