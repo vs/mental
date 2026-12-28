@@ -24,6 +24,7 @@ import {
   rustFlagsHiding,
 } from "../scripts/local-paths.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
+import { writeFiles } from "./support/written-files.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
@@ -179,10 +180,7 @@ test("a build keeps the user's own flags and holds neutral paths", async () => {
     "shared/Cargo.toml": '[package]\nname = "shared"\nedition = "2024"\n',
     "shared/src/lib.rs": "pub fn source() -> &'static str { file!() }\n",
   };
-  for (const [path, text] of Object.entries(files)) {
-    await mkdir(dirname(join(root, path)), { recursive: true });
-    await writeFile(join(root, path), text);
-  }
+  await writeFiles(root, files);
   vi.stubEnv("CARGO_HOME", join(root, "cargo"));
   vi.stubEnv("RUSTFLAGS", undefined);
   vi.stubEnv("CARGO_ENCODED_RUSTFLAGS", undefined);

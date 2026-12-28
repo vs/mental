@@ -26,6 +26,7 @@ import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import { refuseNextSwap } from "./support/refused-swap.ts";
 import { crate, metadataOf, writeRustDocs } from "./support/rust-crates.ts";
 import { standIn } from "./support/stand-in.ts";
+import { writeFiles } from "./support/written-files.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
@@ -66,10 +67,7 @@ const files = {
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "mental-package-"));
   app = join(root, "app");
-  for (const [path, text] of Object.entries(files)) {
-    await mkdir(join(root, path, ".."), { recursive: true });
-    await writeFile(join(root, path), text);
-  }
+  await writeFiles(root, files);
   await writeRustDocs(join(root, "rust/share/doc/rust"));
   const crates = [
     crate(join(root, "mentalc"), { name: "mental-mentalc", source: null }),

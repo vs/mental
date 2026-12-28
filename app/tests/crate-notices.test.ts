@@ -1,10 +1,11 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { crateNotices, cratesOf } from "../scripts/crate-notices.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import { crate, metadataOf, writeRustDocs } from "./support/rust-crates.ts";
+import { writeFiles } from "./support/written-files.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
@@ -21,12 +22,7 @@ beforeEach(async () => {
 
 afterEach(() => rm(root, { recursive: true }));
 
-async function write(files: Record<string, string>) {
-  for (const [path, text] of Object.entries(files)) {
-    await mkdir(dirname(join(root, path)), { recursive: true });
-    await writeFile(join(root, path), text);
-  }
-}
+const write = (files: Record<string, string>) => writeFiles(root, files);
 
 /** The crates' notices, without the standard library's own. */
 function noticesOf(...crates: ReturnType<typeof crate>[]): string[] {
