@@ -320,6 +320,33 @@ test("an image without room among the others is shown once it is small", async (
   await vi.waitFor(() => expect(pictures()).toHaveLength(2));
 });
 
+test.each<[string, Images, number]>([
+  ["is smaller", () => sizedImage(100), 2],
+  [
+    "can't be read",
+    () => ({ ok: false, error: { category: "not-found", message: "Gone." } }),
+    1,
+  ],
+])(
+  "an image without room gets it once a shown one %s",
+  async (_, then, most) => {
+    const answers: Record<string, Images> = {};
+    const { host } = await openPage("![A](a.svg) ![B](b.svg)", (asked) =>
+      (answers[asked.path] ?? (() => sizedImage(MOST_PICTURED * 0.6)))(asked),
+    );
+    await expect
+      .element(shownPage)
+      .toMatchTextContent("up to 100 MB of images");
+    await vi.waitFor(() => expect(pictures()).toHaveLength(1));
+    const [first] = pictures().map(({ alt }) => alt);
+    const [path, other] = first === "A" ? ["a.svg", "B"] : ["b.svg", "A"];
+    answers[path] = then;
+    tellChanged(host, path);
+    await expect.element(picture(other)).toBeVisible();
+    await vi.waitFor(() => expect(pictures()).toHaveLength(most));
+  },
+);
+
 const drawing = (inside: string) =>
   imageIn("image/svg+xml", [
     `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="40" height="20">${inside}</svg>`,

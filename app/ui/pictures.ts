@@ -75,7 +75,7 @@ function picturesOf(host: Host) {
   const all: Kept = new Map();
   /** Those of them that get their turn once others are left. */
   const beyond = new Set<Held>();
-  const read = readerOf(host, all, beyond);
+  const read = readerOf(host, all, beyond, () => offerRoomSoon("freed"));
   const hasRoom = () => all.size - beyond.size < MOST_PICTURES;
 
   function leave(held: Held): void {
@@ -83,7 +83,7 @@ function picturesOf(host: Host) {
     all.delete(tabId(held.file));
     giveBack(held.picture);
     beyond.delete(held);
-    offerRoomSoon("left");
+    offerRoomSoon("freed");
   }
 
   const offerRoomSoon = together(() => {
@@ -122,16 +122,27 @@ function picturesOf(host: Host) {
   };
 }
 
-/** Reads those that have room, a few at once, and tells who shows them. */
+/**
+ * Reads those that have room, a few at once, and tells who shows them. One that
+ * is smaller than before frees room.
+ */
 function readerOf(
   host: Host,
   all: Kept,
   beyond: Set<Held>,
+  onFreed: () => void,
 ): (held: Held) => void {
   const readInTurn = inTurn(MOST_READ_AT_ONCE);
   const tellSoon = together((held: Held) => {
     for (const tell of held.shownBy) tell();
   });
+  function replace(held: Held, picture: Picture): void {
+    const isStillHeld = isIn(all, held);
+    if (isStillHeld && held.lacks > 0) beyond.add(held);
+    giveBack(isStillHeld ? held.picture : picture);
+    held.picture = picture;
+    tellSoon(held);
+  }
   return function read(held) {
     beyond.delete(held);
     held.isOutdated = held.isReading;
@@ -139,14 +150,12 @@ function readerOf(
     held.isReading = true;
     readInTurn(async () => {
       if (!isIn(all, held)) return;
+      const { bytes } = held;
       const picture = await readPicture(host, held, all).finally(() => {
         held.isReading = false;
       });
-      const isStillHeld = isIn(all, held);
-      if (isStillHeld && held.lacks > 0) beyond.add(held);
-      giveBack(isStillHeld ? held.picture : picture);
-      held.picture = picture;
-      tellSoon(held);
+      replace(held, picture);
+      if (held.bytes < bytes) onFreed();
       if (held.isOutdated) read(held);
     });
   };
