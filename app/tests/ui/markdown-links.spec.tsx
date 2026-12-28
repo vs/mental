@@ -79,6 +79,13 @@ test.for(["#top", "#", "README.md"])(
   },
 );
 
+test("the page has the focus after a link to a start without a heading", async () => {
+  await openPage(`${FAR}[up](#top)\n\n${FAR}`);
+  await link("up").click();
+  await expect.poll(() => shown().scrollTop).toBe(0);
+  expect(document.activeElement).toBe(shown());
+});
+
 test("goes to a heading named top, if the page has one", async () => {
   await openPage(`[up](#top)\n\n${FAR}# Top\n\n${FAR}`);
   await link("up").click();
