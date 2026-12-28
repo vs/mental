@@ -73,21 +73,16 @@ export async function packageApp(app: string): Promise<string> {
       "Correct that",
       () => buildFolders(dirname(app), rust),
     );
-    const made = await assemble(app, staging, [
-      await collectNotices(app, staging, join(rust, "share/doc/rust")),
-      ...(await makePrograms(app, staging, folders)),
-    ]);
+    const notices = await collectNotices(
+      app,
+      staging,
+      join(rust, "share/doc/rust"),
+    );
+    const [ty, mentalc] = await makePrograms(app, staging, folders);
+    const made = await assemble(app, staging, [notices, ty, mentalc]);
     await removePermissions(made);
     await signWhole(made);
-    await step(
-      "let others have the app",
-      "Find what writes this path into the file, and make it leave the path out",
-      () =>
-        refuseLocalPaths(
-          made,
-          folders.map(({ folder }) => folder),
-        ),
-    );
+    await searchForPaths(made, folders, ty);
     await step(
       `put the app in ${packaged}`,
       "Check that this folder can be written",
@@ -209,7 +204,7 @@ async function makePrograms(
   app: string,
   staging: string,
   folders: BuildFolder[],
-): Promise<string[]> {
+): Promise<[ty: string, mentalc: string]> {
   const root = dirname(app);
   const target = join(root, "target");
   const ty = await step("get ty", "Correct that", () =>
@@ -319,5 +314,29 @@ async function signWhole(bundle: string): Promise<void> {
     "check the signature",
     "Leave app/dist alone while the package is made",
     () => run("codesign", ["--verify", "--deep", "--strict", bundle]),
+  );
+}
+
+/**
+ * Leaves out the bundle's `ty` if it's still the one downloaded, whose checksum
+ * is pinned: a path in it is of the machine that its makers built on.
+ */
+function searchForPaths(
+  bundle: string,
+  folders: BuildFolder[],
+  ty: string,
+): Promise<void> {
+  const shipped = join(bundle, "Contents/Resources/ty");
+  return step(
+    "let others have the app",
+    "Find what writes this path into the file, and make it leave the path out",
+    () => {
+      const isDownloaded = readFileSync(shipped).equals(readFileSync(ty));
+      return refuseLocalPaths(
+        bundle,
+        folders.map(({ folder }) => folder),
+        isDownloaded ? shipped : undefined,
+      );
+    },
   );
 }

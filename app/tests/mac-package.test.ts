@@ -263,6 +263,9 @@ test("F21 packages for others", async () => {
   expect(await ran()).toContain(
     "cargo metadata --format-version 1 --locked --filter-platform aarch64-apple-darwin\n",
   );
+  expect(await ran()).toMatch(
+    /^cargo check .* --target aarch64-apple-darwin --target-dir /m,
+  );
 });
 
 test("Rust is the pinned one, whatever the environment names", async () => {
@@ -277,6 +280,29 @@ test("Rust is the pinned one, whatever the environment names", async () => {
     "cargo as pinned",
     "cargo as pinned",
   ]);
+});
+
+test("the ty that was checked may name any folder, and no other file", async () => {
+  const cached = join(
+    app,
+    `node_modules/.cache/mental/ty-${tools.ty.version}/ty`,
+  );
+  await writeFile(cached, `at ${root}/home/x`);
+  await packageApp(app);
+  const shipped = join(packageFolder(), "Contents/Resources/ty");
+  expect(await readFile(shipped, "utf8")).toBe(`at ${root}/home/x`);
+  await program(
+    "codesign",
+    `[ "$2" = --deep ] && echo more >> "$5/Contents/Resources/ty"; exit 0`,
+  );
+  await expect(packageApp(app)).rejects.toThrow(
+    /Can't let others have the app: Error: \S+\/Contents\/Resources\/ty holds the path /,
+  );
+});
+
+test("a Cargo folder that isn't there yet doesn't stop packaging", async () => {
+  await rm(join(root, "home/.cargo"), { recursive: true });
+  expect(await packageApp(app)).toBe(packageFolder());
 });
 
 test.each([

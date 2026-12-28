@@ -27,11 +27,14 @@ export interface BuildFolder {
 /**
  * The folders whose paths a build can leave in a program, by the names that
  * the system and the user give them. The compiler takes the last that matches,
- * so a folder inside another comes after it.
+ * so a folder inside another comes after it. Cargo's own is made if it isn't
+ * there yet, as Cargo would.
  */
 export function buildFolders(checkout: string, rust: string): BuildFolder[] {
   const home = resolve(homedir());
   const cargo = resolve(checkout, process.env.CARGO_HOME || `${home}/.cargo`);
+  for (const folder of [home, cargo, rust, checkout]) refuseShort(folder);
+  mkdirSync(cargo, { recursive: true });
   return [
     ...namesOf(home, "/home"),
     ...namesOf(cargo, "/cargo"),
@@ -41,7 +44,6 @@ export function buildFolders(checkout: string, rust: string): BuildFolder[] {
 }
 
 function namesOf(folder: string, neutral: string): BuildFolder[] {
-  refuseShort(folder);
   const real = realpathSync(folder);
   refuseShort(real);
   return [...new Set([folder, real])].map((name) => ({
@@ -105,16 +107,21 @@ export function rustFlagsHiding(
   return [...usual.filter(Boolean), ...hiding].join(FLAG_END);
 }
 
-/** Refuses a bundle in which a file or a link names one of the folders. */
+/**
+ * Refuses a bundle in which a file or a link names one of the folders, except
+ * the file at the path `passedOver`.
+ */
 export async function refuseLocalPaths(
   bundle: string,
   folders: string[],
+  passedOver?: string,
   partBytes = PART_BYTES,
 ): Promise<void> {
   const search = searchFor(folders);
   const entries = readdirSync(bundle, { recursive: true, withFileTypes: true });
   for (const entry of entries) {
     const path = join(entry.parentPath, entry.name);
+    if (path === passedOver) continue;
     const found = entry.isSymbolicLink()
       ? search.atEnd.exec(readlinkSync(path, "latin1"))
       : entry.isFile() && (await firstIn(path, search, partBytes));
@@ -142,7 +149,7 @@ function searchFor(folders: string[]): Search {
   const either = (texts: string[]) =>
     texts.map((text) => text.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")).join("|");
   const wide = bytes("utf16le");
-  const narrowPath = `(?:${either(bytes("utf8"))})(?![\\w\\x80-\\xff-])`;
+  const narrowPath = `(?:${either(bytes("utf8"))})(?![\\w\\xc2-\\xf4-])`;
   const widePath = `(?:${either(wide)})(?![\\w\\x80-\\xff-]\\0|[^][^\\0])`;
   const path = `(?:${narrowPath}|${widePath})`;
   return {

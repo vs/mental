@@ -1,7 +1,9 @@
 import { execFileSync } from "node:child_process";
+import { symlinkSync } from "node:fs";
 import {
   mkdir,
   mkdtemp,
+  readdir,
   realpath,
   rm,
   symlink,
@@ -57,6 +59,10 @@ test.each([
   ["at the end", Buffer.from(`at ${HOME}`)],
   ["at the end in UTF-16", Buffer.from(`at ${HOME}`, "utf16le")],
   ["before a full stop", Buffer.from(`It is in ${HOME}. Then`)],
+  ...[0x80, 0xbf, 0xc1, 0xf5].map((byte): [string, Buffer] => [
+    `before the byte ${byte}, which starts no character,`,
+    Buffer.concat([Buffer.from(HOME), Buffer.from([byte])]),
+  ]),
 ])("a file with the path %s is named", async (_, content) => {
   await put("Contents/Resources/deep/mentalc", content);
   await expect(refuseLocalPaths(app(), [HOME])).rejects.toThrow(
@@ -70,6 +76,12 @@ test.each([
     `${HOME}s/a ${HOME}-2 ${HOME}_ ${HOME}é ${HOME}`.slice(0, -1),
   ],
   ["a longer name in UTF-16", Buffer.from(`${HOME}s/a`, "utf16le")],
+  [
+    "a longer name beyond Latin-1 in UTF-16",
+    Buffer.from(`${HOME}ж`, "utf16le"),
+  ],
+  ["a longer name from U+0080", `${HOME}\u0080`],
+  ["a longer name to U+10FFFF", `${HOME}\u{10ffff}`],
   ["another case", HOME.toLowerCase()],
   ["nothing", ""],
 ])("a file with %s isn't refused", async (_, content) => {
@@ -90,6 +102,15 @@ test("each folder is looked for, and a link's target too", async () => {
   ).rejects.toThrow(`${app()}/b holds the path /opt/checkout`);
 });
 
+test("only the file that is passed over may name a folder", async () => {
+  await put("ty", `at ${HOME}`);
+  await refuseLocalPaths(app(), [HOME], join(app(), "ty"));
+  await put("deep/ty", `at ${HOME}`);
+  await expect(
+    refuseLocalPaths(app(), [HOME], join(app(), "ty")),
+  ).rejects.toThrow(`${app()}/deep/ty ${NAMES_IT}`);
+});
+
 test("a path is found wherever the parts that a file is read in end", async () => {
   const encodings = fc.constantFrom("utf8" as const, "utf16le" as const);
   const next = fc.constantFrom("", "/", "s", '"', "/x".repeat(40));
@@ -102,7 +123,12 @@ test("a path is found wherever the parts that a file is read in end", async () =
       async (before, partBytes, encoding, after) => {
         const text = Buffer.from(HOME + after, encoding);
         await put("a", Buffer.concat([Buffer.alloc(before, "-"), text]));
-        const refused = await refuseLocalPaths(app(), [HOME], partBytes).then(
+        const refused = await refuseLocalPaths(
+          app(),
+          [HOME],
+          undefined,
+          partBytes,
+        ).then(
           () => false,
           () => true,
         );
@@ -167,6 +193,25 @@ test.each([
     }
   },
 );
+
+test("a long link to a short folder is refused too", () => {
+  vi.stubEnv("HOME", root);
+  vi.stubEnv("CARGO_HOME", root);
+  symlinkSync("/usr", join(root, "a-long-name"));
+  expect(() => buildFolders(root, join(root, "a-long-name"))).toThrow(
+    /^\/usr is too short to be told from other text/,
+  );
+});
+
+test("a Cargo folder that isn't there yet is made, as Cargo would", async () => {
+  vi.stubEnv("HOME", root);
+  vi.stubEnv("CARGO_HOME", join(root, "new/cargo"));
+  expect(buildFolders(root, root).at(-1)).toEqual({
+    folder: join(root, "new/cargo"),
+    neutral: "/cargo",
+  });
+  expect(await readdir(join(root, "new/cargo"))).toEqual([]);
+});
 
 test("a build keeps the user's own flags and holds neutral paths", async () => {
   const checkout = join(root, "a check=out");
