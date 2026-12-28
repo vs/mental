@@ -176,7 +176,12 @@ async function trusted() {
   onTestFinished(stop);
   const ask = (name: string, params: object = {}) =>
     dispatch(handlers, name, { repository, ...params });
-  return { ask, read: (path: string) => ask("files.read", { path }) };
+  return {
+    ask,
+    read: (path: string) => ask("files.read", { path }),
+    gone: (path: string) =>
+      dispatch(handlers, "files.gone", { files: [{ repository, path }] }),
+  };
 }
 
 test("Cargo runs in the repository, and may change and download nothing", async () => {
@@ -774,6 +779,39 @@ test.each<[string, () => Crate[]]>([
   await expect(
     librariesOf(unchangingRepository(repository), ended),
   ).rejects.toThrow("It has ended.");
+});
+
+test("the standard library's file isn't gone while rustc doesn't say where it is", async () => {
+  const file = join(standard(), "core/src/lib.rs");
+  await cargoLists(toolCrate());
+  await rustcSays("nowhere");
+  const { read, gone } = await trusted();
+  expect(await gone(file)).toEqual({ ok: true, value: [] });
+  expect(await read(file)).toMatchObject({
+    error: {
+      category: "unavailable",
+      message: expect.stringContaining("rustc doesn't say where"),
+    },
+  });
+  await rustcSays(`${sysroot()}\\n`);
+  await rm(standard(), { recursive: true });
+  expect(await gone(file)).toMatchObject({ value: [{ path: file }] });
+});
+
+test("a crate's file isn't gone while the folder around the crate can't be opened", async () => {
+  const file = join(registry("one"), "src/lib.rs");
+  await put(file);
+  const around = dirname(registry("one"));
+  await cargoLists(toolCrate("one"), { id: "one", at: registry("one") });
+  const { read, gone } = await trusted();
+  await chmod(around, 0);
+  onTestFinished(() => chmod(around, 0o755).catch(() => {}));
+  expect(await gone(file)).toEqual({ ok: true, value: [] });
+  await chmod(around, 0o755);
+  expect(await read(file)).toMatchObject({ ok: true });
+  await cargoLists(toolCrate());
+  await read(join(fixture.root, "another"));
+  expect(await gone(file)).toMatchObject({ value: [{ path: file }] });
 });
 
 const outside = {

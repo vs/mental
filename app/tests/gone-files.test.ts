@@ -4,6 +4,7 @@ import {
   realpath,
   rename,
   rm,
+  rmdir,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -101,6 +102,41 @@ test("a library's file is gone once the environment has no such file", async () 
   expect(await gone(file)).toEqual([]);
   await rename(join(library, "alib"), join(library, "other"));
   expect(await gone(file)).toEqual([file]);
+});
+
+test("the standard library's file isn't gone while the environment can't be read", async () => {
+  const { root, svcLive } = work.fixture;
+  const gone = goneOf(await work.opened(svcLive));
+  const file = join(root, "python/lib/python3.13/other.py");
+  await writeFile(file, "");
+  const config = join(svcLive, ".venv/pyvenv.cfg");
+  expect(await gone(file)).toEqual([]);
+  await rename(config, `${config}.away`);
+  await mkdir(config);
+  expect(await gone(file)).toEqual([]);
+  await rmdir(config);
+  await rename(`${config}.away`, config);
+  await rm(file);
+  expect(await gone(file)).toEqual([file]);
+});
+
+test("nothing is gone in a repository whose folder can't be listed", async () => {
+  await work.put("here.py");
+  const gone = goneOf(await work.opened(work.folder));
+  onTestFinished(() => chmod(work.folder, 0o755).catch(() => {}));
+  await beforeEachLookup(async (path) => {
+    if (path.endsWith("a.py")) await chmod(work.folder, 0o300);
+  });
+  expect(await gone("a.py")).toEqual([]);
+});
+
+test("a mistake of the app while it looks for files isn't taken for an answer", async () => {
+  const opened = await work.opened(work.folder);
+  const mistake = new TypeError("a mistake");
+  vi.spyOn(opened.store, "withRepository").mockRejectedValue(mistake);
+  expect(await goneOf(opened)("a.py")).toMatchObject({
+    error: { category: "internal" },
+  });
 });
 
 test("a library's file isn't gone while its repository isn't trusted", async () => {

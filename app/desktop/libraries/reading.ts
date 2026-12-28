@@ -94,6 +94,10 @@ export class Unlisted {
     return this.#failures.map(([library]) => library);
   }
 
+  get failures(): Failure[] {
+    return this.#failures.map(([, failure]) => failure);
+  }
+
   /** One for them all: a folder that holds each can be what fails. */
   problems(): Problem[] {
     const [first, ...more] = this.#failures.toSorted(([one], [other]) =>
@@ -134,7 +138,7 @@ export class Reader {
     if (read.kind === "deleted") return undefined;
     if (read.kind !== "bytes") {
       throw new Failure({
-        category: "validation",
+        category: "unavailable",
         message:
           read.kind === "not-a-file"
             ? `${path} isn't a file. Put a file in its place, or remove it.`
@@ -153,7 +157,7 @@ export class Reader {
     const issue = read.error.issues[0] as z.core.$ZodIssue;
     const place = issue.path.slice(0, 1).map((name) => `${String(name)}: `);
     throw new Failure({
-      category: "validation",
+      category: "unavailable",
       message: `${path} can't be read: ${place}${issue.message}. Correct the file.`,
     });
   }

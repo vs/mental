@@ -6,7 +6,7 @@ import { innermost, isInside } from "../access.ts";
 import { asFailure, Failure } from "../failure.ts";
 import { absolutePath } from "../files/absolute-path.ts";
 import { LIST_LIMIT_MS, listFiles } from "../files/tree.ts";
-import { type WorkspaceRepository, runTrusted } from "../trust.ts";
+import { runTrusted, type WorkspaceRepository } from "../trust.ts";
 import { cargoMessage } from "./cargo-message.ts";
 import { foldersAroundHome, identityOf } from "./home.ts";
 import {
@@ -17,7 +17,6 @@ import {
   type LanguageLibraries,
   type LanguagePackages,
   type Need,
-  type Problem,
   standing,
   Unlisted,
   unlessMissing,
@@ -105,9 +104,10 @@ export async function rustLibraries(
 
 /**
  * The canonical path of a file in a library's folder, or of one that is gone;
- * `undefined` for a path that can't be a library's. Cargo runs only for a file
- * outside the folders last listed, so an open file stays while a manifest is
- * written.
+ * `undefined` for a path that can't be a library's. While a library's folder
+ * can't be told, any path can be in it, so that failure is thrown. Cargo runs
+ * only for a file outside the folders last listed, so an open file stays while a
+ * manifest is written.
  */
 export async function rustLibraryFile(
   repository: WorkspaceRepository,
@@ -119,12 +119,19 @@ export async function rustLibraryFile(
   const holds = (sources: Source[], file: string) =>
     sources.some(({ root }) => isInside(root, file));
   let sources = lastSources.get(keyOf(repository)) ?? [];
-  if (!holds(sources, path)) ({ sources } = await sourcesOf(repository));
+  let failures: Failure[] = [];
+  if (!holds(sources, path)) {
+    const found = await sourcesOf(repository);
+    sources = found.sources;
+    failures = [...found.unlisted.failures, ...found.problems];
+  }
   if (holds(sources, path)) {
     const canonical = await canonicalPath(path);
     if (canonical === undefined) return path;
     return holds(sources, canonical) ? canonical : undefined;
   }
+  const unknown = failures.find(({ category }) => category === "unavailable");
+  if (unknown) throw unknown;
   if (!IN_LIBRARIES.test(path)) return undefined;
   throw notInLibraries(repository, path);
 }
@@ -194,7 +201,7 @@ function keyOf({ id, path }: WorkspaceRepository): string {
 async function sourcesOf(repository: WorkspaceRepository): Promise<{
   sources: Source[];
   unlisted: Unlisted;
-  problems: Problem[];
+  problems: Failure[];
 }> {
   const crates = await cratesOf(repository);
   const standard = await standardLibraryOf(repository).catch(asFailure);
