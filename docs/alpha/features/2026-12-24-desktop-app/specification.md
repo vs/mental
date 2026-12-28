@@ -182,7 +182,7 @@ The [design language](../../design-language.md), with the values it gives for th
 - Closing a tab never closes the window. Back then leads to the file that was closed, also when no tab is left, and opens it in the temporary tab; what was forward stays. Command-W, on Linux Ctrl-W, closes the open tab and does nothing when there is none, so that pressing it again and again can't end the app. In Manage Workspaces, which has no tabs, it closes the window. Shift-Command-W, on Linux Ctrl-Shift-W, closes either window, as its close button does.
 - Only content that is cut off scrolls. A source file scrolls sideways when a line is longer than the view, and nothing gives way under a swipe.
 - Manage Workspaces shows each folder's path with the home folder as `~`.
-- The panel on the right, for usages and problems, stays closed until something needs it. The list of server problems opens with the first one. Once the user has closed it, a server that keeps failing only changes the mark in the top row.
+- The panel on the right, for usages and problems, stays closed until something needs it. The list of server problems opens with the first one. Once the user has closed it, a server that keeps failing only changes the mark at the bottom right.
 - **Focus is quiet.** The cursor alone shows that the source has it. Only a single control reached by the keyboard gets a ring, in a neutral color; a text field gets a neutral border, a list marks the row that the keyboard is on, and nothing larger is framed. After a use of the mouse no ring shows.
 - Light and dark follow the system.
 - The code reader is the first of several views. Later ones open in the same tabs, so no other part of the window assumes that a tab holds source code.
