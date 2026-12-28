@@ -76,8 +76,8 @@ function mainWindow(changes: Partial<MainState> = {}) {
       goForward: doing("forward"),
     },
     onSwitchView: doing("switch view"),
+    onFind: doing("find"),
     reader: {
-      find: doing("find"),
       jump: doing("jump"),
       findUsages: doing("usages"),
       showSignature: doing("signature"),
@@ -243,6 +243,7 @@ test("what can't be done now is disabled, and does nothing", () => {
   const bare = mainWindow({
     shown: undefined,
     onSwitchView: undefined,
+    onFind: undefined,
     reader: null,
     installedCopy: undefined,
     onToggleSidebar: () => {},

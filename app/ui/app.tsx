@@ -4,6 +4,7 @@ import {
   type ComponentProps,
   type ReactNode,
   type RefObject,
+  useCallback,
   useMemo,
   useRef,
   useState,
@@ -112,8 +113,7 @@ function useApp(host: Host) {
     onToggleSidebar: sidebar.toggle,
     onCloseTab: closingOf(files, page, sidebar),
     history: historyOf(files, jumps, page),
-    onSwitchView: switchingOf(files, jumps, page),
-    reader: page.reader,
+    ...readingOf(files, jumps, page),
     installedCopy: selected && files.spotOf(selected).installedCopy,
     onGoTo: (place) => jumps.goTo({ place }),
     builds,
@@ -156,8 +156,13 @@ function usePageParts(workspace: string | undefined) {
   const source = useRef<HTMLElement>(null);
   const main = useRef<HTMLElement>(null);
   const [reader, setReader] = useState<Reader | null>(null);
+  const newestReader = useRef<Reader>(null);
+  const readerRef = useCallback((now: Reader | null) => {
+    newestReader.current = now;
+    setReader(now);
+  }, []);
   const sourceFocus = useSourceFocus(source, workspace);
-  return { source, main, sourceFocus, reader, setReader };
+  return { source, main, sourceFocus, reader, newestReader, readerRef };
 }
 
 /** Whatever names a repository here then says which one it is. */
@@ -192,6 +197,13 @@ function historyOf(
   };
 }
 
+/** What can be done with the open file's text, in the view that it has. */
+function readingOf(files: OpenFiles, jumps: Jumps, page: PageParts) {
+  const { reader } = page;
+  const onSwitchView = switchingOf(files, jumps, page);
+  return { reader, onSwitchView, onFind: findingOf(page, onSwitchView) };
+}
+
 /** A page that can't be drawn has its source in its place already. */
 function switchingOf(
   { selected, contents, spotOf, switchView }: OpenFiles,
@@ -204,6 +216,19 @@ function switchingOf(
   return () => {
     jumps.forget();
     switchView(selected);
+  };
+}
+
+/** The source alone has a search, so a page gives way to it. */
+function findingOf(
+  { reader, newestReader }: PageParts,
+  onSwitchView: (() => void) | undefined,
+) {
+  if (reader) return reader.find;
+  if (!onSwitchView) return undefined;
+  return () => {
+    flushSync(onSwitchView);
+    (newestReader.current as Reader).find();
   };
 }
 
@@ -259,7 +284,7 @@ type MainWindow = ReturnType<typeof useApp>;
 /** What is open, and at its side what was asked about it. */
 function Page(app: MainWindow) {
   const { workspace, files, servers, builds, jumps } = app;
-  const { main, source, setReader } = app.page;
+  const { main, source, readerRef } = app.page;
   const focusAfterwards = [source, main];
   const { viewState } = files;
 
@@ -302,7 +327,7 @@ function Page(app: MainWindow) {
             onUsages={app.usages.find}
             onTrust={app.trust}
             textRef={source}
-            readerRef={setReader}
+            readerRef={readerRef}
           />
         )}
       </main>

@@ -323,3 +323,22 @@ test("a copy of the page is the text that it shows", async () => {
   await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
   expect(getSelection()?.toString().trim()).toBe("Read me\nSee a page & it");
 });
+
+test.for([
+  ["the page", () => shown().focus()],
+  ["the sidebar", () => row("README.md").click()],
+] as const)(
+  "a search from %s is in the source, at the same place",
+  async ([, focus]) => {
+    await openPage();
+    await scrollPageTo("word 40");
+    await focus();
+    await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
+    const field = page.getByRole("textbox", { name: "Find" });
+    await expect.element(field).toHaveFocus();
+    await expect.element(shownPage).not.toBeInTheDocument();
+    expect(firstVisibleLine()).toBe("word 40");
+    await userEvent.keyboard("word 41{Enter}");
+    await expect.poll(() => selection().text).toBe("word 41");
+  },
+);

@@ -63,8 +63,10 @@ export interface MainState {
   };
   /** Only for a file that can show as a page and as its source. */
   onSwitchView: (() => void) | undefined;
-  /** Only while a tab shows a file's text. */
-  reader: Reader | null;
+  /** None while no tab shows a text, as its page or its source. */
+  onFind: (() => void) | undefined;
+  /** Only while a tab shows a file's source. */
+  reader: Omit<Reader, "find"> | null;
   /** Of the declaration in front, if it was found through one. */
   installedCopy: Place | null | undefined;
   onGoTo(place: Place): void;
@@ -170,8 +172,8 @@ function readerCommands(state: MainState): Command[] {
       id: "source.find",
       title: "Find in file",
       keys: "CmdOrCtrl+F",
-      isEnabled,
-      run: () => reader?.find(),
+      isEnabled: state.onFind !== undefined,
+      run: () => state.onFind?.(),
     },
     {
       id: "source.declaration",
