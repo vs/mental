@@ -381,10 +381,9 @@ test("F6 finds usages", async () => {
 });
 
 const usages = async (app: App, folder: string, path: string, at: string) => {
-  const { skipped, searching } = (await app.usages(folder, path, at)) as {
-    skipped: object[];
-    searching: string[];
-  };
+  const reply = await app.usages(folder, path, at);
+  assert(reply.ok, JSON.stringify(reply));
+  const { skipped, searching } = reply;
   return { skipped, searching };
 };
 
