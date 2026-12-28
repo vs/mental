@@ -106,17 +106,8 @@ test("the page goes to the line at the top of the source", async () => {
   await openPage();
   await switcher.click();
   await expect.element(source).toBeVisible();
-  scroller().scrollTop = 0;
-  const line = page.getByText("word 100", { exact: true });
-  await vi.waitFor(
-    () => {
-      scroller().scrollTop += 200;
-      expect(line.elements()).toHaveLength(1);
-    },
-    { interval: 5 },
-  );
-  const lineTop = () => line.element().getBoundingClientRect().top;
-  scroller().scrollTop += lineTop() - scroller().getBoundingClientRect().top;
+  const linesAbove = LONG.split("\n").indexOf("word 100");
+  scroller().scrollTop = ABOVE_FIRST_LINE + linesAbove * LINE_HEIGHT;
   await expect.poll(firstVisibleLine).toBe("word 100");
   await scrollIsTold();
   await switcher.click();
