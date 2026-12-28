@@ -7,10 +7,9 @@ import {
   realpath,
   rm,
   symlink,
-  writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import * as fc from "fast-check";
 import {
   afterEach,
@@ -26,7 +25,7 @@ import {
   rustFlagsHiding,
 } from "../scripts/local-paths.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
-import { writeFiles } from "./support/written-files.ts";
+import { put, writeFiles } from "./support/written-files.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
@@ -44,10 +43,8 @@ afterEach(() => void vi.unstubAllEnvs());
 const NAMES_IT = "holds the path /Users/someone";
 const app = () => join(root, "Mental.app");
 
-async function put(path: string, content: string | Buffer) {
-  await mkdir(dirname(join(app(), path)), { recursive: true });
-  await writeFile(join(app(), path), content);
-}
+const putInApp = (path: string, content: string | Buffer) =>
+  put(join(app(), path), content);
 
 test.each([
   ["in UTF-8", Buffer.from(`at ${HOME}/a.rs`)],
@@ -64,7 +61,7 @@ test.each([
     Buffer.concat([Buffer.from(HOME), Buffer.from([byte])]),
   ]),
 ])("a file with the path %s is named", async (_, content) => {
-  await put("Contents/Resources/deep/mentalc", content);
+  await putInApp("Contents/Resources/deep/mentalc", content);
   await expect(refuseLocalPaths(app(), [HOME])).rejects.toThrow(
     `${app()}/Contents/Resources/deep/mentalc ${NAMES_IT}`,
   );
@@ -85,27 +82,27 @@ test.each([
   ["another case", HOME.toLowerCase()],
   ["nothing", ""],
 ])("a file with %s isn't refused", async (_, content) => {
-  await put("Contents/a", content);
+  await putInApp("Contents/a", content);
   await refuseLocalPaths(app(), [HOME]);
 });
 
 test("each folder is looked for, and a link's target too", async () => {
-  await put("a", "nothing");
+  await putInApp("a", "nothing");
   await symlink(`${HOME}/x`, join(app(), "link"));
   await expect(refuseLocalPaths(app(), [HOME])).rejects.toThrow(
     `${app()}/link ${NAMES_IT}`,
   );
   await rm(join(app(), "link"));
-  await put("b", "see /opt/checkout/a");
+  await putInApp("b", "see /opt/checkout/a");
   await expect(
     refuseLocalPaths(app(), [HOME, "/opt/checkout"]),
   ).rejects.toThrow(`${app()}/b holds the path /opt/checkout`);
 });
 
 test("only the file that is passed over may name a folder", async () => {
-  await put("ty", `at ${HOME}`);
+  await putInApp("ty", `at ${HOME}`);
   await refuseLocalPaths(app(), [HOME], join(app(), "ty"));
-  await put("deep/ty", `at ${HOME}`);
+  await putInApp("deep/ty", `at ${HOME}`);
   await expect(
     refuseLocalPaths(app(), [HOME], join(app(), "ty")),
   ).rejects.toThrow(`${app()}/deep/ty ${NAMES_IT}`);
@@ -122,7 +119,7 @@ test("a path is found wherever the parts that a file is read in end", async () =
       next,
       async (before, partBytes, encoding, after) => {
         const text = Buffer.from(HOME + after, encoding);
-        await put("a", Buffer.concat([Buffer.alloc(before, "-"), text]));
+        await putInApp("a", Buffer.concat([Buffer.alloc(before, "-"), text]));
         const refused = await refuseLocalPaths(
           app(),
           [HOME],
@@ -140,7 +137,7 @@ test("a path is found wherever the parts that a file is read in end", async () =
 });
 
 test("a path of regular expression characters is only itself", async () => {
-  await put("a", "/Users/jo+n (x)/a");
+  await putInApp("a", "/Users/jo+n (x)/a");
   await expect(refuseLocalPaths(app(), ["/Users/jo+n (x)"])).rejects.toThrow(
     "holds the path /Users/jo+n (x)",
   );

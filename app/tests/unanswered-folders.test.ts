@@ -121,11 +121,12 @@ function homeAt(home: string): void {
   onTestFinished(() => void vi.unstubAllEnvs());
 }
 
-/** What the first list after a start gives, or that it took too long. */
-async function firstList(limitMs: number) {
-  const late = pause(SYSTEM_WAIT.timeout, "late", { ref: false });
-  return Promise.race([storeOf(limitMs).list(), late]);
-}
+/** What the work gives, or that it took too long. */
+const orLate = <T>(work: Promise<T>) =>
+  Promise.race([work, pause(SYSTEM_WAIT.timeout, "late", { ref: false })]);
+
+/** What the first list after a start gives. */
+const firstList = (limitMs: number) => orLate(storeOf(limitMs).list());
 
 test("a home folder that doesn't answer holds up no list", async () => {
   const { shared, live } = await filledStore(PATIENT_MS);
@@ -272,9 +273,6 @@ async function hideIdentity(folder: string) {
     answer: () => volume.resolve(),
   };
 }
-
-const orLate = <T>(work: Promise<T>) =>
-  Promise.race([work, pause(SYSTEM_WAIT.timeout, "late", { ref: false })]);
 
 test("a shown folder is added though one of the workspace doesn't answer", async () => {
   const { store, shared, live } = await filledStore(BRIEF_MS);

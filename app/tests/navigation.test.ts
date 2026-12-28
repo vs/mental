@@ -15,7 +15,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual, promisify } from "node:util";
 import {
@@ -29,7 +29,6 @@ import {
   vi,
 } from "vitest";
 import { dispatch } from "../desktop/dispatch.ts";
-import { follow } from "../desktop/files/follow.ts";
 import { desktopHandlers } from "../desktop/handlers.ts";
 import { Settings } from "../desktop/settings.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
@@ -53,7 +52,8 @@ import {
   waitWhile,
 } from "./support/stand-in.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
-import { followNothing } from "./support/told-changes.ts";
+import { followNothing, tellChange } from "./support/told-changes.ts";
+import { put } from "./support/written-files.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
@@ -90,12 +90,6 @@ beforeEach(() => {
   followNothing();
   return prepare();
 });
-
-/** Writes a file, with every folder on its way. */
-async function write(path: string, text: string): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, text);
-}
 
 /** Asks the desktop part, and gives the problem of the first server. */
 function handlersOf(store: WorkspaceStore) {
@@ -281,7 +275,7 @@ const refused = (category: string, message: string) => ({
 
 test("F5 jumps to declarations", async () => {
   const { shared, svcLive, svcCopy, svcIndex, base, tool } = fixture;
-  await write(join(svcLive, "unknown.py"), "nowhere()\n");
+  await put(join(svcLive, "unknown.py"), "nowhere()\n");
   const app = await openApp([shared, svcLive, svcCopy, svcIndex, base, tool]);
   const client = await app.at(shared, "src/shared/client.py", "Client:");
   expect(await app.jump(svcLive, "main.py", "Client()")).toEqual(
@@ -450,11 +444,11 @@ test("a repository with a package of the name but no path to it is named in Rust
   expect(await ask()).toEqual(named);
   const middle = join(root, "crates/middle");
   await cp(registryCrate, middle, { recursive: true });
-  await write(
+  await put(
     join(middle, "Cargo.toml"),
     '[package]\nname = "middle"\nversion = "0.1.0"\nedition = "2024"\n\n[dependencies]\nbase = "0.1.0"\n',
   );
-  await write(join(middle, "src/lib.rs"), "pub use base::greet;\n");
+  await put(join(middle, "src/lib.rs"), "pub use base::greet;\n");
   const manifest = join(tool, "Cargo.toml");
   const text = await readFile(manifest, "utf8");
   await writeFile(manifest, text.replace('base = "', 'middle = "'));
@@ -531,16 +525,16 @@ test("a repository with a package of the name but no path to it isn't named if o
   const mono = join(root, "mono");
   const member = (name: string, needs: string) =>
     `[[package]]\nname = "${name}"\nversion = "1"\nsource = { editable = "${name}" }\ndependencies = [${needs}]\n`;
-  await write(
+  await put(
     join(mono, "pyproject.toml"),
     '[tool.uv.workspace]\nmembers = ["api", "lib"]\n',
   );
-  await write(
+  await put(
     join(mono, "uv.lock"),
     `version = 1\n[manifest]\nmembers = ["api", "lib"]\n${member("api", "")}${member("lib", '{ name = "shared" }')}[[package]]\nname = "shared"\nversion = "1"\nsource = { registry = "https://pypi.org/simple" }\n`,
   );
   for (const name of ["api", "lib"]) {
-    await write(
+    await put(
       join(mono, name, "pyproject.toml"),
       `[project]\nname = "${name}"\nversion = "1"\n`,
     );
@@ -582,7 +576,7 @@ test("a repository with a package of the name but no path to it can use a parame
 /** Gives a rust-analyzer that does something else in one repository. */
 async function strangeIn(repository: string, instead: string): Promise<string> {
   const program = join(fixture.root, "strange");
-  await write(
+  await put(
     program,
     `#!/bin/sh\n[ "$1" != --version ] && [ "$(pwd -P)" = '${await realpath(repository)}' ] && ${instead}\nexec '${RUST_ANALYZER}' "$@"\n`,
   );
@@ -689,7 +683,7 @@ test("usages are found from a declaration whose own repository's server fails", 
 test("usages of a parameter are searched where it is declared and where the search began", async () => {
   const { shared, svcLive, svcCopy } = fixture;
   for (const folder of [svcLive, svcCopy]) {
-    await write(
+    await put(
       join(folder, "named.py"),
       'from shared.client import Client\n\nClient().fetch(name="a")\n',
     );
@@ -723,7 +717,7 @@ test("usages of a parameter are searched where it is declared and where the sear
 
 test("usages of a parameter are all listed when nobody else can use it", async () => {
   const { shared, svcLive, base, tool } = fixture;
-  await write(
+  await put(
     join(svcLive, "named.py"),
     'from shared.client import Client\n\nClient().fetch(name="a")\n',
   );
@@ -747,11 +741,11 @@ test("usages of a parameter are all listed when nobody else can use it", async (
 
 test("usages of an attribute that a method declares are in each repository", async () => {
   const { shared, svcLive } = fixture;
-  await write(
+  await put(
     join(shared, "src/shared/sized.py"),
     "class Sized:\n    def __init__(self) -> None:\n        self.size = 1\n\n    def twice(self) -> int:\n        return self.size * 2\n",
   );
-  await write(
+  await put(
     join(svcLive, "sized.py"),
     "from shared.sized import Sized\n\nSized().size\n",
   );
@@ -771,9 +765,9 @@ test("usages of an attribute that a method declares are in each repository", asy
 
 test("usages of the first name in a module are found by another name", async () => {
   const { shared, svcLive } = fixture;
-  await write(join(shared, "src/shared/first.py"), "first = 1\n");
-  await write(join(shared, "src/shared/second.py"), "\nfirst = 1\n");
-  await write(
+  await put(join(shared, "src/shared/first.py"), "first = 1\n");
+  await put(join(shared, "src/shared/second.py"), "\nfirst = 1\n");
+  await put(
     join(svcLive, "first.py"),
     "from shared.first import first as other\n\nother\nimport shared.second\n",
   );
@@ -792,16 +786,16 @@ test("usages are searched beyond a repository that can't be asked", async () => 
   const { root, base, tool } = fixture;
   const top = join(root, "top");
   await cp(tool, top, { recursive: true });
-  await write(join(tool, "src/lib.rs"), "pub use base::greet;\n");
-  await write(
+  await put(join(tool, "src/lib.rs"), "pub use base::greet;\n");
+  await put(
     join(top, "Cargo.toml"),
     '[package]\nname = "top"\nversion = "0.1.0"\nedition = "2024"\n\n[dependencies]\ntool = { path = "../tool" }\n',
   );
-  await write(
+  await put(
     join(top, "Cargo.lock"),
     `${await readFile(join(tool, "Cargo.lock"), "utf8")}\n[[package]]\nname = "top"\nversion = "0.1.0"\ndependencies = [\n "tool",\n]\n`,
   );
-  await write(
+  await put(
     join(top, "src/main.rs"),
     'use tool::greet;\n\nfn main() {\n    greet("top");\n}\n',
   );
@@ -876,7 +870,7 @@ test.each<[string, string, (copy: string) => Promise<unknown>, string]>([
       { recursive: true },
     );
     await change(join(svcCopy, PACKAGES, "alib/__init__.py"));
-    await write(join(svcCopy, "alpha.py"), "from alib import Alpha\nAlpha()\n");
+    await put(join(svcCopy, "alpha.py"), "from alib import Alpha\nAlpha()\n");
     const app = await openApp([shared, svcLive, svcCopy]);
     const result = await app.usages(svcLive, "main.py", "Alpha()");
     assert(result.ok);
@@ -895,7 +889,7 @@ test("usages of what Cargo installs are in each repository that uses it", async 
   const { root, tool } = fixture;
   await installBase();
   await installStandardLibrary();
-  await write(
+  await put(
     join(tool, "src/main.rs"),
     'fn main() { base::greet("a"); let _ = std::Vec; }\n',
   );
@@ -935,7 +929,7 @@ test("usages of a library are searched in no repository whose file of the same p
 test("usages in Rust's library name a repository whose toolchain hasn't its sources", async () => {
   const { root, base, tool } = fixture;
   await installStandardLibrary();
-  await write(join(tool, "src/main.rs"), "fn main() { let _ = std::Vec; }\n");
+  await put(join(tool, "src/main.rs"), "fn main() { let _ = std::Vec; }\n");
   const rustc = join(programs, "rustc");
   const [shebang, ...rest] = (await readFile(rustc, "utf8")).split("\n");
   const bare = `[ "$*" = "--print sysroot" ] && [ "$(pwd -P)" = '${await realpath(base)}' ] && echo '${root}' && exit`;
@@ -990,11 +984,11 @@ test("F8 searches by name", async () => {
 
 test("symbols are found with what they are declared in", async () => {
   const { shared, base } = fixture;
-  await write(
+  await put(
     join(shared, "src/shared/box.py"),
     "class Box:\n    def unpack(self): ...\n",
   );
-  await write(
+  await put(
     join(base, "src/lib.rs"),
     "pub struct Case;\n\nimpl Case {\n    pub fn unpack(&self) {}\n}\n\npub const UNPACKED: u8 = 1;\n",
   );
@@ -1009,7 +1003,7 @@ test("symbols are found with what they are declared in", async () => {
 
 test("a declaration leads to itself, an import elsewhere, and a name assigned again to each", async () => {
   const { shared, svcLive } = fixture;
-  await write(
+  await put(
     join(svcLive, "own.py"),
     `from shared.client import Client
 
@@ -1062,11 +1056,11 @@ again = "2"
 
 test("F8 shows the signature on hover", async () => {
   const { shared, svcLive, svcCopy, base, tool } = fixture;
-  await write(
+  await put(
     join(shared, "src/shared/typed.py"),
     'def fetch(name: str) -> int:\n    """Fetches it."""\n    return 1\n',
   );
-  await write(
+  await put(
     join(svcLive, "typed.py"),
     "from shared.typed import fetch\n\nfetch('a')\n",
   );
@@ -1118,7 +1112,7 @@ test("jumps in a folder whose name needs escaping", async () => {
 
 test("counts columns after an emoji", async () => {
   const { shared, svcLive, base, tool } = fixture;
-  await write(
+  await put(
     join(svcLive, "emoji.py"),
     'def one(name): return name\nprint("🎉🎉", one("a")); "🎉"; two = 2; print(two)\n',
   );
@@ -1169,14 +1163,6 @@ test("jumps to the new line after a change on disk", async () => {
   }
 });
 
-/** What the system tells of a folder that is followed, which can take it minutes. */
-function reportChange(folder: string, path: string): void {
-  const call = vi
-    .mocked(follow)
-    .mock.calls.findLast(([watched]) => watched === folder);
-  call?.[1]([path]);
-}
-
 describe("a file the server hasn't open", () => {
   test.each([
     [
@@ -1203,7 +1189,7 @@ describe("a file the server hasn't open", () => {
     "in %s is known once it is added, and once it is deleted",
     async (_, { from, path, use }, { to, target, text }, left) => {
       const [user, holder] = [fixture[from], fixture[to]];
-      await write(join(user, path), use);
+      await put(join(user, path), use);
       const app = await openApp([...new Set([user, holder, fixture.base])]);
       await app.ask("files.list", { repository: app.idOf(user) });
       await app.ask("links.list", { workspace: app.workspace });
@@ -1211,7 +1197,7 @@ describe("a file the server hasn't open", () => {
       expect((await jump()).ok).toBe(true);
       const file = join(holder, target);
       await writeFile(file, text);
-      reportChange(holder, target);
+      tellChange(holder, target);
       const declared = found(direct(await app.at(holder, target, "late(")));
       await vi.waitFor(async () => expect(await jump()).toEqual(declared), {
         timeout: 10_000,
@@ -1236,7 +1222,7 @@ test("rust-analyzer is told of a change that the system reports", async () => {
   const app = await openApp([tool], true, server.program);
   await app.ask("files.list", { repository: app.idOf(tool) });
   expect(await app.jump(tool, "src/main.rs", "greet;")).toEqual(found());
-  reportChange(tool, "src/main.rs");
+  tellChange(tool, "src/main.rs");
   const { href } = pathToFileURL(join(tool, "src/main.rs"));
   await vi.waitFor(
     async () =>
@@ -1256,12 +1242,12 @@ test.each([
 ])("lines that end with %s are counted as the page does", async (_, end) => {
   const { svcLive, base, tool } = fixture;
   const text = ["\uFEFFdef one(): ...", "", "def two(): one()", "two(); one()"];
-  await write(join(svcLive, "ends.py"), text.join(end));
-  await write(
+  await put(join(svcLive, "ends.py"), text.join(end));
+  await put(
     join(base, "src/lib.rs"),
     ["\uFEFFpub fn first() {}", "", "pub fn greet() { first() }"].join(end),
   );
-  await write(
+  await put(
     join(tool, "src/main.rs"),
     ["\uFEFFfn main() { base::first(); }", "fn b() { base::greet(); }"].join(
       end,
@@ -1328,7 +1314,7 @@ test("Python's own names open as library code, and nothing is written at home", 
   await mkdir(home);
   vi.stubEnv("HOME", home);
   vi.stubEnv("XDG_CACHE_HOME", undefined);
-  await write(join(svcLive, "own.py"), "import os\nrepr(os.name)\n");
+  await put(join(svcLive, "own.py"), "import os\nrepr(os.name)\n");
   const app = await openApp([svcLive]);
   expect(await app.jump(svcLive, "own.py", "repr")).toMatchObject({
     value: [
@@ -1364,13 +1350,13 @@ async function installStandardLibrary(crate = ""): Promise<string> {
   };
   for (const [name, needs] of Object.entries(crates)) {
     const needed = needs.map((need) => `${need} = { path = "../${need}" }\n`);
-    await write(
+    await put(
       join(library, name, "Cargo.toml"),
       `[package]\nname = "${name}"\nversion = "0.0.0"\nedition = "2024"\n\n[dependencies]\n${needed.join("")}${name === "std" ? crate : ""}`,
     );
-    await write(join(library, name, "src/lib.rs"), "pub struct Vec;\n");
+    await put(join(library, name, "src/lib.rs"), "pub struct Vec;\n");
   }
-  await write(
+  await put(
     join(library, "Cargo.toml"),
     `[workspace]\nresolver = "3"\nmembers = ${JSON.stringify(Object.keys(crates))}\n`,
   );
@@ -1378,7 +1364,7 @@ async function installStandardLibrary(crate = ""): Promise<string> {
   await symlink(join(stdout.trim(), "bin"), join(sysroot, "bin"));
   const rustc = join(programs, "rustc");
   onTestFinished(() => rm(rustc));
-  await write(
+  await put(
     rustc,
     `#!/bin/sh\nPATH="\${PATH#*:}"\n[ "$*" = "--print sysroot" ] && echo '${sysroot}' || exec rustc "$@"\n`,
   );
@@ -1392,8 +1378,8 @@ async function watchCargo(folder: string) {
   const [log, hold] = [join(root, "cargo-runs"), join(root, "cargo-waits")];
   const cargo = join(programs, "cargo");
   onTestFinished(() => rm(cargo));
-  await write(log, "");
-  await write(
+  await put(log, "");
+  await put(
     cargo,
     `#!/bin/sh\nPATH="\${PATH#*:}"\nif [ "$(pwd -P)" = '${await realpath(folder)}' ]; then\n  echo run >> '${log}'\n  ${waitWhile(`-e '${hold}'`, root)}\nfi\nexec cargo "$@"\n`,
   );
@@ -1427,7 +1413,7 @@ async function installBase(): Promise<string> {
     join(copy, ".cargo-checksum.json"),
     JSON.stringify({ files: {}, package: NO_SUM }),
   );
-  await write(
+  await put(
     join(root, "cargo-home/config.toml"),
     `[source.crates-io]\nreplace-with = "crates"\n[source.crates]\ndirectory = ${JSON.stringify(crates)}\n`,
   );
@@ -1450,7 +1436,7 @@ test("a jump in Rust opens a registry crate and the standard library", async () 
   const { tool } = fixture;
   const copy = await installBase();
   const library = await installStandardLibrary();
-  await write(
+  await put(
     join(tool, "src/main.rs"),
     'fn main() { base::greet("a"); let _ = std::Vec; }\n',
   );
@@ -1503,11 +1489,11 @@ describe("in a repository with both languages", () => {
 /** Has `tool` hold Python beside its Rust, with a `greet` in each. */
 async function openBothLanguages() {
   const { base, tool } = fixture;
-  await write(
+  await put(
     join(tool, "pyproject.toml"),
     '[project]\nname = "tool"\nversion = "1"\n',
   );
-  await write(join(tool, "greet.py"), "def greet(): ...\ngreet()\n");
+  await put(join(tool, "greet.py"), "def greet(): ...\ngreet()\n");
   return openApp([base, tool]);
 }
 
@@ -1522,8 +1508,8 @@ async function copied(
   const inCopy = join(svcCopy, PACKAGES, "shared/client.py");
   await writeFile(inCopy, copy);
   await rm(join(shared, "src"), { recursive: true });
-  await write(join(shared, module), added);
-  await write(join(svcCopy, "use.py"), use);
+  await put(join(shared, module), added);
+  await put(join(svcCopy, "use.py"), use);
   const app = await openApp([shared, svcCopy]);
   return {
     app,
@@ -1592,8 +1578,8 @@ describe("in an installed copy", () => {
       "from shared import Client\n",
     );
     const again = "from .client import Client as Client\n";
-    await write(join(svcCopy, PACKAGES, "shared/__init__.py"), again);
-    await write(join(shared, "src/shared/__init__.py"), again);
+    await put(join(svcCopy, PACKAGES, "shared/__init__.py"), again);
+    await put(join(shared, "src/shared/__init__.py"), again);
     expect(await jump("Client")).toEqual(
       found(throughCopy(await inAdded("Client:"), await inCopy("Client:"))),
     );
@@ -1632,8 +1618,8 @@ describe("an installed copy's module", () => {
       `${inPackages},,\n`,
     );
     await rm(join(shared, "src"), { recursive: true });
-    await write(join(shared, module), `# Newer.\n${METHOD}`);
-    await write(join(svcCopy, "use.py"), `from ${name} import Client\n`);
+    await put(join(shared, module), `# Newer.\n${METHOD}`);
+    await put(join(svcCopy, "use.py"), `from ${name} import Client\n`);
     const app = await openApp([shared, svcCopy]);
     expect(await app.jump(svcCopy, "use.py", "Client")).toEqual(
       found(
@@ -1864,7 +1850,7 @@ test("a repository whose copy isn't from the folder that its files have is named
   await askFor(["outer", "../mono"], ["shared", "../mono/b"]);
   expect(await users()).toEqual(named);
   await installedFrom(inner);
-  await write(
+  await put(
     join(svcCopy, PACKAGES, "outer-1.0.0.dist-info/direct_url.json"),
     JSON.stringify({ url: pathToFileURL(root).href, dir_info: {} }),
   );
@@ -1932,10 +1918,10 @@ test.each<[string, ...Layout]>([
     const info = "shared-1.0.0.dist-info";
     const text = await readFile(copyIn(svcCopy), "utf8");
     await rm(join(site, "shared"), { recursive: true });
-    await write(join(mono, folder, module), text);
-    await write(join(site, installed), text);
+    await put(join(mono, folder, module), text);
+    await put(join(site, installed), text);
     await writeFile(join(site, info, "RECORD"), `${installed},,\n`);
-    await write(
+    await put(
       join(mono, folder, "pyproject.toml"),
       '[project]\nname = "shared"\nversion = "1"\n',
     );
@@ -2075,7 +2061,7 @@ describe("the added source of an installed copy", () => {
     const { shared } = fixture;
     const beside = join(shared, "shared/client.py");
     const { jump, inCopy, inAdded } = await copied(METHOD, METHOD, USES_METHOD);
-    await write(beside, METHOD);
+    await put(beside, METHOD);
     expect(await jump("fetch()")).toEqual(
       found(throughCopy(await inAdded("fetch"), await inCopy("fetch"))),
     );

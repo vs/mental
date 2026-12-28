@@ -1,5 +1,5 @@
-import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
 import { expect, onTestFinished, vi } from "vitest";
 import { dispatch } from "../../desktop/dispatch.ts";
 import type { Failure } from "../../desktop/failure.ts";
@@ -9,6 +9,7 @@ import { WorkspaceStore } from "../../desktop/workspaces.ts";
 import { events } from "../../host/contract.ts";
 import { type Fixture, makeFixture } from "./fixture.ts";
 import { standInWindows } from "./stand-in-windows.ts";
+import { put } from "./written-files.ts";
 
 export interface Opened {
   store: WorkspaceStore;
@@ -48,8 +49,7 @@ export async function makeWork(): Promise<Work> {
     folder,
     put: async (...paths) => {
       for (const path of paths) {
-        await mkdir(dirname(join(folder, path)), { recursive: true });
-        await writeFile(join(folder, path), `${path}\n`);
+        await put(join(folder, path), `${path}\n`);
       }
     },
     opened: (path, limitMs) =>

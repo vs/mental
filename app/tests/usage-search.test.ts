@@ -27,6 +27,7 @@ import { addFolders } from "./support/added-folders.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import type { ServerPlan } from "./support/servers.ts";
 import { standInPool } from "./support/stand-in-pool.ts";
+import { put } from "./support/written-files.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
@@ -762,8 +763,7 @@ test("the declaration in the standard library's own file isn't searched for", as
 test("the declaration in ty's stubs is asked at in every Python repository", async () => {
   const { root, svcCopy, svcLive } = fixture;
   const stub = join(stubsIn(join(root, "caches")), "stdlib/builtins.pyi");
-  await mkdir(join(stub, ".."), { recursive: true });
-  await writeFile(stub, "class Client: ...\n");
+  await put(stub, "class Client: ...\n");
   await rm(join(svcCopy, ".venv"), { recursive: true });
   const answers = { [DEFINITION]: location(stub) };
   const { whole, idOf } = await openSearch({

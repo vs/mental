@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { z } from "zod";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
+import { put } from "./support/written-files.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
@@ -57,8 +58,7 @@ async function rulesBrokenByImport(
   file: string,
   imported: string,
 ): Promise<string[]> {
-  await mkdir(join(folder, file, ".."), { recursive: true });
-  await writeFile(join(folder, file), `import "${imported}";\n`);
+  await put(join(folder, file), `import "${imported}";\n`);
   const { stdout } = await promisify(execFile)(
     join(app, "node_modules/.bin/depcruise"),
     ["--config", ".dependency-cruiser.cjs", "--output-type", "json", "."],

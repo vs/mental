@@ -8,7 +8,6 @@ import {
   rm,
   stat,
   symlink,
-  writeFile,
 } from "node:fs/promises";
 import { tmpdir, userInfo } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -40,6 +39,7 @@ import { assertOnDisk } from "./support/on-disk.ts";
 import { standIn } from "./support/stand-in.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
 import { unchangingRepository } from "./support/unchanging-repository.ts";
+import { put } from "./support/written-files.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
@@ -85,11 +85,6 @@ const sysroot = () => join(fixture.root, "toolchain");
 const standard = () => join(sysroot(), "lib/rustlib/src/rust/library");
 const registry = (name: string) =>
   join(fixture.root, "cargo/registry/src/index", name);
-
-async function put(path: string, text = ""): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, text);
-}
 
 async function rustcSays(sysroot: string) {
   const script = `[ "$1" = --version ] && echo 'rustc 1.99.0 (abc 2026)' || printf %b '${sysroot}'`;

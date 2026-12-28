@@ -1,7 +1,8 @@
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { writeFiles } from "./written-files.ts";
 
 /** The added repositories the tests share, each as its canonical path. */
 export interface Fixture {
@@ -251,14 +252,6 @@ const RUST_REPOSITORIES: Files = {
       'use base::greet;\n\nfn main() {\n    println!("{}", greet("tool").0);\n}\n',
   }),
 };
-
-async function writeFiles(root: string, files: Files): Promise<void> {
-  for (const [path, text] of Object.entries(files)) {
-    const target = join(root, path);
-    await mkdir(dirname(target), { recursive: true });
-    await writeFile(target, text);
-  }
-}
 
 /** `folder` is the name of a folder to have around the repositories. */
 export async function makeFixture(folder = ""): Promise<Fixture> {

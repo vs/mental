@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
   chmod,
-  mkdir,
   mkdtemp,
   realpath,
   rename,
@@ -10,7 +9,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, join } from "node:path";
 import {
   setImmediate as nextTurn,
   setTimeout as pause,
@@ -28,6 +27,7 @@ import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
 import { addFolders } from "./support/added-folders.ts";
 import type { ServerPlan } from "./support/servers.ts";
 import { standInPool } from "./support/stand-in-pool.ts";
+import { put } from "./support/written-files.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
@@ -47,8 +47,7 @@ beforeEach(async () => {
 
 async function write(...paths: string[]): Promise<void> {
   for (const path of paths) {
-    await mkdir(dirname(join(root, path)), { recursive: true });
-    await writeFile(join(root, path), "");
+    await put(join(root, path));
   }
 }
 

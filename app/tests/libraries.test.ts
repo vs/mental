@@ -26,6 +26,7 @@ import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
 import { assertOnDisk } from "./support/on-disk.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
 import { unchangingRepository } from "./support/unchanging-repository.ts";
+import { put } from "./support/written-files.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
@@ -62,11 +63,6 @@ const asking = new AbortController().signal;
 const libraries = (path = folder) =>
   librariesOf(unchangingRepository(repositoryAt(path)), asking);
 const problem = async () => (await libraries()).problems[0];
-
-async function put(path: string, text: string): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, text);
-}
 
 interface Installed {
   name: string;

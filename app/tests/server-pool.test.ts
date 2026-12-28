@@ -1,5 +1,5 @@
-import { chmod, mkdir, writeFile } from "node:fs/promises";
-import { dirname, join, relative } from "node:path";
+import { chmod, writeFile } from "node:fs/promises";
+import { join, relative } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -22,6 +22,7 @@ import {
   standInServer,
 } from "./support/servers.ts";
 import { expectEnded } from "./support/stand-in.ts";
+import { writeFiles } from "./support/written-files.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
@@ -1090,17 +1091,13 @@ describe("a change on disk", () => {
   });
 
   test("is told to rust-analyzer without what Cargo and others keep", async () => {
-    const kept = {
+    await writeFiles(fixture.base, {
       "target/CACHEDIR.TAG": "",
       "target/debug/out.rs": "",
       "node_modules/one/lib.rs": "",
       ".git/one.rs": "",
       "src/target/mod.rs": "",
-    };
-    for (const [path, text] of Object.entries(kept)) {
-      await mkdir(dirname(join(fixture.base, path)), { recursive: true });
-      await writeFile(join(fixture.base, path), text);
-    }
+    });
     expect((await toldOf("rust", [""])).sort()).toEqual([
       ["Cargo.lock", CHANGED],
       ["Cargo.toml", CHANGED],

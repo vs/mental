@@ -9,7 +9,7 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import * as fc from "fast-check";
 import {
@@ -48,6 +48,7 @@ import {
   quietWatch,
   tellChange,
 } from "./support/told-changes.ts";
+import { put } from "./support/written-files.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
 
@@ -113,11 +114,6 @@ async function added(folders: string[], trusted: string[] = []) {
         ...problem,
       })),
   };
-}
-
-async function put(path: string, text: string): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, text);
 }
 
 const pyproject = (name: string, ...needs: string[]) =>

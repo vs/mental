@@ -1,12 +1,5 @@
-import {
-  chmod,
-  mkdir,
-  readFile,
-  rm,
-  truncate,
-  writeFile,
-} from "node:fs/promises";
-import { delimiter, dirname, join } from "node:path";
+import { chmod, readFile, rm, truncate, writeFile } from "node:fs/promises";
+import { delimiter, join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import type { Page } from "playwright";
 import { expect, onTestFinished, test, vi } from "vitest";
@@ -22,6 +15,7 @@ import {
 import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
 import { standIn } from "./support/stand-in.ts";
 import { savedTab, stateOf } from "./support/view-state.ts";
+import { put } from "./support/written-files.ts";
 
 const STARTS = 5;
 const LINE = "line = 1000\n";
@@ -119,9 +113,8 @@ async function withSavedTabs() {
   const { dataFolder, services, shared, store } = await twoWorkspaces();
   await store.open(services);
   const state = join(dataFolder, "view-states", `${services}.json`);
-  await mkdir(dirname(state), { recursive: true });
   const tabs = ["gone.py", "long.py"].map((path) => savedTab(shared, path));
-  await writeFile(state, JSON.stringify(stateOf(tabs)));
+  await put(state, JSON.stringify(stateOf(tabs)));
   return { dataFolder, state };
 }
 
