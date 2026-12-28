@@ -14,6 +14,7 @@ import {
   showFiles,
   shownTab,
   tab,
+  tellChanged,
 } from "../support/shown-files.tsx";
 import { switchable, workspaceList } from "../support/workspace-list.ts";
 
@@ -127,6 +128,46 @@ test("beside a file that can't be read, the focus stays in the page", async () =
   await userEvent.keyboard(CLOSE);
   await expect.element(shownTab).toHaveAccessibleName("a.py");
   await expect.element(page.getByRole("main")).toHaveFocus();
+});
+
+test.each([
+  ["with the focus gives it to the page", () => {}, true],
+  [
+    "with the focus, in a window without it, gives it to the page",
+    // What the browser sends when the window itself loses the focus.
+    (focused: HTMLElement) =>
+      focused.dispatchEvent(new FocusEvent("focusout", { bubbles: true })),
+    true,
+  ],
+  [
+    "after the focus was taken from it gives it to nothing",
+    (focused: HTMLElement) => focused.blur(),
+    false,
+  ],
+])("a message that ends by itself %s", async (_, leave, hasFocus) => {
+  let isReadable = false;
+  const host = await showFiles(disk, {
+    "files.read": () =>
+      isReadable
+        ? { ok: true, value: { kind: "text", text: "# a", highlight: true } }
+        : {
+            ok: false,
+            error: { category: "unavailable", message: "Not now." },
+          },
+  });
+  await openLasting("a.py");
+  const again = button("Try again").element() as HTMLElement;
+  again.focus();
+  leave(again);
+  isReadable = true;
+  tellChanged(host, "a.py");
+  await expect.element(source("a.py")).toBeVisible();
+  await expect.element(page.getByText("Not now.")).not.toBeInTheDocument();
+  // The focus is given only after the text is drawn.
+  await new Promise((later) => setTimeout(later, 300));
+  expect(document.activeElement).toBe(
+    hasFocus ? panel.element() : document.body,
+  );
 });
 
 test("a held key closes one tab, and the focus stays in the sidebar", async () => {

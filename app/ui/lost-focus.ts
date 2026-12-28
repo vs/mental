@@ -1,14 +1,28 @@
-import {
-  type RefObject,
-  useEffect,
-  useEffectEvent,
-  useLayoutEffect,
-  useRef,
-} from "react";
+import { type RefObject, useEffect, useEffectEvent } from "react";
 
 let isGiving = false;
 /** Whether the focus that comes in now comes from here, not from the user. */
 export const isFocusGiven = () => isGiving;
+
+/** What had the focus last, unless the user took it from there to nothing. */
+let last: Element | undefined;
+document.addEventListener("focusin", ({ target }) => {
+  last = target as Element;
+});
+document.addEventListener("focusout", () => {
+  // Until then, what is being removed is still there. What has the focus as the
+  // window itself loses it keeps it.
+  queueMicrotask(() => {
+    const isNowhere = document.activeElement === document.body;
+    if (isNowhere && last?.isConnected && !closesWithoutFocus(last)) {
+      last = undefined;
+    }
+  });
+});
+
+/** An open menu or dialog has the focus until it closes. */
+const closesWithoutFocus = (element: Element) =>
+  element.closest("[popover], dialog") !== null;
 
 /**
  * Focuses the first target there is, if nothing has the focus. Doesn't scroll
@@ -24,32 +38,16 @@ export function restoreLostFocus(
   isGiving = false;
 }
 
-/** When `active` ends and took the focused element away, focuses a target. */
+/** When `active` ends and what had the focus is gone, focuses a target. */
 export function useRestoreLostFocusAfter(
   active: boolean,
   ...targets: RefObject<HTMLElement | null>[]
 ): void {
-  const restore = useEffectEvent(() => restoreLostFocus(...targets));
+  const restore = useEffectEvent(() => {
+    if (last?.isConnected === false) restoreLostFocus(...targets);
+  });
   useEffect(() => {
     if (!active) return;
     return () => restore();
   }, [active]);
-}
-
-/** When the component goes and its `part` had the focus, focuses a target. */
-export function useGiveFocusOn(
-  part: RefObject<HTMLElement | null>,
-  ...targets: RefObject<HTMLElement | null>[]
-): void {
-  const hadFocus = useRef(false);
-  const restore = useEffectEvent(() => {
-    if (hadFocus.current) restoreLostFocus(...targets);
-  });
-  useLayoutEffect(() => {
-    const shown = part.current as HTMLElement;
-    return () => {
-      hadFocus.current = shown.contains(document.activeElement);
-    };
-  }, [part]);
-  useEffect(() => () => restore(), []);
 }

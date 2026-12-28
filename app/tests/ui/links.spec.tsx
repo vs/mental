@@ -381,14 +381,15 @@ test("the sidebar stays where it is scrolled when what goes away had no focus", 
   tellChanged(host, "uv.lock");
   await expect.element(linkTo("svc-copy")).not.toBeInTheDocument();
   expect(inSight.getBoundingClientRect().top).toBeCloseTo(top, 0);
+  expect(document.activeElement).toBe(document.body);
 
-  (document.activeElement as HTMLElement).blur();
   repositories[1] = { ...(repositories[1] as Repository), state: "missing" };
   host.tell("workspace.changed", { dropped: [], located: [] });
   await expect
     .element(page.getByRole("button", { name: /^between-0 is missing/ }))
     .toBeInTheDocument();
   expect(inSight.getBoundingClientRect().top).toBeCloseTo(top, 0);
+  expect(document.activeElement).toBe(document.body);
 });
 
 test("a link looks like a row of the sidebar, and says that it leads on", async () => {

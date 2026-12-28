@@ -49,6 +49,10 @@ export function MenuAt(
         ref={ref}
         className={`menu beside ${className}`}
         onToggle={({ newState }) => newState === "closed" && onClose()}
+        // The focus stays where the closed menu gives it back.
+        onKeyDownCapture={(event) =>
+          event.key === "Tab" && event.preventDefault()
+        }
         {...menuProps}
       />
     </>

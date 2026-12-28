@@ -17,11 +17,7 @@ import { mainCommands, type Reader } from "./commands.ts";
 import { type Jumps, useJumps } from "./jumps.ts";
 import { useLastInput } from "./last-input.ts";
 import { useLinks } from "./links.tsx";
-import {
-  restoreLostFocus,
-  useGiveFocusOn,
-  useRestoreLostFocusAfter,
-} from "./lost-focus.ts";
+import { restoreLostFocus, useRestoreLostFocusAfter } from "./lost-focus.ts";
 import { Actions, NameSearch, usePicked } from "./name-search.tsx";
 import { type OpenFiles, useOpenFiles } from "./open-files.ts";
 import { Palette } from "./palette.tsx";
@@ -350,13 +346,11 @@ function Notice(props: {
   focusAfterwards: RefObject<HTMLElement | null>[];
 }) {
   const { message, viewState, focusAfterwards } = props;
-  const alert = useRef<HTMLDivElement>(null);
-  useGiveFocusOn(alert, ...focusAfterwards);
+  useRestoreLostFocusAfter(true, ...focusAfterwards);
   return (
     <Problem
       message={message}
       buttons={[{ label: "Close", onClick: viewState.closeNotice }]}
-      alertRef={alert}
     />
   );
 }
