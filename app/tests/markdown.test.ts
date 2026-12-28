@@ -739,6 +739,9 @@ test("counts the letters beyond ASCII for each block, not for the file", () => {
   const half = letters(mostOf(costOfLetters, 10) / 2);
   expect(() => pageOf(`${half}\n\n${half}`)).not.toThrow();
   expect(() => pageOf(`${half}*${half}*${half}`)).toThrow("too many parts");
+});
+
+test("counts no letters of ASCII", () => {
   expect(() => pageOf("x".repeat(1_900_000))).not.toThrow();
 });
 
