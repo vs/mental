@@ -24,8 +24,8 @@ import { Palette } from "./palette.tsx";
 import { Problem } from "./problem.tsx";
 import { ProblemsPanel } from "./problems.tsx";
 import { Servers, useServers } from "./servers.tsx";
-import { Sidebar } from "./sidebar.tsx";
 import type { SidePanelProps } from "./side-panel.tsx";
+import { Sidebar } from "./sidebar.tsx";
 import { type SidebarState, useSidebar } from "./sidebar-state.ts";
 import { SidebarToggle } from "./sidebar-toggle.tsx";
 import { useSourceFocus } from "./source-focus.ts";
@@ -34,8 +34,8 @@ import type { Spot } from "./state/history.ts";
 import { isMarkdown } from "./state/markdown.ts";
 import { toldApart } from "./state/tabs.ts";
 import { Switcher } from "./switcher.tsx";
-import { useCommands } from "./use-commands.ts";
 import { UsagesPanel, useUsages } from "./usages.tsx";
+import { useCommands } from "./use-commands.ts";
 import { Problems, useWorkspaces } from "./workspaces.tsx";
 
 export function App({ host }: { host: Host }) {

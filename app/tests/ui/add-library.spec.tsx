@@ -265,6 +265,27 @@ test("the focus stays where the user took it meanwhile", async () => {
   await expect.element(section).toHaveFocus();
 });
 
+test("a folder that is added after the focus was given up leads nowhere", async () => {
+  const answer = Promise.withResolvers<void>();
+  const repositories = [shared];
+  await showLibraries([report], {
+    "workspace.list": () =>
+      workspaceList([{ ...services, repositories: [...repositories] }]),
+    "workspace.addLibrary": async () => {
+      await answer.promise;
+      repositories.push(added);
+      return { ok: true, value: added };
+    },
+  });
+  await add.click();
+  (add.element() as HTMLElement).blur();
+  answer.resolve();
+  await expect
+    .element(button("report"))
+    .toHaveAttribute("aria-expanded", "false");
+  expect(document.activeElement).toBe(document.body);
+});
+
 test("an answer after the workspace was switched leads nowhere", async () => {
   const answer = Promise.withResolvers<void>();
   let found = [services, tools];

@@ -365,6 +365,19 @@ test("a refused name takes no focus back from where it went", async () => {
   await expect.element(entry("Tools")).toHaveFocus();
 });
 
+test("a workspace that shows by itself takes no focus from nowhere", async () => {
+  const found = [services, tools];
+  const host = showManage(found);
+  await entry("Services").click();
+  (entry("Services").element() as HTMLElement).blur();
+  found.shift();
+  host.tell("workspace.changed", { ...nothing, dropped: [shared.id] });
+  await expect.element(heading("Tools")).toBeVisible();
+  // The focus would be given only after the workspace is drawn.
+  await new Promise((later) => setTimeout(later, 100));
+  expect(document.activeElement).toBe(document.body);
+});
+
 test("a blank name is not sent", async () => {
   const first = showManage([]);
   await nameField.fill("  ");

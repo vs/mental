@@ -1,5 +1,5 @@
 import { type RefObject, useEffect, useLayoutEffect, useState } from "react";
-import { restoreLostFocus } from "./lost-focus.ts";
+import { focusIfNone } from "./lost-focus.ts";
 
 export type SourceFocus = ReturnType<typeof useSourceFocus>;
 
@@ -27,7 +27,7 @@ export function useSourceFocus(
   }, []);
   // The text is drawn some time after the state came.
   useLayoutEffect(() => {
-    if (isAwaited) restoreLostFocus(source);
+    if (isAwaited) focusIfNone(source);
   });
 
   return {

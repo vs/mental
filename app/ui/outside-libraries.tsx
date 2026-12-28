@@ -9,7 +9,7 @@ import {
 import type { Library, Params, Reply, Repository } from "../host/contract.ts";
 import { visiblePath, visibleText } from "../host/visible-text.ts";
 import { onFirstClick } from "./first-click.ts";
-import { useRestoreLostFocusAfter } from "./lost-focus.ts";
+import { isFocusLost, useRestoreLostFocusAfter } from "./lost-focus.ts";
 import { type OutsideLibrary, outsideLibraries } from "./state/libraries.ts";
 
 /** Gives nothing if it asked nothing, since something else is under way. */
@@ -36,7 +36,7 @@ export function OutsideLibraries(props: {
     const added = repositories.find(({ path }) => path === adding.current);
     if (!added) return;
     adding.current = undefined;
-    if (document.activeElement === document.body) onLead(added);
+    if (isFocusLost()) onLead(added);
   });
 
   async function add({ name, localPath }: OutsideLibrary): Promise<void> {

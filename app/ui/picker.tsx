@@ -11,7 +11,7 @@ import {
   useState,
 } from "react";
 import { flushSync } from "react-dom";
-import { restoreLostFocus, useRestoreLostFocusAfter } from "./lost-focus.ts";
+import { focusIfNone, useRestoreLostFocusAfter } from "./lost-focus.ts";
 import { isShortcut, revealActive, useKeptPlace } from "./rows-in-sight.ts";
 
 const ROW_PITCH = 30;
@@ -60,7 +60,7 @@ export function Picker<Value>(props: PickerProps<Value>) {
   const { dialog, close } = useModal(props.onClose, props.focusAfterwards);
   const picking = usePicking(props, close);
   const { list, items, active } = picking;
-  useEffect(() => restoreLostFocus(input));
+  useEffect(() => focusIfNone(input));
 
   return (
     <dialog ref={dialog} closedby="any" className="picker" aria-label={label}>

@@ -109,6 +109,18 @@ test("the key closes the tab shown, and the next source takes the focus", async 
   await expect.element(row("a.py")).toBeVisible();
 });
 
+test("the key closes the tab shown without a focus, and gives it to nothing", async () => {
+  await showFiles(disk);
+  await openLasting("a.py", "b.py");
+  await source("b.py").click();
+  (document.activeElement as HTMLElement).blur();
+  for (const left of [["a.py"], []]) {
+    await userEvent.keyboard(CLOSE);
+    await expect.poll(names).toEqual(left);
+    expect(document.activeElement).toBe(document.body);
+  }
+});
+
 test("beside a file that can't be read, the focus stays in the page", async () => {
   await showFiles(disk, {
     "files.read": ({ path }) =>
