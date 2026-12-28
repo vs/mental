@@ -100,6 +100,16 @@ test("switches within a long paragraph at the text at the top", async () => {
   expect(Math.abs(Number(line) - 100)).toBeLessThanOrEqual(4);
 });
 
+test("the source is at its very top once the page is scrolled back there", async () => {
+  await openPage();
+  await scrollPageTo("word 40");
+  shown().scrollTop = 0;
+  await scrollIsTold();
+  await switcher.click();
+  await expect.element(source).toBeVisible();
+  expect(scroller().scrollTop).toBe(0);
+});
+
 test("the page goes to the line at the top of the source", async () => {
   await openPage();
   await switcher.click();
