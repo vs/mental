@@ -56,7 +56,12 @@ const spot = fc
       { requiredKeys: ["view"] },
     ),
   )
-  .map(([at, more]) => ({ ...at, ...more }));
+  .map(([at, more]) => ({
+    ...at,
+    ...more,
+    // Of a Markdown file alone.
+    ...(more.view === "page" && { path: `${at.path}.md` }),
+  }));
 
 const tree: fc.Arbitrary<SavedTree> = fc.record({
   open: fc.boolean(),

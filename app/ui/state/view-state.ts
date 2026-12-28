@@ -145,17 +145,15 @@ function spotFrom(saved: SavedPlace): Spot {
     place,
     anchor,
     scrollTop,
-    view: view ?? viewBefore(saved),
+    view: isMarkdown(place.path) ? (view ?? viewBefore(saved)) : "source",
     topLine,
     installedCopy,
   };
 }
 
 /** Before a tab had a view, a Markdown file left at its start was a page. */
-const viewBefore = ({ path, line, column, scrollTop }: SavedPlace) =>
-  isMarkdown(path) && line === 0 && column === 0 && scrollTop === 0
-    ? "page"
-    : "source";
+const viewBefore = ({ line, column, scrollTop }: SavedPlace) =>
+  line === 0 && column === 0 && scrollTop === 0 ? "page" : "source";
 
 /** What was opened before the state came, as if it was opened after it. */
 export function joinedTabs(before: TabsState, now: TabsState): TabsState {

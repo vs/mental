@@ -4,6 +4,7 @@ import {
   MOST_SAVED_FOLDERS,
   MOST_SAVED_PLACES,
   MOST_SAVED_TABS,
+  type SavedPlace,
   viewState,
 } from "../host/contract.ts";
 import { noHistory, type Spot, visit } from "../ui/state/history.ts";
@@ -96,16 +97,24 @@ test.each([
   ["a.py", { line: 0, column: 0, scrollTop: 0 }, "source"],
 ])(
   "%s left at %o before a tab had a view is shown as its %s",
-  (path, left, view) => {
-    const place = { repository, path, ...left };
-    const { spots } = restored({
-      ...nothingOpen,
-      tabs: [{ ...place, lasting: true }],
-      active: 0,
-    });
-    expect(spots.map((spot) => spot.view)).toEqual([view]);
-  },
+  (path, left, view) => expect(viewOnceRestored(path, left)).toBe(view),
 );
+
+test.each([
+  ["a.md", "page"],
+  ["a.py", "source"],
+])("%s that is saved as a page is shown as its %s", (path, view) => {
+  const left = { line: 0, column: 0, view: "page" } as const;
+  expect(viewOnceRestored(path, left)).toBe(view);
+});
+
+function viewOnceRestored(
+  path: string,
+  left: Omit<SavedPlace, "repository" | "path">,
+) {
+  const tabs = [{ repository, path, ...left, lasting: true }];
+  return restored({ ...nothingOpen, tabs, active: 0 }).spots[0]?.view;
+}
 
 test("no text of a file is saved, and no scroll above its top", () => {
   const left: Spot = {
