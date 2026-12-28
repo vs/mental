@@ -241,11 +241,7 @@ function Page(app: MainWindow) {
   const { main, source } = app.page;
   const focusAfterwards = [source, main];
   const { viewState } = files;
-
-  function closeNotice() {
-    flushSync(viewState.closeNotice);
-    restoreLostFocus(...focusAfterwards);
-  }
+  useRestoreLostFocusAfter(viewState.notice !== undefined, ...focusAfterwards);
 
   function open(spot: Spot) {
     // The source takes the focus from what is around it.
@@ -273,7 +269,7 @@ function Page(app: MainWindow) {
         {viewState.notice && (
           <Problem
             message={viewState.notice}
-            buttons={[{ label: "Close", onClick: closeNotice }]}
+            buttons={[{ label: "Close", onClick: viewState.closeNotice }]}
           />
         )}
         {app.listed && (

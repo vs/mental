@@ -1186,3 +1186,12 @@ test("a sidebar that was hidden and shown again stays shown when its state comes
   await expect.poll(said).toBe("");
   await expect.element(navigation).toBeVisible();
 });
+
+test("what is said closes by itself and gives the focus to the page", async () => {
+  await restartLate(stateOf([tabAt("a.py", 100)]), async () => {
+    await expect.element(button("Close"), { timeout: 4_000 }).toBeVisible();
+    (button("Close").element() as HTMLElement).focus();
+  });
+  await expect.poll(said).toBe("");
+  await expect.element(page.getByRole("main")).toHaveFocus();
+});
