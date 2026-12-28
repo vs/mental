@@ -44,38 +44,49 @@ const SCRIPTS =
     " ",
   );
 
-/** The characters of one font and direction, as the inside of a class of them. */
-const KNOWN = [
-  // With the Latin and general punctuation, and the lines of drawn tables.
-  "\\p{sc=Latin}\\p{sc=Greek}\\p{sc=Cyrillic}\\p{sc=Inherited}\\0-\\u024f\\u2000-\\u206f\\u2500-\\u259f",
-  ...["\\p{scx=Hiragana}\\p{scx=Katakana}"]
-    .concat(SCRIPTS.map((script) => `\\p{scx=${script}}`))
-    // With the punctuation of East Asia.
-    .map((own) => `${own}\\p{sc=Inherited}\\s\\u3000-\\u303f\\uff00-\\uff0f`),
+/**
+ * The characters that are laid out as one run. Digits, symbols and punctuation
+ * that all scripts share are in none: they go with the letters around them.
+ */
+const LETTERS = [
+  "\\p{scx=Latin}\\p{scx=Greek}\\p{scx=Cyrillic}",
+  "\\p{scx=Hiragana}\\p{scx=Katakana}",
+  ...SCRIPTS.map((script) => `\\p{scx=${script}}`),
 ];
-const RARE = new RegExp(`[^${KNOWN.join("")}]`, "gu");
 /** What is of no known script is one character. */
 const RUNS = new RegExp(
-  [...KNOWN.map((own) => `[${own}]+`), "."].join("|"),
+  [...LETTERS.map((own) => `[${own}]+`), "."].join("|"),
   "gsu",
 );
+const SHARED = /[\p{scx=Common}\p{scx=Inherited}]+/gu;
+/** Besides letters: signs of direction, controls, and emoji, drawn in color. */
+const SET_APART =
+  /(?![\t\n])[\p{Bidi_C}\p{Cc}]|\p{Emoji_Presentation}|\ufe0f/gu;
+
+const COLOR_EMOJI =
+  /(?:\p{RI}{2}|\p{Emoji}\ufe0f|(?!\p{RI})\p{Emoji_Presentation})(?![\ufe0e\u20e0])/gu;
+const EMOJI = /\p{Emoji_Presentation}|(?=[\u{1f000}-\u{1ffff}])\p{Emoji}/gu;
 
 /** What makes a text slow to lay out, apart from its length. */
 export interface LayoutCost {
-  /** Of the script or the direction, and control characters. */
+  /** Of the script, the direction, or between text and emoji. */
   changes: number;
-  /** Characters of no known script, each of which can need a font of its own. */
-  rare: number;
+  /** Beyond ASCII. One that is repeated, as in a drawn line, counts once. */
+  symbols: number;
+  /** Emoji to draw as text, for which the browser tries all the fonts there are. */
+  textEmoji: number;
   /** Characters beyond ASCII, whose lines cost more the longer their block is. */
   foreign: number;
 }
 
 export function layoutCost(text: string): LayoutCost {
-  const runs = text.match(RUNS)?.length ?? 1;
+  const count = (pattern: RegExp, within = text) =>
+    within.match(pattern)?.length ?? 0;
+  const runs = count(RUNS, text.replace(SHARED, ""));
   return {
-    changes:
-      runs - 1 + (text.match(/(?![\t\n])[\p{Bidi_C}\p{Cc}]/gu)?.length ?? 0),
-    rare: text.match(RARE)?.length ?? 0,
-    foreign: text.match(/[^\0-\x7f]/gu)?.length ?? 0,
+    changes: Math.max(runs - 1, 0) + count(SET_APART),
+    symbols: count(/(?![\0-\x7f])(\p{S})\1*/gu),
+    textEmoji: count(EMOJI, text.replace(COLOR_EMOJI, "")),
+    foreign: count(/[^\0-\x7f]/gu),
   };
 }

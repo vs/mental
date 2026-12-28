@@ -93,10 +93,9 @@ export const MOST_PARTS = 100_000;
 export const MOST_LED = 2_000_000;
 /** Of colored code. */
 export const CODE_PER_PART = 5;
-/** What a change of script or direction in a text costs. */
+/** What a change of script, of direction or to an emoji costs. */
 const PARTS_PER_CHANGE = 4;
-/** What a character of no known script costs besides. */
-const PARTS_PER_RARE = 16;
+const PARTS_PER_TEXT_EMOJI = 100;
 const FOREIGN_PER_PART = 20;
 /** A block costs the square of its characters beyond ASCII by this, as well. */
 const FOREIGN_PER_ROOT = 400;
@@ -197,8 +196,9 @@ function partsOf(node: Node): number {
 
 /** Counts a text of the block that is read, as it is drawn. */
 function countText(file: File, text: string): void {
-  const { changes, rare, foreign } = layoutCost(text);
-  file.parts += changes * PARTS_PER_CHANGE + rare * PARTS_PER_RARE;
+  const { changes, symbols, textEmoji, foreign } = layoutCost(text);
+  file.parts += changes * PARTS_PER_CHANGE + symbols;
+  file.parts += textEmoji * PARTS_PER_TEXT_EMOJI;
   file.parts -= costOf(file.foreign);
   file.foreign += foreign;
   file.parts += costOf(file.foreign);

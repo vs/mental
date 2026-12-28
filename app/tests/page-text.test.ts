@@ -71,14 +71,21 @@ test.each<[string, string, number]>([
   ["nothing", "", 0],
   ["prose of one script", "Plain words, 12 of them.", 0],
   ["scripts that share a font", "word слово λόγος — “é”", 0],
-  ["a table drawn with lines", "┌──┐\n│ a│", 0],
   ["Hebrew", "שלום עולם", 0],
   ["Hebrew after a word", "a שלום", 1],
   ["Hebrew between words", "a שלום b", 2],
   ["Japanese, by its two kinds of letters", "これは日本語です。", 2],
   ["Hindi with its marks", "नमस्ते दुनिया।", 0],
-  ["symbols, one by one", "a∀∀∀", 3],
-  ["emoji, one by one", "😀😀", 1],
+  [
+    "Chinese with its punctuation",
+    "说明：「先」，再；吗？“好”…１～３、￥５",
+    0,
+  ],
+  ["Korean with digits and full stops", "버전 3.12 이상. (필수)", 0],
+  ["half-width letters", "ｶﾞｰ「カー」", 0],
+  ["symbols, after any letters", "a ∀→ か →√✓ か", 1],
+  ["emoji, one by one", "a 😀😀 b", 2],
+  ["a symbol that is drawn as an emoji", "⚠ ⚠️", 1],
   ["letters of a rare script, one by one", "ᚠᚢᚦ", 2],
   ["control characters, beside each character", "a\u0001b\u0085c\n\td", 2],
   ["signs of direction, beside each character", "a\u{202e}b\u{2066}c", 2],
@@ -87,11 +94,21 @@ test.each<[string, string, number]>([
 });
 
 test.each<[string, string, number]>([
-  ["none", "word слово 你好 これは नमस्ते שלום — ├─┤", 0],
-  ["symbols and emoji", "a ∀ 😀 b", 2],
-  ["letters of a rare script", "ᚠᚢ ᚦ", 3],
-])("counts characters of no known script: %s", (_, text, expected) => {
-  expect(layoutCost(text).rare).toBe(expected);
+  ["none", "a+b=$2 — “你好，：１” ①", 0],
+  ["those of any kind", "a ∀ → ✓ € 😀 か", 5],
+  ["a drawn line", "├────┤ ── ==", 4],
+])("counts symbols: %s", (_, text, expected) => {
+  expect(layoutCost(text).symbols).toBe(expected);
+});
+
+test.each<[string, string, number]>([
+  ["none", "😀 🗑️ 🇫🇷🇩🇪 👨‍👩‍👧 👍🏽 1️⃣ ⚠ ⚠\ufe0e ✔ 7", 0],
+  ["pictures without the sign for color", "🗑 🛠", 2],
+  ["emoji with the sign for text", "😀\ufe0e ✅\ufe0e", 2],
+  ["emoji that are crossed out", "😀\u20e0", 1],
+  ["half a flag", "🇫🇷🇩", 1],
+])("counts emoji to draw as text: %s", (_, text, expected) => {
+  expect(layoutCost(text).textEmoji).toBe(expected);
 });
 
 test.each<[string, string, number]>([

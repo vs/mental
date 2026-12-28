@@ -696,25 +696,31 @@ function mostOf(costOf: (count: number) => number, beside: number): number {
 const long = "x".repeat(MOST_COLORED);
 const costOfLetters = (count: number) => count / 20 + (count / 400) ** 2;
 
-test.each<[string, (count: number) => string, number]>([
-  // The paragraph and its text are two parts, and the first letter no change.
-  ["a line", (count) => `-${"ש- ".repeat(count)}`, 2],
-  ["code", (count) => `~~~\n${long}${"ש- ".repeat(count)}\n~~~`, 1],
-  ["HTML", (count) => `<!--${"ש- ".repeat(count)}-->`, 1],
-  ["front matter", (count) => `---\na: ${"ש- ".repeat(count)}\n---\n`, 0],
+const costOfChanges = (count: number) => 2 * 4 * count + costOfLetters(count);
+
+test.each<[string, (text: string) => string, number]>([
+  // The paragraph and its text are two parts.
+  ["a line", (text) => text, 2],
+  ["code", (text) => `~~~\n${long}${text}\n~~~`, 1],
+  ["HTML", (text) => `<!--${text}-->`, 1],
+  ["front matter", (text) => `---\na: ${text}\n---\n`, 0],
 ])("limits the changes of script in %s", (_, make, beside) => {
-  const costOf = (count: number) => 2 * 4 * count + costOfLetters(count);
-  const most = mostOf(costOf, beside);
-  expect(() => pageOf(make(most))).not.toThrow();
-  expect(() => pageOf(make(most + 1))).toThrow("too many parts");
+  const most = mostOf(costOfChanges, beside);
+  expect(() => pageOf(make(`a${"שa ".repeat(most)}`))).not.toThrow();
+  expect(() => pageOf(make(`a${"שa ".repeat(most + 1)}`))).toThrow(
+    "too many parts",
+  );
 });
 
-test("limits the characters of no known script", () => {
-  const costOf = (count: number) =>
-    2 * 4 * count + 16 * count + costOfLetters(count);
+test.each<[string, string, number]>([
+  ["symbols", "∀", 1],
+  ["emoji", "😀", 1 + 4],
+  ["emoji to draw as text", "🗑", 1 + 100],
+])("limits the %s", (_, symbol, cost) => {
+  const costOf = (count: number) => cost * count + costOfLetters(count);
   const most = mostOf(costOf, 2);
-  expect(() => pageOf(`-${"∀- ".repeat(most)}`)).not.toThrow();
-  expect(() => pageOf(`-${"∀- ".repeat(most + 1)}`)).toThrow("too many parts");
+  expect(() => pageOf(`${symbol} `.repeat(most))).not.toThrow();
+  expect(() => pageOf(`${symbol} `.repeat(most + 1))).toThrow("too many parts");
 });
 
 test.each<[string, (letters: string) => string, number]>([
