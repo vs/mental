@@ -36,6 +36,31 @@ const drawings = fc.oneof(
   { weight: 1, arbitrary: groups(false) },
 );
 
+/** Each group copies the next one, so that the copies multiply. */
+const chains = fc
+  .array(fc.integer({ min: 2, max: 4 }), { minLength: 7, maxLength: 7 })
+  .map((counts) =>
+    counts.map(
+      (count, at): Group => ({
+        around: -1,
+        copies: Array.from({ length: count }, () => at + 1),
+      }),
+    ),
+  );
+
+/** One more group copies what is missing, first the largest that still fits. */
+function filledTo(total: number, chain: Group[]): Group[] {
+  const copies: number[] = [];
+  const all = [...chain, { around: -1, copies: [] }];
+  const filled = [...all, { around: -1, copies }];
+  for (const at of all.keys()) {
+    copies.push(at);
+    while (countCopies(filled) <= total) copies.push(at);
+    copies.pop();
+  }
+  return filled;
+}
+
 function drawn(all: Group[]): Uint8Array {
   const inside = (parent: number): string =>
     all
@@ -82,6 +107,22 @@ test("the copies of a drawing are counted, whatever stands in or copies what", a
       expect(isTooRepeated(drawn(all))).toBe(countCopies(all) > MOST_COPIES);
     }),
     { numRuns: 40 },
+  );
+});
+
+test("a drawing may have as many copies as the limit, and not one more", async () => {
+  await fc.assert(
+    fc.property(chains, (chain) => {
+      for (const [total, isOver] of [
+        [MOST_COPIES, false],
+        [MOST_COPIES + 1, true],
+      ] as const) {
+        const all = filledTo(total, chain);
+        expect(countCopies(all)).toBe(total);
+        expect(isTooRepeated(drawn(all))).toBe(isOver);
+      }
+    }),
+    { numRuns: 4 },
   );
 });
 
