@@ -46,19 +46,18 @@ export type Crate = z.infer<typeof metadataText>["packages"][number];
  */
 export function cratesOf(printed: string, program: string): Crate[] {
   const { packages, resolve } = metadataText.parse(JSON.parse(printed));
-  const crates = new Map(packages.map((crate) => [crate.id, crate]));
-  const needs = new Map(resolve.nodes.map(({ id, deps }) => [id, deps]));
   const first = packages.find(({ name }) => name === program);
   if (!first) throw new Error(`Cargo.toml no longer has ${program}`);
-  const built = new Set([first]);
-  for (const { id } of built) {
-    for (const { pkg, dep_kinds } of needs.get(id) ?? []) {
-      const crate = crates.get(pkg);
+  const macros = new Set(packages.filter(isMacro).map(({ id }) => id));
+  const built = new Set([first.id]);
+  for (const id of built) {
+    const needs = resolve.nodes.filter((node) => node.id === id);
+    for (const { pkg, dep_kinds } of needs.flatMap(({ deps }) => deps)) {
       const isLinked = dep_kinds.some(({ kind }) => kind === null);
-      if (crate && isLinked && !isMacro(crate)) built.add(crate);
+      if (isLinked && !macros.has(pkg)) built.add(pkg);
     }
   }
-  return [...built];
+  return packages.filter(({ id }) => built.has(id));
 }
 
 function isMacro({ targets }: Crate): boolean {
