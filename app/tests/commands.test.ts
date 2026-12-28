@@ -379,6 +379,11 @@ const PARTS: Record<string, string[]> = {
     "(event) => setName(event.target.value)",
     "props.onCancel",
   ],
+  "markdown.tsx": [
+    "({ currentTarget }) => onScroll(currentTarget.scrollTop)",
+    "() => focusOn(backId(note, use))",
+    "() => focusOn(markId(note, use))",
+  ],
   "menu.tsx": ["moveFocus"],
   // The first closes the search and runs its command.
   "name-search.tsx": [

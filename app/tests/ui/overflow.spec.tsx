@@ -108,6 +108,35 @@ test("F28 stays in place sideways", async () => {
   expect(Object.keys(movable())).toEqual(["cm-scroller"]);
 });
 
+test.each([USUAL, SMALLEST])(
+  "of a page, only code, tables, HTML and front matter move, at %i x %i px",
+  async (...size) => {
+    await page.viewport(...size);
+    const word = "word".repeat(80);
+    const text = [
+      `# ${word}`,
+      `${word} \`${word}\` [${word}](${word}) ![${word}](x)`,
+      `> - [x] ${word}`,
+      `> [!note] ${word}\n> ${word}`,
+      `<p>${word}</p>`,
+      `\`\`\`\n${word}\n\`\`\``,
+      `|${" a |".repeat(80)}\n|${"---|".repeat(80)}`,
+      `One[^1]\n\n[^1]: ${word}`,
+    ];
+    await showFiles({ "a.md": `---\na: ${word}\n---\n${text.join("\n\n")}` });
+    await row("a.md").click();
+    const shown = page.getByRole("document", { name: "Page of a.md" });
+    await expect.element(shown).toHaveAttribute("aria-busy", "false");
+    await button("Sidebar").click();
+    expect(Object.keys(movable()).sort()).toEqual([
+      "code",
+      "front-matter",
+      "raw",
+      "table",
+    ]);
+  },
+);
+
 const TO_LINE_END = navigator.platform.startsWith("Mac")
   ? "{Meta>}{ArrowRight}{/Meta}"
   : "{End}";

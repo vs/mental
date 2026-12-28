@@ -233,9 +233,12 @@ test("a name that isn't UTF-8 passes the bridge unchanged", async () => {
   });
 });
 
-/** An app that shows the files of the only added repository. */
-async function launchWithShared() {
+/** An app that shows the files of the only added repository, and these. */
+async function launchWithShared(files: Record<string, string> = {}) {
   const { fixture, dataFolder, store, id } = await openServices();
+  for (const [name, text] of Object.entries(files)) {
+    await writeFile(join(fixture.shared, name), text);
+  }
   await store.add(id, fixture.shared);
   const app = await launchApp(dataFolder);
   const page = await app.firstWindow();
@@ -254,6 +257,20 @@ test("the built app runs its own ty for an open file, and ends it", async () => 
   expect(servers).toHaveLength(1);
   await endApp(app, quit);
   expect(() => process.kill(Number(servers[0]), 0)).toThrow("ESRCH");
+});
+
+test("shows a Markdown file as a page, and one too deep for it as source", async () => {
+  const { page } = await launchWithShared({
+    "GUIDE.md": "# The guide\n\n- [x] built\n\n<b>raw</b>\n",
+    "deep.md": `${">".repeat(10_000)} deep`,
+  });
+  await page.getByRole("treeitem", { name: "GUIDE.md" }).click();
+  await page.getByRole("heading", { name: "The guide", level: 1 }).waitFor();
+  await page.getByRole("img", { name: "Done" }).waitFor();
+  await page.getByText("<b>raw</b>").waitFor();
+  await page.getByRole("treeitem", { name: "deep.md" }).click();
+  await page.getByText("too involved to show as a page").waitFor();
+  await page.getByRole("textbox").waitFor();
 });
 
 test("R10 follows source across repositories", async () => {

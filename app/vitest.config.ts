@@ -1,5 +1,6 @@
 import react from "@vitejs/plugin-react";
 import { playwright } from "@vitest/browser-playwright";
+import { defaultClientConditions } from "vite";
 import { defineConfig } from "vitest/config";
 import { REAL_SYSTEM_MS } from "./tests/support/limits.ts";
 
@@ -33,7 +34,10 @@ export default defineConfig({
       {
         plugins: [react()],
         // Found late, a dependency reloads the page under a running test.
-        optimizeDeps: { entries: ["ui/*main.tsx", "tests/ui/**/*.spec.*"] },
+        optimizeDeps: {
+          entries: ["ui/*main.tsx", "ui/*-worker.ts", "tests/ui/**/*.spec.*"],
+        },
+        resolve: { conditions: ["worker", ...defaultClientConditions] },
         test: {
           name: "ui",
           include: ["tests/ui/**/*.spec.{ts,tsx}"],

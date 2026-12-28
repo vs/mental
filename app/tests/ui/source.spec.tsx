@@ -249,7 +249,7 @@ test("Python and Rust are colored, and other text isn't", async () => {
     "a.pyi": "class Client: pass",
     "b.rs": "pub struct Client;",
     "alias.py": "type Client = int",
-    "c.md": "class Client",
+    "c.txt": "class Client",
     "huge.py": { kind: "text", text: "class Client: pass", highlight: false },
   });
   const accent = async (word: string) => {
@@ -265,7 +265,7 @@ test("Python and Rust are colored, and other text isn't", async () => {
   expect(await accent("struct")).toBe(color);
   await row("alias.py").click();
   expect(await accent("type")).toBe(color);
-  await row("c.md").click();
+  await row("c.txt").click();
   expect(await accent("class Client")).not.toBe(color);
   await row("huge.py").click();
   expect(await accent("class Client: pass")).not.toBe(color);

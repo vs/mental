@@ -49,7 +49,7 @@ const disk = (): Disk => ({
   "a.py": PYTHON,
   "b.py": fileOf(lines(1, 200)),
   "c.rs": RUST,
-  "d.md": "Plain words",
+  "d.txt": "Plain words",
 });
 
 const names = ["Go to declaration", "Find usages", "Show signature"];
@@ -214,7 +214,7 @@ test.each([
     "fn told() { say!(let given) }",
     "let",
   ],
-  ["in a file without highlighting", "d.md", "Plain words", "words"],
+  ["in a file without highlighting", "d.txt", "Plain words", "words"],
 ])("the menu opens on a name %s", async (_, file, line, word) => {
   await open(file);
   await clickOn(line, word);
@@ -506,7 +506,7 @@ test.each([
 test("an action that can't be done says why, as its shortcut does", async () => {
   const message = "No language server knows this kind of file.";
   const error: HostError = { category: "unavailable", message };
-  await open("d.md", {
+  await open("d.txt", {
     "navigation.declaration": () => ({ ok: false, error }),
     "navigation.hover": () => ({ ok: false, error }),
   });

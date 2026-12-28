@@ -9,6 +9,8 @@ export interface Spot {
   anchor?: Point | undefined;
   /** Without it, the view puts the place's line in its middle. */
   scrollTop?: number | undefined;
+  /** The same of the file's page, for a file that has one beside its source. */
+  pageTop?: number | undefined;
   /**
    * The text the place was left in. Without it, as for a file whose text is too
    * large to keep with each place, the place is in the text that the file has.

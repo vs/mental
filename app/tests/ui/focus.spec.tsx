@@ -41,7 +41,7 @@ const WRITTEN_IN = `${FIELD}, [contenteditable=true]`;
 
 /**
  * By an outline of its own, of its active row or of what it says instead of its
- * contents, or by the caret in a text.
+ * contents, by the line over a page, or by the caret in a text.
  */
 function isFocusVisible(element: Element): boolean {
   const active = element.getAttribute("aria-activedescendant");
@@ -49,7 +49,10 @@ function isFocusVisible(element: Element): boolean {
     ? element.closest(".side-panel")?.querySelector("[role=status]")
     : element.querySelector(".no-source, .unread .problem");
   const shown = active ? document.getElementById(active) : said;
+  const { borderTopWidth } = getComputedStyle(element, "::before");
+  const isPageMarked = element.matches(".markdown") && borderTopWidth === "2px";
   return (
+    isPageMarked ||
     hasOutline(element) ||
     (shown ? hasOutline(shown) : false) ||
     element.matches(WRITTEN_IN)
@@ -125,6 +128,14 @@ async function openSource() {
   return host;
 }
 
+async function openPage() {
+  const wide = "word ".repeat(80);
+  const text = `One[^1]\n\n    ${wide}\n\n| a |\n|---|\n| \`${wide}\` |\n\n[^1]: note`;
+  await showFiles({ "a.md": text });
+  await row("a.md").click();
+  await expect.element(button("Footnote 1")).toBeVisible();
+}
+
 async function openBuild(build: Build) {
   const host = await openSource();
   host.tell("build.changed", build);
@@ -144,6 +155,7 @@ function openManage() {
 test.each<[string, () => Promise<unknown>]>([
   ["nothing open", () => showFiles({})],
   ["all of the main window open", openAll],
+  ["the page of a Markdown file open", openPage],
   [
     "a file closed again",
     async () => {

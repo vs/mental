@@ -34,7 +34,7 @@ import type { Point, Spot } from "./state/history.ts";
 import { fileName } from "./state/tabs.ts";
 import { positionAfter, smallestChange } from "./state/text-change.ts";
 
-interface SourceViewProps {
+export interface SourceViewProps {
   content: FileContent;
   /** Where the view opens. Later, the view keeps its own place. */
   spot: Spot;

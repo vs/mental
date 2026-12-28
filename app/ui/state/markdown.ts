@@ -22,14 +22,14 @@ interface Raw {
   text: string;
 }
 
-interface Callout {
+export interface Callout {
   kind: "callout";
   name: string;
   title: Inline[];
   blocks: Block[];
 }
 
-interface List {
+export interface List {
   kind: "list";
   /** Without it, the list has no numbers. */
   start: number | undefined;
@@ -37,7 +37,7 @@ interface List {
   items: { isDone: boolean | undefined; blocks: Block[] }[];
 }
 
-interface Table {
+export interface Table {
   kind: "table";
   aligned: ("left" | "right" | "center" | null)[];
   head: Inline[][];
@@ -55,7 +55,7 @@ export type Block =
   | { kind: "rule" }
   | Raw;
 
-interface Footnote {
+export interface Footnote {
   /** How many marks lead to it. */
   uses: number;
   blocks: Block[];
