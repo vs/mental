@@ -7,6 +7,7 @@ import {
   Menu,
   screen,
   session,
+  shell,
 } from "electron";
 import { join } from "node:path";
 import { Failure } from "./failure.ts";
@@ -27,6 +28,7 @@ const windows = new AppWindows({
   Menu,
   dialog,
   screen,
+  shell,
 });
 const { handlers, showFirst, stop } = desktopHandlers(
   new WorkspaceStore(dataFolder),

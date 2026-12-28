@@ -111,6 +111,7 @@ export const recorded: Answers = {
     ok: true,
     value: { kind: "text", text: "class Client:\n    pass\n", highlight: true },
   }),
+  "web.open": () => ({ ok: true, value: undefined }),
   "navigation.declaration": (place) => ({
     ok: true,
     value: [{ place, installedCopy: null, problem: null }],

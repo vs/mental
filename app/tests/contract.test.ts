@@ -107,6 +107,7 @@ test("both hosts keep the contract", async () => {
     const file = await ask("files.read", { repository, path: String(path) });
     await ask("files.gone", { files: [{ repository, path: String(path) }] });
     expect(file.kind).toBe("text");
+    await ask("web.open", { address: "https://elsewhere.example/" });
     const start = { path: "src/shared/client.py", line: 0, column: 6 };
     const place = { repository, ...start };
     expect(await ask("navigation.declaration", place)).toEqual([

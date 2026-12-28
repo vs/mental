@@ -36,6 +36,7 @@ import {
   type PageName,
   requests,
 } from "../host/contract.ts";
+import { MOST_ADDRESS } from "../host/web-address.ts";
 import { REAL_SYSTEM_MS, SYSTEM_WAIT } from "./support/limits.ts";
 import { recorded } from "./support/recorded-host.ts";
 
@@ -132,6 +133,7 @@ function standInElectron(dataFolder: string) {
     },
   };
   const dialog = standInDialog();
+  const shell = { openExternal: vi.fn(async (_address: string) => {}) };
   const Menu = {
     buildFromTemplate: (template: MenuItem[]) => template,
     setApplicationMenu: vi.fn((_menu: MenuItem[]) => {}),
@@ -145,6 +147,7 @@ function standInElectron(dataFolder: string) {
     session: standInSession(kept),
     ipcMain,
     dialog,
+    shell,
   };
   const call = (name: string, ...values: unknown[]) => kept[name]?.(...values);
   return { parts, windows, askers, call };
@@ -743,6 +746,100 @@ test("a windowless app refuses to ask for a program", async () => {
   expect(electron.parts.dialog.showOpenDialog).not.toHaveBeenCalled();
 });
 
+const ADDRESS = "https://elsewhere.example/a?b#c";
+
+/** Sends the program's own messages, as the page does. */
+async function runMainToBrowse() {
+  const given = await runMain(Promise.resolve());
+  // The program's own copy, whose failures it knows as such.
+  const { dispatch } = await import("../desktop/dispatch.ts");
+  return (address: string) => dispatch(given, "web.open", { address });
+}
+
+test("an https address opens once in the user's browser", async () => {
+  const browse = await runMainToBrowse();
+  const { openExternal } = electron.parts.shell;
+  expect(await browse(ADDRESS)).toEqual({
+    ok: true,
+    value: undefined,
+  });
+  expect(openExternal).toHaveBeenCalledExactlyOnceWith(ADDRESS);
+});
+
+test.each([
+  "http://elsewhere.example/",
+  "HTTPS://elsewhere.example/",
+  "https://elsewhere.example",
+  "https://name@elsewhere.example/",
+  "https://name:word@elsewhere.example/",
+  "https://\u0430.example/",
+  "https://elsewhere.example/\n",
+  "https://",
+  "file:///etc/hosts",
+  "javascript:alert(1)",
+  "java\tscript:alert(1)",
+  "data:text/html,x",
+  "vscode://file/x",
+  "/bin/sh",
+  "",
+])(
+  "the browser isn't opened for %j, whatever the page checked",
+  async (address) => {
+    const browse = await runMainToBrowse();
+    expect(await browse(address)).toMatchObject({
+      ok: false,
+      error: { category: "validation" },
+    });
+    expect(electron.parts.shell.openExternal).not.toHaveBeenCalled();
+  },
+);
+
+test("only an address up to the limit's length opens", async () => {
+  const browse = await runMainToBrowse();
+  const opens = async (length: number) => {
+    const reply = await browse(
+      "https://elsewhere.example/".padEnd(length, "x"),
+    );
+    return reply.ok;
+  };
+  expect(await opens(MOST_ADDRESS - 1)).toBe(true);
+  expect(await opens(MOST_ADDRESS)).toBe(true);
+  expect(await opens(MOST_ADDRESS + 1)).toBe(false);
+});
+
+test("a browser that doesn't open is said, with the address", async () => {
+  const browse = await runMainToBrowse();
+  electron.parts.shell.openExternal.mockRejectedValueOnce(new Error("no app"));
+  expect(await browse(ADDRESS)).toEqual({
+    ok: false,
+    error: {
+      category: "unavailable",
+      message: expect.stringMatching(/Error: no app.*https:\/\/elsewhere/s),
+    },
+  });
+});
+
+test("a browser that doesn't answer isn't waited for without end", async () => {
+  const { shell } = electron.parts;
+  shell.openExternal.mockReturnValue(new Promise(() => {}));
+  vi.stubGlobal("setTimeout", (act: () => void) => void queueMicrotask(act));
+  onTestFinished(() => void vi.unstubAllGlobals());
+  const browse = await runMainToBrowse();
+  expect(await browse(ADDRESS)).toMatchObject({
+    ok: false,
+    error: { message: expect.stringContaining("didn't answer") },
+  });
+});
+
+test("a windowless app refuses to open the browser", async () => {
+  startWindowless();
+  const given = await runMain(Promise.resolve());
+  await expect(given["web.open"]({ address: ADDRESS })).rejects.toThrow(
+    "Start it without --windowless",
+  );
+  expect(electron.parts.shell.openExternal).not.toHaveBeenCalled();
+});
+
 test("a program is picked in the main window, also as a symbolic link", async () => {
   const given = await runMain(Promise.resolve());
   const window = await mainWindow(given);
@@ -895,6 +992,7 @@ const ofMain = [
   "usages.find",
   "view.read",
   "view.save",
+  "web.open",
   "workspace.addLibrary",
   "workspace.manage",
   "workspace.switch",
@@ -978,6 +1076,18 @@ test("the preload script exposes request and on, and nothing else", async () => 
     "workspace.list",
     {},
   );
+
+  const open = () => host.request("web.open", { address: ADDRESS });
+  const userActivation = { isActive: false };
+  vi.stubGlobal("navigator", { userActivation });
+  onTestFinished(() => void vi.unstubAllGlobals());
+  expect(await open()).toMatchObject({
+    ok: false,
+    error: { category: "validation", message: expect.stringMatching(/click/) },
+  });
+  expect(ipcRenderer.invoke).toHaveBeenCalledOnce();
+  userActivation.isActive = true;
+  expect(await open()).toBe("answered");
 
   const heard = vi.fn();
   const stop = host.on("files.changed", heard);

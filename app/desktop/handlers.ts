@@ -49,6 +49,8 @@ export interface Windows {
   pickFolder(): Promise<string | null>;
   /** Asks for a program in the main window, as `pickFolder` does. */
   pickProgram(): Promise<string | null>;
+  /** Opens an address that `webAddress` gave. */
+  openInBrowser(address: string): Promise<void>;
   onMainClosed(listener: () => void): void;
   send<E extends EventName>(event: E, payload: Payload<E>): void;
   /** Opens the page's window or brings it to the front, at an added folder. */
@@ -68,6 +70,9 @@ const VERSION_LIMIT_MS = 10_000;
 
 /** How long a list waits for a watch, whose late start has it read again. */
 const WATCH_WAIT_MS = 1_000;
+
+const browserIsSlow = (limit: string) =>
+  `The system didn't answer within ${limit} whether your browser opened. Look at the browser, then click the link again.`;
 
 type WorkspaceRequest = Extract<RequestName, `workspace.${string}`>;
 type BuildRequest = Extract<RequestName, `build.${string}` | `model.${string}`>;
@@ -144,6 +149,10 @@ export function desktopHandlers(
     "links.list": ({ workspace }) =>
       answerWithin(limitMs, diskIsSlow, () =>
         followedLinks(store, followed, workspace),
+      ),
+    "web.open": ({ address }) =>
+      answerWithin(limitMs, browserIsSlow, () =>
+        windows.openInBrowser(address),
       ),
     "menu.show": async ({ page, commands }) =>
       windows.setCommands(page, commands),

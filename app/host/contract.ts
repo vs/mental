@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { webAddress } from "./web-address.ts";
 
 const hostError = z.strictObject({
   category: z.enum([
@@ -59,6 +60,15 @@ const fileContent = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("not-text") }),
   z.strictObject({ kind: z.literal("deleted") }),
 ]);
+
+/** Whole and as a browser takes it, for a browser must not read it otherwise. */
+const browserAddress = z.string().superRefine((given, context) => {
+  const parsed = webAddress(given);
+  if ("why" in parsed) context.addIssue(parsed.why);
+  else if (parsed.address !== given) {
+    context.addIssue(`A browser would take this as ${parsed.address}.`);
+  }
+});
 
 const library = z.strictObject({
   name: z.string(),
@@ -440,6 +450,11 @@ export const requests = {
   /** Answers before the state is on the disk. `workspace.list` tells a failure. */
   "view.save": {
     params: z.strictObject({ workspace: z.uuid(), state: viewState }),
+    result: z.void(),
+  },
+  /** Opens the user's browser, and only while the page answers a click or key. */
+  "web.open": {
+    params: z.strictObject({ address: browserAddress }),
     result: z.void(),
   },
   /**

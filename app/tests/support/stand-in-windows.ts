@@ -5,6 +5,7 @@ export function standInWindows(given: Partial<Windows> = {}): Windows {
   return {
     pickFolder: async () => null,
     pickProgram: async () => null,
+    openInBrowser: async () => {},
     onMainClosed: () => {},
     send: () => {},
     show: async () => {},

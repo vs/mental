@@ -18,7 +18,13 @@ import { WindowState, type ZoomChange } from "./window-state.ts";
 
 type WindowParts = Pick<
   typeof Electron,
-  "app" | "BaseWindow" | "BrowserWindow" | "Menu" | "dialog" | "screen"
+  | "app"
+  | "BaseWindow"
+  | "BrowserWindow"
+  | "Menu"
+  | "dialog"
+  | "screen"
+  | "shell"
 >;
 
 interface Size {
@@ -48,6 +54,7 @@ const pages: Record<
       "files.gone",
       "files.list",
       "files.read",
+      "web.open",
       "navigation.declaration",
       "navigation.hover",
       "usages.find",
@@ -208,6 +215,24 @@ export class AppWindows implements Windows {
       "showHiddenFiles",
       "noResolveAliases",
     ]);
+  }
+
+  async openInBrowser(address: string): Promise<void> {
+    if (isWindowless(this.#electron)) {
+      throw new Failure({
+        category: "unavailable",
+        message:
+          "The app can't open your browser without showing a window. Start it without --windowless.",
+      });
+    }
+    try {
+      await this.#electron.shell.openExternal(address);
+    } catch (error) {
+      throw new Failure({
+        category: "unavailable",
+        message: `Your browser didn't open: ${error}. Choose a default browser in the system's settings, or copy the address into one yourself: ${address}`,
+      });
+    }
   }
 
   /** Asks what a quit does about saves that don't end, until `signal` aborts. */

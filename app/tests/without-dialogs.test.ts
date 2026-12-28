@@ -6,6 +6,7 @@ async function withoutDialogs() {
     app: { exit: vi.fn() },
     crashReporter: { start: vi.fn() },
     dialog: { showErrorBox: vi.fn() },
+    shell: { openExternal: vi.fn(async (_address: string) => {}) },
   };
   vi.doMock("electron", () => electron);
   const before = process.listeners("uncaughtException");
@@ -48,4 +49,12 @@ test("a crash is kept from macOS and sent nowhere", async () => {
     uploadToServer: false,
     ignoreSystemCrashHandler: true,
   });
+});
+
+test("an address is printed in place of being opened in a browser", async () => {
+  const { electron, printed } = await withoutDialogs();
+  await electron.shell.openExternal("https://elsewhere.example/");
+  expect(printed).toHaveBeenCalledExactlyOnceWith(
+    "opened https://elsewhere.example/",
+  );
 });
