@@ -90,8 +90,8 @@ const unconfirmed = {
   },
 };
 
-test("a list of workspaces or links that takes too long is given up", async () => {
-  const { ask, list, one } = await opened();
+test("a list or an image that takes too long is given up", async () => {
+  const { ask, list, one, shared } = await opened();
   const answer = silenceDisk();
   const tooSlow = {
     ok: false,
@@ -103,8 +103,22 @@ test("a list of workspaces or links that takes too long is given up", async () =
   };
   expect(await ask("workspace.list", {})).toEqual(tooSlow);
   expect(await ask("links.list", { workspace: one.id })).toEqual(tooSlow);
+  const image = { repository: shared.id, path: "logo.svg" };
+  expect(await ask("files.image", image)).toEqual(tooSlow);
   answer();
   expect((await list()).found).toHaveLength(2);
+});
+
+test("a browser that doesn't answer is given up", async () => {
+  const { ask } = await opened({ openInBrowser: () => new Promise(() => {}) });
+  expect(await ask("web.open", { address: "https://a.example/" })).toEqual({
+    ok: false,
+    error: {
+      category: "unavailable",
+      message:
+        "The system didn't answer within 0.25 s whether your browser opened. Look at the browser, then click the link again.",
+    },
+  });
 });
 
 const names = ({ found }: { found: Workspace[] }) =>
