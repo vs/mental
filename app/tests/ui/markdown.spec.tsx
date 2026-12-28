@@ -410,9 +410,13 @@ test.for(["light", "dark"])("is easy to read in %s", async (scheme) => {
   await openPage(EVERYTHING);
   const weak = textsInSight().filter(({ contrast }) => contrast < 4.5);
   expect(weak).toEqual([]);
-  const { color } = styleOf(".callout svg");
-  const ground = getComputedStyle(document.documentElement);
-  expect(contrastOn([ground], color)).toBeGreaterThan(3);
+  const icons = [...shown().querySelectorAll(".callout-title svg")];
+  expect(icons).toHaveLength(6);
+  for (const icon of icons) {
+    const ground = getComputedStyle(icon.closest(".callout") as Element);
+    const { color } = getComputedStyle(icon);
+    expect(contrastOn([ground], color), color).toBeGreaterThan(3);
+  }
 });
 
 test("shows its focus quietly, to who uses the keyboard", async () => {

@@ -702,8 +702,23 @@ test("a file whose crate left the libraries while its usages were looked for say
 
 test("nobody is asked for a package around a file that is in no crate", async () => {
   const at = join(fixture.tool, "crates/one");
-  await cargoLists({ id: "one", at, source: null, member: true });
+  await cargoLists(
+    { id: "one", at, source: null, member: true },
+    {
+      id: "user",
+      at: fixture.base,
+      source: null,
+      member: true,
+      needs: ["one@1"],
+    },
+    { id: "one@1", at: registry("one") },
+  );
   const unchanging = unchangingRepository(repository);
+  const user = unchangingRepository({
+    ...repository,
+    id: "user",
+    path: fixture.base,
+  });
   const document = {
     path: join(fixture.tool, "common.rs"),
     language: "rust",
@@ -712,7 +727,11 @@ test("nobody is asked for a package around a file that is in no crate", async ()
   expect(
     await factsAbout(
       { repository: unchanging.id, path: "common.rs", document },
-      { repository: unchanging, around: [unchanging], caches: fixture.root },
+      {
+        repository: unchanging,
+        around: [unchanging, user],
+        caches: fixture.root,
+      },
     ),
   ).toMatchObject({ facts: { links: [] }, problems: [] });
 });

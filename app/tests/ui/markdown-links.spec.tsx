@@ -307,8 +307,9 @@ test("a link that is slow to open is given up once the user moves on", async () 
   await row("a.py").click();
   await expect.element(textbox).toMatchTextContent("one");
   slow.resolve(text("# Other"));
-  await slow.promise;
+  await new Promise((resolve) => setTimeout(resolve, 100));
   await expect.element(shownTab).toHaveAccessibleName("a.py");
+  await expect.element(tab("b.md")).not.toBeInTheDocument();
 });
 
 test("a mark in a link leads to its footnote only", async () => {

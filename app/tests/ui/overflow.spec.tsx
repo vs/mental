@@ -420,14 +420,6 @@ const fills: Record<string, (host: RecordedHost) => Promise<unknown>> = {
     await press("{F12}");
     await expect.element(page.getByRole("menuitem").first()).toBeVisible();
   },
-  "the actions of a name": async () => {
-    await lineOf(LONG.repeat(2)).click({ ...nameInSource, button: "right" });
-    await expect.element(page.getByRole("menuitem").first()).toBeVisible();
-  },
-  "a signature": async () => {
-    await lineOf("line_3 = 3").hover(nameInSource);
-    await expect.element(page.getByRole("tooltip")).toBeVisible();
-  },
   "find in file": async () => {
     await lineOf("line_3 = 3").click(nameInSource);
     await press("{ControlOrMeta>}f{/ControlOrMeta}");
@@ -459,31 +451,58 @@ const fills: Record<string, (host: RecordedHost) => Promise<unknown>> = {
   },
 };
 
+/** They close with another size of the window. */
+const overNames: Record<string, () => Promise<unknown>> = {
+  "the actions of a name": async () => {
+    await lineOf(LONG.repeat(2)).click({ ...nameInSource, button: "right" });
+    await expect.element(page.getByRole("menuitem").first()).toBeVisible();
+  },
+  "a signature": async () => {
+    await lineOf("line_3 = 3").hover(nameInSource);
+    await expect.element(page.getByRole("tooltip")).toBeVisible();
+  },
+};
+
+async function showAllFilled(): Promise<RecordedHost> {
+  const host = await showFiles(disk, full);
+  for (const folder of ["one", "two"]) {
+    await row(folder).click();
+    await row("same.py").dblClick();
+    await row(folder).click();
+  }
+  await row("client.py").dblClick();
+  await expect.element(lineOf("line_3 = 3")).toBeVisible();
+  const status = { repository: shared.id, language: "python" } as const;
+  host.tell("servers.changed", [{ ...status, state: "ready", problem: null }]);
+  await page
+    .getByRole("button", { name: /Libraries/ })
+    .first()
+    .click();
+  const libraries = page.getByRole("tree", { name: "Libraries of shared" });
+  await expect.element(libraries).toBeInTheDocument();
+  expect(document.querySelectorAll(".outside-library")).toHaveLength(5);
+  await expect
+    .element(tab("client.py"))
+    .toHaveAttribute("aria-selected", "true");
+  return host;
+}
+
 describe("only what is cut off can be swiped sideways", () => {
   test.each(Object.entries(fills))("with %s", async (_, fill) => {
-    const host = await showFiles(disk, full);
-    for (const folder of ["one", "two"]) {
-      await row(folder).click();
-      await row("same.py").dblClick();
-      await row(folder).click();
-    }
-    await row("client.py").dblClick();
-    await expect.element(lineOf("line_3 = 3")).toBeVisible();
-    const status = { repository: shared.id, language: "python" } as const;
-    host.tell("servers.changed", [
-      { ...status, state: "ready", problem: null },
-    ]);
-    await page
-      .getByRole("button", { name: /Libraries/ })
-      .first()
-      .click();
-    const libraries = page.getByRole("tree", { name: "Libraries of shared" });
-    await expect.element(libraries).toBeInTheDocument();
-    expect(document.querySelectorAll(".outside-library")).toHaveLength(5);
-    await expect.element(tab("client.py")).toHaveAttribute("aria-selected");
+    const host = await showAllFilled();
     await fill(host);
     expect(movableBut("cm-scroller")).toEqual([]);
     await page.viewport(...SMALLEST);
+    expect(movableBut("cm-scroller", "tabs", "main")).toEqual([]);
+  });
+
+  test.each(Object.entries(overNames))("with %s", async (_, open) => {
+    await showAllFilled();
+    await open();
+    expect(movableBut("cm-scroller")).toEqual([]);
+    await page.viewport(...SMALLEST);
+    await button("Sidebar").click();
+    await open();
     expect(movableBut("cm-scroller", "tabs", "main")).toEqual([]);
   });
 

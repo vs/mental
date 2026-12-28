@@ -1576,11 +1576,11 @@ test("a save that fails is said once, in the page and in the log", async () => {
 
 test("the start clears up what killed writes left, once no other copy runs", async () => {
   const id = "6f0f2f0e-55a5-4c0e-9a55-0f7e35a1c001";
-  const left = ["", "workspaces", "builds"].map((folder) =>
+  const folders = ["workspaces", "builds", "view-states"];
+  for (const folder of folders) await mkdir(join(root, folder));
+  const left = ["", ...folders].map((folder) =>
     join(root, folder, `a.json.${id}.tmp`),
   );
-  await mkdir(join(root, "workspaces"));
-  await mkdir(join(root, "builds"));
   for (const path of left) await writeFile(path, "");
   const { showFirst } = await runMainToShow();
   const isThere = (path: string) =>
@@ -1589,9 +1589,9 @@ test("the start clears up what killed writes left, once no other copy runs", asy
       () => false,
     );
   const areThere = () => Promise.all(left.map(isThere));
-  expect(await areThere(), "before the lock").toEqual([true, true, true]);
+  expect(await areThere(), "before the lock").toEqual(left.map(() => true));
   await showFirst();
-  await expect.poll(areThere, SYSTEM_WAIT).toEqual([false, false, false]);
+  await expect.poll(areThere, SYSTEM_WAIT).toEqual(left.map(() => false));
 });
 
 test("the start reads the window's state and lists its problem", async () => {

@@ -538,7 +538,8 @@ test.each(["light", "dark"])(
     });
     await expect.element(links).toBeVisible();
     const texts = textsInSight();
-    expect(texts.map(({ text }) => text)).toContain("svc-live");
+    const named = texts.filter(({ text }) => text === "svc-live");
+    expect(named, "the repository and the link to it").toHaveLength(2);
     expect(texts.filter(({ contrast }) => contrast < 4.5)).toEqual([]);
     const list = links.element();
     const sidebar = page.getByRole("navigation").element();
