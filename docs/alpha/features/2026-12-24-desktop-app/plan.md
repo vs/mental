@@ -310,7 +310,7 @@ From the user's answers of 2026-12-27 to Q188 (watches in a process of their own
 
 `feat(app): Watch folders in a process of their own`
 
-- Files: create `app/desktop/files/watch-process.ts`, `app/desktop/files/follow.ts`, `app/tests/notices/watch-process.test.ts`, `app/tests/follow.test.ts`; change `app/desktop/files/watch.ts`, `app/desktop/handlers.ts`, `app/desktop/main.ts`, `app/desktop/quit.ts`, `app/vite.desktop.config.ts`, `app/scripts/mac-package.ts`, `app/knip.jsonc`, `app/tests/support/work-folder.ts`, `app/tests/support/told-changes.ts`, `CHANGELOG.md`, `CONTRIBUTING.md`; test `app/tests/files.test.ts`, `app/tests/quit-watches.test.ts`, `app/tests/electron.test.ts`, `app/tests/mac-package.test.ts`, `app/tests/built-page.test.ts`.
+- Files: create `app/desktop/files/watch-messages.ts`, `app/tests/late-watches.test.ts`, `app/tests/support/end-following.ts`, `app/tests/support/watch-programs.ts`, `app/tests/watch-process.test.ts`, `app/desktop/files/watch-process.ts`, `app/desktop/files/follow.ts`, `app/tests/notices/watch-process.test.ts`, `app/tests/follow.test.ts`; change `app/desktop/files/watch.ts`, `app/desktop/handlers.ts`, `app/desktop/main.ts`, `app/desktop/quit.ts`, `app/vite.desktop.config.ts`, `app/scripts/mac-package.ts`, `app/knip.jsonc`, `app/tests/support/work-folder.ts`, `app/tests/support/told-changes.ts`, `CHANGELOG.md`, `CONTRIBUTING.md`; test `app/tests/files.test.ts`, `app/tests/quit.test.ts`, `app/tests/electron.test.ts`, `app/tests/mac-package.test.ts`, `app/tests/built-page.test.ts`.
 - Interfaces: consumes `watchRepository` and `awaitWatches` as they are, which now run only in the new process; produces `follow(path: string, onChange: (paths: string[]) => void, onEnd: (failure: Failure) => void): { started: Promise<void>; stop(): void }`, `reportAllAsChanged(): void` and `endFollowing(): void` in `app/desktop/files/follow.ts`.
 - Steps:
   1. Spike: start a bundled script with `child_process.fork` from the development Electron and from a windowless packaged copy, and the TypeScript source from Node in a test. Record: whether `fork` runs Electron as Node (unverified), whether a Dock icon or a window shows (the poller), and whether the child gets `disconnect` when the app is killed (unverified). If `fork` can't serve all three, use Electron's `utilityProcess` with the same messages, and record why.
@@ -325,7 +325,7 @@ From the user's answers of 2026-12-27 to Q188 (watches in a process of their own
 
 `feat(app): Restore the main window and the zoom`
 
-- Files: create `app/desktop/window-state.ts`, `app/tests/window-state.test.ts`; change `app/desktop/windows.ts`, `app/desktop/main.ts`, `app/desktop/menu.ts`, `app/desktop/quit.ts`, `app/desktop/last-workspace.ts`, `CHANGELOG.md`; test `app/tests/shell.test.ts`, `app/tests/quit.test.ts`, `app/tests/electron.test.ts`, `app/tests/support/launch.ts`.
+- Files: create `app/desktop/saved-file.ts`, `app/tests/atomic.test.ts`, `app/tests/saved-file.test.ts`, `app/desktop/window-state.ts`, `app/tests/window-state.test.ts`; change `app/desktop/windows.ts`, `app/desktop/main.ts`, `app/desktop/menu.ts`, `app/desktop/quit.ts`, `app/desktop/last-workspace.ts`, `CHANGELOG.md`; test `app/tests/shell.test.ts`, `app/tests/quit.test.ts`, `app/tests/electron.test.ts`, `app/tests/support/launch.ts`.
 - Interfaces: consumes `writeAtomically`, `jsonFile`; produces `class SavedFile<T>` with `read(): Promise<Reply<T | null>>`, `save(value: T): void` and `flush(): Promise<void>`, in `app/desktop/saved-file.ts` if `LastWorkspace` can share it, else in `app/desktop/window-state.ts`; and `placeOn(displays: Rectangle[], saved: Rectangle): Rectangle`.
 - Steps:
   1. Spike: with the windowless app, set the zoom through the menu, end the process by a quit and by SIGKILL, and record which survives. Read in Electron's installed types how a zoom change by menu, wheel and keys is told (unverified).
@@ -339,7 +339,7 @@ From the user's answers of 2026-12-27 to Q188 (watches in a process of their own
 
 `feat(app): Restore the open tabs at the start`
 
-- Files: create `app/desktop/view-states.ts`, `app/desktop/gone-files.ts`, `app/ui/view-state.ts`, `app/ui/state/view-state.ts`, `app/tests/view-states.test.ts`, `app/tests/view-state.test.ts`, `app/tests/ui/restore.spec.tsx`, `app/tests/restore.test.ts`; change `app/host/contract.ts`, `app/desktop/handlers.ts`, `app/desktop/windows.ts`, `app/desktop/workspaces.ts`, `app/desktop/quit.ts`, `app/ui/open-files.ts`, `app/ui/visits.ts`, `app/ui/app.tsx`, `app/ui/source.tsx`, `app/ui/source-tabs.tsx`, `app/ui/servers.tsx`, `app/ui/state/history.ts`, `app/ui/state/tabs.ts`, `app/tests/support/recorded-host.ts`, `CHANGELOG.md`; test `app/tests/contract.test.ts`, `app/tests/shell.test.ts`.
+- Files: create `app/tests/gone-files.test.ts`, `app/tests/support/view-state.ts`, `app/desktop/view-states.ts`, `app/desktop/gone-files.ts`, `app/ui/view-state.ts`, `app/ui/state/view-state.ts`, `app/tests/view-states.test.ts`, `app/tests/view-state.test.ts`, `app/tests/ui/restore.spec.tsx`, `app/tests/restore.test.ts`; change `app/host/contract.ts`, `app/desktop/handlers.ts`, `app/desktop/windows.ts`, `app/desktop/workspaces.ts`, `app/desktop/quit.ts`, `app/ui/open-files.ts`, `app/ui/visits.ts`, `app/ui/app.tsx`, `app/ui/source.tsx`, `app/ui/source-tabs.tsx`, `app/ui/servers.tsx`, `app/ui/state/history.ts`, `app/ui/state/tabs.ts`, `app/tests/support/recorded-host.ts`, `CHANGELOG.md`; test `app/tests/contract.test.ts`, `app/tests/shell.test.ts`.
 - Interfaces: consumes `SavedFile<T>` from Task R2 (window-restore); produces the schema `viewState` in `app/host/contract.ts`, the requests `view.read({workspace}): ViewState | null`, refused as "unavailable" while the disk refuses the file; the problem of a damaged one comes with `workspace.list`, `view.save({workspace, state}): void` and `files.gone({files}): OpenFile[]`, and `ViewStates.forget(workspace: string)`.
 - Steps:
   1. Spike: record whether a request that the page sends while its window closes (`pagehide`) reaches the handlers and passes `mayAsk` (unverified). If not, the main process asks the page for its last state before it closes the window, with a limit of one second.
@@ -354,7 +354,7 @@ From the user's answers of 2026-12-27 to Q188 (watches in a process of their own
 
 `feat(app): Restore the sidebar and the keyboard focus`
 
-- Files: change `app/host/contract.ts`, `app/ui/view-state.ts`, `app/ui/state/view-state.ts`, `app/ui/app.tsx`, `app/ui/open-files.ts`, `app/ui/sidebar.tsx`, `app/ui/source.tsx`, `CHANGELOG.md`; test `app/tests/ui/restore.spec.tsx`, `app/tests/restore.test.ts`, `app/tests/view-state.test.ts`.
+- Files: create `app/ui/sidebar-state.ts`, `app/ui/source-focus.ts`; change `app/host/contract.ts`, `app/ui/view-state.ts`, `app/ui/state/view-state.ts`, `app/ui/app.tsx`, `app/ui/open-files.ts`, `app/ui/sidebar.tsx`, `app/ui/source.tsx`, `CHANGELOG.md`; test `app/tests/ui/restore.spec.tsx`, `app/tests/restore.test.ts`, `app/tests/view-state.test.ts`.
 - Interfaces: consumes `viewState` from Task R3 (tabs-restore); produces its members for the sidebar and the focus.
 - Steps:
   1. Write tests in `restore.spec.tsx`: the sidebar hidden or shown; its scroll position once its lists are there, unless the user scrolled first; open repositories, folders and library sections; an open folder that is gone is dropped; a missing repository's folders come back with it. The source has the focus at the start only if it had it, and never takes it from something the user went to since. Run them. Expected: fail on each.
@@ -429,7 +429,7 @@ From the user's answers of 2026-12-27 to Q188 (watches in a process of their own
 
 `feat(app): Link repositories only by path`
 
-- Files: change `app/host/contract.ts`, `app/desktop/links.ts`, `app/desktop/repository-links.ts`, `app/desktop/navigation/copies.ts`, `app/desktop/navigation/declaration.ts`, `app/desktop/navigation/usage-facts.ts`, `app/desktop/libraries/python.ts`, `app/desktop/libraries/rust.ts`, `app/desktop/navigation/plan-usages.ts`, `app/desktop/navigation/usages.ts`, `app/ui/links.tsx`, `app/ui/usages.tsx`, `app/ui/source-tabs.tsx`, `app/tests/support/fixture.ts`, `CHANGELOG.md`; test `app/tests/links.test.ts`, `app/tests/navigation.test.ts`, `app/tests/declaration.test.ts`, `app/tests/usages.test.ts`, `app/tests/ui/links.spec.tsx`, `app/tests/ui/usages.spec.tsx`.
+- Files: create `app/desktop/disk-names.ts`, `app/host/raw-name.ts`, `app/tests/raw-name.test.ts`, `app/tests/support/git.ts`; change `app/host/contract.ts`, `app/desktop/links.ts`, `app/desktop/repository-links.ts`, `app/desktop/navigation/copies.ts`, `app/desktop/navigation/declaration.ts`, `app/desktop/navigation/usage-facts.ts`, `app/desktop/libraries/python.ts`, `app/desktop/libraries/rust.ts`, `app/desktop/navigation/plan-usages.ts`, `app/desktop/navigation/usages.ts`, `app/ui/links.tsx`, `app/ui/usages.tsx`, `app/ui/source-tabs.tsx`, `app/tests/support/fixture.ts`, `CHANGELOG.md`; test `app/tests/links.test.ts`, `app/tests/navigation.test.ts`, `app/tests/declaration.test.ts`, `app/tests/usages.test.ts`, `app/tests/ui/links.spec.tsx`, `app/tests/ui/usages.spec.tsx`.
 - Interfaces: consumes `LocalPackage.needs` and `InstalledCopy.localPath`; produces `Link` without `by`, and the repositories that weren't searched in the answer to a search for usages.
 - Steps:
   1. Change the fixture: `svc-copy` depends on `shared` by path without `editable`, as uv locks and installs it (check both against a real `uv sync`), and a new `svc-index` depends on a published `shared`. Extend `F3 derives links`, `F5 jumps to declarations` and `F6 finds usages` by it: no link, the installed copy, and no usage but a note that it wasn't searched. Run them. Expected: fail, since the name connects them.
@@ -442,7 +442,7 @@ From the user's answers of 2026-12-27 to Q188 (watches in a process of their own
 
 `feat(app): List files whose names aren't UTF-8`
 
-- Files: create `app/host/raw-name.ts`, `app/tests/raw-name.test.ts`; change `app/desktop/programs.ts`, `app/desktop/files/tree.ts`, `app/desktop/files/read.ts`, `app/desktop/access.ts`, `app/desktop/navigation/search.ts`, `app/ui/sidebar.tsx`, `app/ui/source-tabs.tsx`, `app/ui/source.tsx`, `CHANGELOG.md`; test `app/tests/tree.test.ts`, `app/tests/ui/sidebar.spec.tsx`.
+- Files: change `app/host/raw-name.ts`, `app/tests/raw-name.test.ts`, `app/desktop/programs.ts`, `app/desktop/files/tree.ts`, `app/desktop/files/read.ts`, `app/desktop/access.ts`, `app/desktop/navigation/search.ts`, `app/ui/sidebar.tsx`, `app/ui/source-tabs.tsx`, `app/ui/source.tsx`, `CHANGELOG.md`; test `app/tests/tree.test.ts`, `app/tests/ui/sidebar.spec.tsx`.
 - Interfaces: consumes the bytes that `git ls-files -z` prints; produces, for a path, the string that stands for its bytes, the bytes for the disk, and the text shown for it.
 - Steps:
   1. Spike: a Mac's own disk refuses such a name ("Illegal byte sequence", verified on 2026-12-27), so put one into an index with `git update-index --index-info`. Record whether a string with single surrogates passes the app's messages unchanged (unverified), and which other code turns a path into bytes.
@@ -570,7 +570,7 @@ From the user's answers of 2026-12-27 to Q188 (watches in a process of their own
 
 `feat(app): Add the folder of a library in one click`
 
-- Files: change `app/host/contract.ts`, `app/desktop/handlers.ts`, `app/desktop/workspaces.ts`, `app/ui/libraries.tsx`, `CHANGELOG.md`; test `app/tests/contract.test.ts`, `app/tests/libraries.test.ts`, `app/tests/ui/libraries.spec.tsx`.
+- Files: create `app/desktop/add-library.ts`, `app/host/visible-text.ts`, `app/tests/add-library.test.ts`, `app/tests/ui/add-library.spec.tsx`, `app/tests/visible-text.test.ts`, `app/ui/first-click.ts`, `app/ui/outside-libraries.tsx`; change `app/host/contract.ts`, `app/desktop/handlers.ts`, `app/desktop/workspaces.ts`, `app/ui/libraries.tsx`, `CHANGELOG.md`; test `app/tests/contract.test.ts`, `app/tests/libraries.test.ts`, `app/tests/ui/libraries.spec.tsx`.
 - Interfaces: consumes `localPath` of a library; produces one request that names the repository, the library and the folder as shown.
 - Steps:
   1. Write tests: the entry of a library used from a folder outside the workspace shows the folder's whole path and a button that adds it; one press adds it and its source opens; a path that changed since, that isn't a folder in a Git repository, is the home folder or is gone is refused with a message, and nothing is added; a request for a folder that isn't that library's is refused. Run them. Expected: fail.
@@ -591,7 +591,7 @@ From the user's answers of 2026-12-27 to Q188 (watches in a process of their own
 
 `feat(app): Show the focus quietly`
 
-- Files: change `app/ui/theme.css`, `app/ui/source.tsx`, `app/ui/lost-focus.ts`, `docs/alpha/design-language.md`, `.claude/alpha/project.json`, `CHANGELOG.md`; test `app/tests/ui/focus.spec.tsx`, `app/tests/ui/look.spec.tsx`.
+- Files: create `app/ui/last-input.ts`; change `app/ui/theme.css`, `app/ui/source.tsx`, `app/ui/lost-focus.ts`, `docs/alpha/design-language.md`, `.claude/alpha/project.json`, `CHANGELOG.md`; test `app/tests/ui/focus.spec.tsx`, `app/tests/ui/look.spec.tsx`.
 - Interfaces: produces the color `--focus` and the one rule for rings that every later control uses.
 - Steps:
   1. List every element of both windows that can have the focus, how it shows now by mouse and by keyboard, and what moves the focus by itself. Record the table.
@@ -615,7 +615,7 @@ From the user's answers of 2026-12-27 to Q188 (watches in a process of their own
 
 `feat(app): Show Markdown files as formatted pages`
 
-- Files: create `app/ui/markdown.tsx`, `app/ui/state/markdown.ts`, `app/tests/markdown.test.ts`, `app/tests/ui/markdown.spec.tsx`; change `app/package.json`, `app/pnpm-lock.yaml`, `docs/alpha/dependencies.md`, `app/ui/source-tabs.tsx`, `app/ui/state/tabs.ts`, `app/ui/theme.css`, `docs/alpha/design-language.md`, `CHANGELOG.md`.
+- Files: create `app/tests/markdown-worker.test.ts`, `app/tests/page-text.test.ts`, `app/ui/file-view.tsx`, `app/ui/markdown-page.ts`, `app/ui/markdown-worker.ts`, `app/ui/state/page-text.ts`, `app/ui/markdown.tsx`, `app/ui/state/markdown.ts`, `app/tests/markdown.test.ts`, `app/tests/ui/markdown.spec.tsx`; change `app/package.json`, `app/pnpm-lock.yaml`, `docs/alpha/dependencies.md`, `app/ui/source-tabs.tsx`, `app/ui/state/tabs.ts`, `app/ui/theme.css`, `docs/alpha/design-language.md`, `CHANGELOG.md`.
 - Interfaces: consumes the tab's content; produces the view that Task R28 (markdown-source) and Task R29 (markdown-links) extend, and one place where a tab chooses its view.
 - Steps:
   1. Add `mdast-util-from-markdown`, `mdast-util-gfm` and `micromark-extension-gfm` at pinned versions, with what they bring in, their licenses and the reason in `docs/alpha/dependencies.md`. Measure the page's size and start before and after.
@@ -627,7 +627,7 @@ From the user's answers of 2026-12-27 to Q188 (watches in a process of their own
 
 `feat(app): Switch between a page and its source`
 
-- Files: change `app/ui/markdown.tsx`, `app/ui/commands.ts`, `app/ui/state/tabs.ts`, `app/ui/state/history.ts`, `app/ui/view-state.ts`, `app/host/contract.ts`, `CHANGELOG.md`; test `app/tests/ui/markdown.spec.tsx`, `app/tests/ui/restore.spec.tsx`, `app/tests/view-state.test.ts`.
+- Files: create `app/tests/ui/page-and-source.spec.tsx`, `app/tests/ui/page-lines.spec.tsx`, `app/ui/page-lines.ts`; change `app/ui/markdown.tsx`, `app/ui/commands.ts`, `app/ui/state/tabs.ts`, `app/ui/state/history.ts`, `app/ui/view-state.ts`, `app/host/contract.ts`, `CHANGELOG.md`; test `app/tests/ui/markdown.spec.tsx`, `app/tests/ui/restore.spec.tsx`, `app/tests/view-state.test.ts`.
 - Interfaces: consumes `viewState` of Task R3 (tabs-restore) and Task R4 (sidebar-restore); a tab's state gains its view.
 - Steps:
   1. Write tests: Command-E and the button switch and keep the place, by the line at the top; the choice belongs to the tab, survives a restart, and an older state file still opens; Back and Forward return to the view and place that were left; a jump or a search result with a line in the file shows that line; search in the page, copying and a change on disk work in both. Run them. Expected: fail.
@@ -637,7 +637,7 @@ From the user's answers of 2026-12-27 to Q188 (watches in a process of their own
 
 `feat(app): Follow links and show images in Markdown`
 
-- Files: change `app/host/contract.ts`, `app/desktop/handlers.ts`, `app/desktop/access.ts`, `app/desktop/files/read.ts`, `app/desktop/windows.ts`, `app/ui/markdown.tsx`, `app/ui/state/markdown.ts`, `CHANGELOG.md`; test `app/tests/contract.test.ts`, `app/tests/files.test.ts`, `app/tests/electron.test.ts`, `app/tests/ui/markdown.spec.tsx`.
+- Files: create `app/desktop/files/image.ts`, `app/host/web-address.ts`, `app/tests/address.test.ts`, `app/tests/anchors.test.ts`, `app/tests/images.test.ts`, `app/tests/ui/markdown-images.spec.tsx`, `app/tests/ui/markdown-links.spec.tsx`, `app/ui/markdown-images.tsx`, `app/ui/markdown-links.tsx`, `app/ui/pictures.ts`, `app/ui/repeated.ts`, `app/ui/state/address.ts`, `app/ui/state/anchors.ts`; change `app/host/contract.ts`, `app/desktop/handlers.ts`, `app/desktop/access.ts`, `app/desktop/files/read.ts`, `app/desktop/windows.ts`, `app/ui/markdown.tsx`, `app/ui/state/markdown.ts`, `CHANGELOG.md`; test `app/tests/contract.test.ts`, `app/tests/files.test.ts`, `app/tests/electron.test.ts`, `app/tests/ui/markdown.spec.tsx`.
 - Interfaces: produces a request that reads an image of a repository and one that opens an `https:` address in the browser.
 - Steps:
   1. Write `F26 shows Markdown` in `app/tests/ui/markdown.spec.tsx` and tests for hostile input: `javascript:`, `file:`, `data:`, `http:` and custom schemes, in any case and with control characters; a path that leads out of the repository, by `..`, a symbolic link or an encoded slash; an image too large, of another type than its name says, or an SVG with a script; an address with a user's name in it. The desktop part checks each by itself. Run them. Expected: fail.
