@@ -40,7 +40,7 @@
 | Library | A package a repository depends on, at the exact version installed for it. The language's standard library counts as one. | |
 | Trusted | Said of a Rust repository in which the user has allowed the app to run Cargo and `rust-analyzer`. | |
 | Language server | A program that answers questions about code, such as where a name is defined. The app runs `ty` for Python and `rust-analyzer` for Rust. | |
-| Link | A dependency of one repository on another in the same workspace. | |
+| Link | A dependency of one repository on another in the same workspace. A link of a Markdown page is something else: an address in its text, to follow by a click. | |
 | Out of date | Said of a model whose inputs, such as a Python file or an installed package, aren't what they were when its build started. | |
 | May be incomplete | Said of a model whose last build was canceled, failed or never ended, so that it can hold records of two builds. | |
 | Command | In the app: one thing a window can do, with a title and, for some, a shortcut. The buttons, the palette and the menu bar all run the same commands. | |

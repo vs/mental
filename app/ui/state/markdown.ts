@@ -19,7 +19,7 @@ export type Inline =
   | { kind: "long"; pieces: string[] }
   | { kind: "link"; address: string; parts: Inline[] }
   /** The parts are what stands for it. */
-  | { kind: "image"; address: string; parts: Inline[] }
+  | { kind: "image"; address: string; alt: string; parts: Inline[] }
   /** Leads to a footnote. `use` counts the marks of the same one. */
   | { kind: "mark"; note: number; use: number };
 
@@ -458,11 +458,8 @@ function inlineOf(file: File, node: Node, depth: number): Inline | Inline[] {
     case "imageReference": {
       const address =
         node.type === "image" ? node.url : addressOf(file, node.identifier);
-      return {
-        kind: "image",
-        address,
-        parts: textOf(file, node.alt || address),
-      };
+      const alt = node.alt || address || "Image";
+      return { kind: "image", address, alt, parts: textOf(file, alt) };
     }
     case "footnoteReference":
       return markOf(file, node.identifier);

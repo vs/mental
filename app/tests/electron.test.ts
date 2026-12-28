@@ -8,6 +8,8 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join, relative } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import type * as Electron from "electron";
@@ -61,7 +63,8 @@ test("starts and shows the added folders", async () => {
   expect(await names.allTextContents()).toEqual(["shared", "svc-live"]);
   expect(await window.evaluate(() => typeof process)).toBe("undefined");
   expect(await window.evaluate(policyAndTitleAfterInlineScript)).toEqual({
-    policy: "default-src 'self'; style-src 'self' 'unsafe-inline'",
+    policy:
+      "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src blob:",
     title: "Mental",
   });
 });
@@ -279,6 +282,82 @@ test("shows a Markdown file as a page, and one too deep for it as source", async
   await page.getByRole("treeitem", { name: "deep.md" }).click();
   await page.getByText("couldn't be read as a page").waitFor();
   await page.getByRole("textbox").waitFor();
+});
+
+/** Tells what an address on this computer is asked for. */
+async function listenForRequests() {
+  const asked: string[] = [];
+  const server = createServer(({ url }, answer) => {
+    asked.push(String(url));
+    answer.end();
+  });
+  await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+  onTestFinished(() => {
+    server.close();
+  });
+  const { port } = server.address() as AddressInfo;
+  return { asked, address: `http://127.0.0.1:${port}` };
+}
+
+test("shows the images of a page, and nothing in one runs or asks", async () => {
+  const { asked, address } = await listenForRequests();
+  const reached = (from: string) => `${address}/${from}`;
+  const { app, page } = await launchWithShared({
+    "GUIDE.md": "![Plan](plan.svg)\n\n[far](https://a.example/x)\n",
+    "plan.svg": `<?xml-stylesheet href="${reached("sheet")}"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+  width="40" height="20" onload="fetch('${reached("onload")}')">
+  <script>
+    document.documentElement.setAttribute("width", "80");
+    fetch("${reached("script")}");
+    parent.document.title = "changed";
+  </script>
+  <script href="${reached("outside-script")}"/>
+  <style>@import "${reached("import")}"; rect { fill: url("${reached("fill")}") }</style>
+  <image href="${reached("image")}" width="9" height="9"/>
+  <image xlink:href="file:///etc/hosts" width="9" height="9"/>
+  <use href="${reached("use")}#a"/>
+  <foreignObject width="9" height="9">
+    <iframe xmlns="http://www.w3.org/1999/xhtml" src="${reached("frame")}"/>
+    <img xmlns="http://www.w3.org/1999/xhtml" src="${reached("html")}" alt=""/>
+  </foreignObject>
+  <rect width="40" height="20"/>
+</svg>`,
+  });
+  await page.getByRole("treeitem", { name: "GUIDE.md" }).click();
+  const image = page.getByRole("img", { name: "Plan" });
+  await image.waitFor();
+  const seen = await image.evaluate(async (element: HTMLImageElement) => {
+    await element.decode();
+    return [
+      element.naturalWidth,
+      element.naturalHeight,
+      element.src.slice(0, 5),
+    ];
+  });
+  expect(seen).toEqual([40, 20, "blob:"]);
+  expect(await page.title()).toBe("Mental");
+
+  // Only the page's own rules keep these from the server.
+  await page.evaluate((outside) => {
+    const image = new Image();
+    image.src = outside;
+    return new Promise((ended) => {
+      image.onload = ended;
+      image.onerror = ended;
+    });
+  }, reached("page"));
+  await fetch(reached("test"));
+  expect(asked).toEqual(["/test"]);
+
+  const errors = follow(app.process(), "").errors;
+  await page.getByRole("link", { name: "far" }).click();
+  if (process.platform === "darwin") {
+    await page.getByText("without showing a window").waitFor();
+  } else {
+    await expect.poll(errors).toContain("opened https://a.example/x");
+  }
+  expect(app.windows()).toHaveLength(1);
 });
 
 test("R10 follows source across repositories", async () => {

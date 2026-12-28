@@ -177,6 +177,7 @@ export function SourcePage(props: SourcePageProps) {
       {content && (
         <FileView
           key={tab.id}
+          host={props.servers.host}
           content={content}
           spotNow={() => spotOf(tab)}
           arrived={files.arrived}

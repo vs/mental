@@ -18,8 +18,9 @@ import {
   useLayoutEffect,
   useRef,
 } from "react";
-import type { Language } from "../host/contract.ts";
+import type { Host, Language } from "../host/contract.ts";
 import { type ColoredText, coloredTexts } from "./highlight.ts";
+import { MarkdownImage, ShownPictures } from "./markdown-images.tsx";
 import {
   atHeading,
   Link,
@@ -29,6 +30,7 @@ import {
   usePageLinks,
 } from "./markdown-links.tsx";
 import { pageLines } from "./page-lines.ts";
+import { usePictures } from "./pictures.ts";
 import type { Spot } from "./state/history.ts";
 import {
   type Block,
@@ -44,6 +46,7 @@ import {
 import { movedTo } from "./state/text-change.ts";
 
 interface MarkdownViewProps {
+  host: Host;
   name: string;
   page: MarkdownPage | undefined;
   /** The text that the page is of. */
@@ -59,11 +62,12 @@ interface MarkdownViewProps {
 
 /** A formatted Markdown file, or an empty page until it is read. */
 export function MarkdownView(props: MarkdownViewProps) {
-  const { name, page, spotNow, links } = props;
+  const { host, name, page, spotNow, links } = props;
   const scroller = useRef<HTMLDivElement>(null);
   useImperativeHandle(props.pageRef, () => scroller.current as HTMLElement, []);
   const tellPlace = usePlace(scroller, props);
   const shown = usePageLinks(scroller, page, spotNow().place, links);
+  const pictures = usePictures(host);
   useEffect(() => selectOnly(scroller.current as HTMLElement), []);
 
   const isRead = page !== undefined;
@@ -79,7 +83,9 @@ export function MarkdownView(props: MarkdownViewProps) {
     >
       {page ? (
         <ShownLinks value={shown}>
-          <Page page={page} />
+          <ShownPictures value={pictures}>
+            <Page page={page} />
+          </ShownPictures>
         </ShownLinks>
       ) : (
         <p className="unread-page">Reading the page…</p>
@@ -111,6 +117,15 @@ function usePlace(
     },
   );
   useLayoutEffect(() => goTo(arrived, page), [arrived, page]);
+  const stay = useEffectEvent(() => {
+    if (drawn.current?.untouchedTop === undefined) return;
+    const view = scroller.current as HTMLElement;
+    const { lines } = drawn.current;
+    view.scrollTop = lines.topAt(spotNow().topLine ?? 0);
+    drawn.current = { lines, untouchedTop: view.scrollTop };
+  });
+  // Once the user scrolls, the browser itself keeps what is in sight there.
+  useEffect(() => whenDrawn(scroller.current as HTMLElement, stay), [scroller]);
 
   return ({ scrollTop }: HTMLElement): void => {
     const { lines, untouchedTop } = drawn.current as Drawn;
@@ -123,6 +138,13 @@ function usePlace(
       content,
     });
   };
+}
+
+/** Tells of the images that take their room. Returns what ends that. */
+function whenDrawn(view: HTMLElement, tell: () => void): () => void {
+  const observer = new MutationObserver(tell);
+  observer.observe(view, { childList: true, subtree: true });
+  return () => observer.disconnect();
 }
 
 const holdsFocus = (view: HTMLElement) =>
@@ -257,19 +279,14 @@ function drawnInline(part: Inline): ReactNode {
     case "link":
       return <Link address={part.address}>{drawnParts(part.parts)}</Link>;
     case "image":
-      return <Picture address={part.address}>{drawnParts(part.parts)}</Picture>;
+      return (
+        <MarkdownImage address={part.address} alt={part.alt}>
+          {drawnParts(part.parts)}
+        </MarkdownImage>
+      );
     case "mark":
       return drawnMark(part.note, part.use);
   }
-}
-
-/** What stands for an image, which isn't loaded. */
-function Picture(props: { address: string; children: ReactNode }) {
-  return (
-    <span className="picture" title={props.address}>
-      {props.children}
-    </span>
-  );
 }
 
 interface Look {

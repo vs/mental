@@ -23,12 +23,13 @@ export interface Links {
 }
 
 /** What a link shows. When it changes, each link is drawn anew. */
-interface Shown {
+export interface Shown {
   targetOf: (address: string) => Target;
   leadsTo: (address: string) => string;
 }
 
 export const ShownLinks = createContext<Shown | undefined>(undefined);
+export const InLink = createContext(false);
 
 /** Follows the links in the view, and returns what they show. */
 export function usePageLinks(
@@ -97,10 +98,15 @@ function followClicks(
 }
 
 /** Tells where it leads before it is followed. */
-export function Link(props: { address: string; children: ReactNode }) {
+export function Link(props: {
+  address: string;
+  /** Goes before that. */
+  note?: string;
+  children: ReactNode;
+}) {
   const { leadsTo } = use(ShownLinks) as Shown;
-  const { address, children } = props;
-  const told = leadsTo(address);
+  const { address, note = "", children } = props;
+  const told = note + leadsTo(address);
   return (
     <a
       href="#page"
@@ -109,7 +115,7 @@ export function Link(props: { address: string; children: ReactNode }) {
       aria-description={told}
       draggable={false}
     >
-      {children}
+      <InLink value={true}>{children}</InLink>
     </a>
   );
 }

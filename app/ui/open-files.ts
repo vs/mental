@@ -573,7 +573,7 @@ function startOf({ repository, path }: OpenFile): Spot {
 const isLibraryFileOf = (repository: string, file: OpenFile) =>
   file.repository === repository && isLibraryFile(file);
 
-function isChanged(
+export function isChanged(
   tab: OpenFile,
   { repository, paths }: Payload<"files.changed">,
 ): boolean {

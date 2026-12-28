@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { FileContent } from "../host/contract.ts";
+import type { FileContent, Host } from "../host/contract.ts";
 import { useRestoreLostFocusAfter } from "./lost-focus.ts";
 import { MarkdownView } from "./markdown.tsx";
 import type { Links } from "./markdown-links.tsx";
@@ -9,6 +9,7 @@ import type { Spot } from "./state/history.ts";
 import { fileName } from "./state/tabs.ts";
 
 interface FileViewProps extends Omit<SourceViewProps, "spot"> {
+  host: Host;
   /** Where the tab is now: a view that moves draws nothing anew. */
   spotNow: () => Spot;
   onPageSpot: (spot: Spot) => void;
@@ -49,6 +50,7 @@ function MarkdownFile(
   }
   return (
     <MarkdownView
+      host={props.host}
       name={fileName(spotNow().place.path)}
       page={reading}
       content={content}

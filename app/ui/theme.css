@@ -1718,6 +1718,12 @@ h1 {
   font-style: italic;
 }
 
+.markdown img {
+  max-width: 100%;
+  height: auto;
+  vertical-align: middle;
+}
+
 .table {
   overflow-x: auto;
 }

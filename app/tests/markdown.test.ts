@@ -185,13 +185,14 @@ test.each<[string, string, unknown[]]>([
     ],
   ],
   [
-    "images, also by reference and without a text",
-    "![a](b.png)![c]![](d.png)\n\n> [c]: e.png",
+    "images, also by reference, without a text and without anything",
+    "![a](b.png)![c]![](d.png)![]()\n\n> [c]: e.png",
     [
       paragraph(
-        { kind: "image", address: "b.png", parts: ["a"] },
-        { kind: "image", address: "e.png", parts: ["c"] },
-        { kind: "image", address: "d.png", parts: ["d.png"] },
+        { kind: "image", address: "b.png", alt: "a", parts: ["a"] },
+        { kind: "image", address: "e.png", alt: "c", parts: ["c"] },
+        { kind: "image", address: "d.png", alt: "d.png", parts: ["d.png"] },
+        { kind: "image", address: "", alt: "Image", parts: ["Image"] },
       ),
       { kind: "quote", blocks: [] },
     ],
