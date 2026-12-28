@@ -664,3 +664,25 @@ From the user's answers of 2026-12-27 to Q188 (watches in a process of their own
   1. Find the cause by reproducing it: measure every element of both windows that can scroll sideways, at several widths and zoom levels, with every panel, list and pop-up filled, and swipe with real wheel events. Record the table. The space after the end of a line in the source, and the page's stretch at its edges, are the first two to try.
   2. Write `F28 stays in place sideways` in `app/tests/ui/overflow.spec.tsx`, with a longest line that ends just before, at and just after the edge. Run it. Expected: fails for each cause found.
   3. Fix each cause that is real. Run the suite. Expected: passes. Commit by the commit skill.
+
+## Task R32 (written-looks): Write down four looks of the app
+
+`docs: Write down four looks that the app has`
+
+- Files: change `.claude/alpha/project.json`, `docs/alpha/design-language.md`, `CONTRIBUTING.md`.
+- Interfaces: none. The app doesn't change.
+- Steps:
+  1. From the answer to Q203, add to the answers' design language the color of the line numbers, the ground behind the question that removes something, the size of the text in a picker's search field and the size of the check in a done task, each as the app has it, in both themes.
+  2. From the answer to Q202, say in the answers' release process that the licenses of the crates inside `ty` have to be in the package before the app is given to anyone else.
+  3. Render both documents with alpha's update. Compare the four values with `app/ui/theme.css` and `app/ui/markdown.tsx`. Commit by the commit skill.
+
+## Task R33 (guarding-tests): Make two tests guard what they name
+
+`test(app): Go straight to a line, and count copies near the limit`
+
+- Files: change `app/tests/ui/page-and-source.spec.tsx`, `app/tests/ui/repeated.spec.ts`.
+- Interfaces: consumes `ABOVE_FIRST_LINE` and `LINE_HEIGHT` of `app/tests/support/source.ts`.
+- Steps:
+  1. From the answer to Q204, "the page goes to the line at the top of the source" sets the scroll position of its line at once instead of searching for it. Break the way a page finds its place, run it. Expected: fails. Restore the code.
+  2. The property over the copies in a drawing makes finite drawings on both sides of `MOST_COPIES`, and checks that both came up. Leave the copied part out of the count in `app/ui/repeated.ts`, run it. Expected: the old property passes, the new one fails. Restore the code.
+  3. Run both files several times, then the suite. Expected: passes. Commit by the commit skill.
