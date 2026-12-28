@@ -245,7 +245,8 @@ test("a folder that another window adds takes the focus nowhere far", async () =
   await leadsNowhereOnceAdded(tellAdded);
 });
 
-test("the focus stays where the user took it meanwhile", async () => {
+/** The folder is added once the answer is given. */
+async function showAddingLater() {
   const answer = Promise.withResolvers<void>();
   const repositories = [shared];
   await showLibraries([report], {
@@ -257,6 +258,11 @@ test("the focus stays where the user took it meanwhile", async () => {
       return { ok: true, value: added };
     },
   });
+  return answer;
+}
+
+test("the focus stays where the user took it meanwhile", async () => {
+  const answer = await showAddingLater();
   await add.click();
   await section.click();
   await section.click();
@@ -266,17 +272,7 @@ test("the focus stays where the user took it meanwhile", async () => {
 });
 
 test("a folder that is added after the focus was given up leads nowhere", async () => {
-  const answer = Promise.withResolvers<void>();
-  const repositories = [shared];
-  await showLibraries([report], {
-    "workspace.list": () =>
-      workspaceList([{ ...services, repositories: [...repositories] }]),
-    "workspace.addLibrary": async () => {
-      await answer.promise;
-      repositories.push(added);
-      return { ok: true, value: added };
-    },
-  });
+  const answer = await showAddingLater();
   await add.click();
   (add.element() as HTMLElement).blur();
   answer.resolve();
