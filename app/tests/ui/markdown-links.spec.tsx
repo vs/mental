@@ -179,7 +179,7 @@ test("shows one address, that of the link under the pointer first", async () => 
   expect(told()).toEqual(["two"]);
 });
 
-test("a middle click opens nothing, and a held key changes nothing", async () => {
+test("a middle click opens nothing", async () => {
   const { opened } = await openPage("[here](https://a.example/)");
   const here = link("here").element();
   const middle = { button: 1, bubbles: true, cancelable: true };

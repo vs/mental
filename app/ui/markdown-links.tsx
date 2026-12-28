@@ -78,19 +78,16 @@ function followClicks(
   view: HTMLElement,
   follow: (address: string) => void,
 ): () => void {
-  function handle(event: MouseEvent | KeyboardEvent): void {
+  function handle(event: MouseEvent): void {
     const on = event.target as Element;
     const link = on.closest<HTMLElement>(".link");
     if (!link) return;
-    // A held key would follow it again and again.
-    const isPress = event.type === "keydown";
-    if (isPress && !(event as KeyboardEvent).repeat) return;
     event.preventDefault();
     // A footnote's mark can be in a link. The second of two clicks is no other.
     const isOwn = !on.closest("button") && event.detail < 2;
     if (event.type === "click" && isOwn) follow(link.dataset.address as string);
   }
-  const events = ["click", "auxclick", "keydown"] as const;
+  const events = ["click", "auxclick"] as const;
   for (const event of events) view.addEventListener(event, handle);
   return () => {
     for (const event of events) view.removeEventListener(event, handle);
