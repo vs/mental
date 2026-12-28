@@ -109,6 +109,9 @@ Log every dependency added, with the reason.
 | @codemirror/lang-python | app | Python's grammar for the source view; version 6.2.1, which pulls in `@codemirror/autocomplete`, `@lezer/common` and `@lezer/python` | 2026-12-24 |
 | @codemirror/lang-rust | app | Rust's grammar for the source view; version 6.0.2, which pulls in `@lezer/rust` | 2026-12-24 |
 | @lezer/highlight | app | Names the parts of a syntax tree that the design language's colors go to; version 1.2.5, which pulls in `@lezer/common` | 2026-12-24 |
+| mdast-util-from-markdown | app | Reads a Markdown file into a tree, which the app draws itself, so that nothing in a file becomes HTML; version 2.1.0, which pulls in `micromark`, `decode-named-character-reference`, `@types/mdast` and other small packages, all under the MIT license | 2026-12-28 |
+| mdast-util-gfm | app | Tables, task lists, footnotes, deleted text and plain addresses in that tree; version 3.1.0, with a package for each | 2026-12-28 |
+| micromark-extension-gfm | app | The syntax of the same, for the parser; version 3.0.0, with a package for each | 2026-12-28 |
 | smol-toml | app | Reads `uv.lock` and `pyproject.toml`, to list a repository's libraries; version 1.9.1, which has no dependencies | 2026-12-24 |
 | vscode-jsonrpc | app | Speaks the language servers' protocol over their input and output: message framing, requests, answers and cancellation; version 10.0.2, under the MIT license, which has no dependencies | 2026-12-25 |
 | ty | app | Python's language server, which the app runs for the files it shows and the package holds; version 0.0.105, the one whose crates `extract` uses, under the MIT license; `app/desktop/tools.json` pins the release's files by size and SHA-256 sum | 2026-12-25 |

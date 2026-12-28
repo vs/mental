@@ -1,0 +1,304 @@
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { gfmFromMarkdown } from "mdast-util-gfm";
+import { gfm } from "micromark-extension-gfm";
+
+/** How deep quotes and lists are shown in one another, and marks in a line. */
+export const MOST_NESTED = 16;
+
+export type Inline =
+  | string
+  | { kind: "emphasis" | "strong" | "deleted"; parts: Inline[] }
+  | { kind: "code"; text: string }
+  | Raw
+  | { kind: "break" }
+  | { kind: "link"; address: string; parts: Inline[] }
+  | { kind: "image"; address: string; text: string }
+  /** Leads to a footnote. `use` counts the marks of the same one. */
+  | { kind: "mark"; note: number; use: number };
+
+/** What is shown as it stands in the file. */
+interface Raw {
+  kind: "raw";
+  text: string;
+}
+
+interface Callout {
+  kind: "callout";
+  name: string;
+  title: Inline[];
+  blocks: Block[];
+}
+
+interface List {
+  kind: "list";
+  /** Without it, the list has no numbers. */
+  start: number | undefined;
+  isLoose: boolean;
+  items: { isDone: boolean | undefined; blocks: Block[] }[];
+}
+
+interface Table {
+  kind: "table";
+  aligned: ("left" | "right" | "center" | null)[];
+  head: Inline[][];
+  rows: Inline[][][];
+}
+
+export type Block =
+  | { kind: "paragraph"; parts: Inline[] }
+  | { kind: "heading"; level: 1 | 2 | 3 | 4 | 5 | 6; parts: Inline[] }
+  | { kind: "quote"; blocks: Block[] }
+  | Callout
+  | List
+  | { kind: "code"; language: string; text: string }
+  | Table
+  | { kind: "rule" }
+  | Raw;
+
+interface Footnote {
+  /** How many marks lead to it. */
+  uses: number;
+  blocks: Block[];
+}
+
+export interface MarkdownPage {
+  frontMatter: string | undefined;
+  blocks: Block[];
+  notes: Footnote[];
+}
+
+export const isMarkdown = (path: string) => /\.(md|markdown)$/i.test(path);
+
+/** A page of more parts can keep the window from answering for over a second. */
+export const MOST_PARTS = 100_000;
+/** Of colored code. */
+export const CODE_PER_PART = 5;
+/** A longer block of code is plain. */
+export const MOST_COLORED = 100_000;
+
+/**
+ * Fails on a text of more parts, and on one nested so deep that its parser runs
+ * out of stack.
+ */
+export function pageOf(source: string): MarkdownPage {
+  const whole = source.replace(/\r\n?/g, "\n");
+  const [head = "", frontMatter] = FRONT_MATTER.exec(whole) ?? [];
+  const text = whole.slice(head.length);
+  const root = fromMarkdown(text, {
+    extensions: [gfm()],
+    mdastExtensions: [gfmFromMarkdown()],
+  });
+  const file: File = { text, ...gather(root), notes: new Map() };
+  const blocks = blocksOf(file, root.children);
+  readNotes(file);
+  for (const id of file.noted.keys()) noteOf(file, id);
+  readNotes(file);
+  const notes = [...file.notes.values()].map(({ uses, blocks }) => ({
+    uses,
+    blocks,
+  }));
+  return { frontMatter, blocks, notes };
+}
+
+/** A first line that names nothing, as after a rule, starts none. */
+const FRONT_MATTER =
+  /^---[ \t]*\n(?=#|["'\p{L}_][^\n:]*:\s)(.*?\n)---[ \t]*(?:\n|$)/su;
+
+type Root = ReturnType<typeof fromMarkdown>;
+type Node = Root["children"][number];
+type NodeOf<Type extends Node["type"]> = Extract<Node, { type: Type }>;
+type Noted = NodeOf<"footnoteDefinition">;
+
+interface File {
+  text: string;
+  /** Where links and images lead that name a definition. */
+  addresses: Map<string, string>;
+  noted: Map<string, Noted>;
+  /** In the order of their first marks, as far as the file is read. */
+  notes: Map<string, Footnote & { number: number }>;
+}
+
+/** Definitions can stand anywhere, and the first of a name counts. */
+function gather(root: Root): Pick<File, "addresses" | "noted"> {
+  const addresses: File["addresses"] = new Map();
+  const noted: File["noted"] = new Map();
+  const left: Node[] = [...root.children].reverse();
+  let parts = 0;
+  for (let node = left.pop(); node; node = left.pop()) {
+    parts += partsOf(node);
+    if (parts > MOST_PARTS)
+      throw new RangeError("The text has too many parts.");
+    if (node.type === "definition" && !addresses.has(node.identifier)) {
+      addresses.set(node.identifier, node.url);
+    }
+    if (node.type === "footnoteDefinition" && !noted.has(node.identifier)) {
+      noted.set(node.identifier, node);
+    }
+    if ("children" in node) {
+      for (const child of node.children.toReversed()) left.push(child);
+    }
+  }
+  return { addresses, noted };
+}
+
+function partsOf(node: Node): number {
+  const isColored = node.type === "code" && node.value.length <= MOST_COLORED;
+  return isColored ? 1 + node.value.length / CODE_PER_PART : 1;
+}
+
+/** A note can have marks of others, which are then read too. */
+function readNotes(file: File): void {
+  for (const [id, note] of file.notes) {
+    if (note.blocks.length > 0) continue;
+    note.blocks = blocksOf(file, (file.noted.get(id) as Noted).children);
+  }
+}
+
+function noteOf({ notes }: File, id: string) {
+  const number = notes.size + 1;
+  const note = notes.get(id) ?? { number, uses: 0, blocks: [] };
+  notes.set(id, note);
+  return note;
+}
+
+function markOf(file: File, id: string): Inline {
+  const note = noteOf(file, id);
+  note.uses += 1;
+  return { kind: "mark", note: note.number, use: note.uses };
+}
+
+function blocksOf(file: File, nodes: Node[], depth = 0): Block[] {
+  return nodes
+    .filter(({ type }) => !/definition$/i.test(type))
+    .map((node) => blockOf(file, node, depth));
+}
+
+function blockOf(file: File, node: Node, depth: number): Block {
+  switch (node.type) {
+    case "paragraph":
+      return { kind: "paragraph", parts: inlinesOf(file, node.children) };
+    case "heading": {
+      const parts = inlinesOf(file, node.children);
+      return { kind: "heading", level: node.depth, parts };
+    }
+    case "blockquote":
+      if (depth === MOST_NESTED) return sourceOf(file, node);
+      return quoteOf(blocksOf(file, node.children, depth + 1));
+    case "list":
+      if (depth === MOST_NESTED) return sourceOf(file, node);
+      return listOf(file, node, depth + 1);
+    case "code": {
+      const language = (node.lang ?? "").toLowerCase();
+      return { kind: "code", language, text: node.value };
+    }
+    case "table":
+      return tableOf(file, node);
+    case "thematicBreak":
+      return { kind: "rule" };
+    default:
+      return { kind: "raw", text: (node as NodeOf<"html">).value };
+  }
+}
+
+/** The parser gives a place to all but what it finds within a text. */
+function sourceOf({ text }: File, { position }: Node): Raw {
+  const { start, end } = position as NonNullable<Node["position"]>;
+  return { kind: "raw", text: text.slice(start.offset, end.offset) };
+}
+
+const CALLOUT = /^\[!([^\]\n]+)\][+-]?[ \t]*/;
+
+/** A quote, or a callout if it starts with the name of one. */
+function quoteOf(blocks: Block[]): Block {
+  const [first, ...rest] = blocks;
+  const [start, ...parts] = first?.kind === "paragraph" ? first.parts : [];
+  const [mark, name] =
+    CALLOUT.exec(typeof start === "string" ? start : "") ?? [];
+  if (!mark || !name) return { kind: "quote", blocks };
+  const [title, body] = atLineEnd([
+    (start as string).slice(mark.length),
+    ...parts,
+  ]);
+  return {
+    kind: "callout",
+    name: name.toLowerCase(),
+    title,
+    blocks:
+      body.length > 0 ? [{ kind: "paragraph", parts: body }, ...rest] : rest,
+  };
+}
+
+/** What is on the first line, and what is below. */
+function atLineEnd(parts: Inline[]): [Inline[], Inline[]] {
+  const at = parts.findIndex((part) =>
+    typeof part === "string" ? part.includes("\n") : part.kind === "break",
+  );
+  const last = parts[at];
+  if (last === undefined) return [parts.filter(Boolean), []];
+  const [before, ...after] = typeof last === "string" ? last.split("\n") : [""];
+  return [
+    [...parts.slice(0, at), before as string].filter(Boolean),
+    [after.join("\n"), ...parts.slice(at + 1)].filter(Boolean),
+  ];
+}
+
+function listOf(file: File, node: NodeOf<"list">, depth: number): List {
+  const { ordered, start, spread, children } = node;
+  return {
+    kind: "list",
+    start: ordered ? (start as number) : undefined,
+    isLoose: Boolean(spread) || children.some((item) => item.spread),
+    items: children.map((item) => ({
+      isDone: item.checked ?? undefined,
+      blocks: blocksOf(file, item.children, depth),
+    })),
+  };
+}
+
+function tableOf(file: File, { align, children }: NodeOf<"table">): Table {
+  const [head, ...rows] = children.map((row) =>
+    row.children.map((cell) => inlinesOf(file, cell.children)),
+  ) as [Inline[][], ...Inline[][][]];
+  return { kind: "table", aligned: align as Table["aligned"], head, rows };
+}
+
+function inlinesOf(file: File, nodes: Node[], depth = 0): Inline[] {
+  return nodes.map((node) => inlineOf(file, node, depth));
+}
+
+function inlineOf(file: File, node: Node, depth: number): Inline {
+  const addressOf = (id: string) => file.addresses.get(id) as string;
+  switch (node.type) {
+    case "emphasis":
+    case "strong":
+    case "delete": {
+      if (depth === MOST_NESTED) return sourceOf(file, node);
+      const kind = node.type === "delete" ? "deleted" : node.type;
+      return { kind, parts: inlinesOf(file, node.children, depth + 1) };
+    }
+    case "inlineCode":
+      return { kind: "code", text: node.value };
+    case "break":
+      return { kind: "break" };
+    // None stands in another, so they need no limit.
+    case "link":
+    case "linkReference": {
+      const parts = inlinesOf(file, node.children, depth);
+      const address =
+        node.type === "link" ? node.url : addressOf(node.identifier);
+      return { kind: "link", address, parts };
+    }
+    case "image":
+    case "imageReference": {
+      const address =
+        node.type === "image" ? node.url : addressOf(node.identifier);
+      return { kind: "image", address, text: node.alt as string };
+    }
+    case "footnoteReference":
+      return markOf(file, node.identifier);
+    case "html":
+      return { kind: "raw", text: node.value };
+    default:
+      return (node as NodeOf<"text">).value;
+  }
+}
