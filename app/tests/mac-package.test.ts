@@ -1,4 +1,4 @@
-import { cpSync } from "node:fs";
+import { cpSync, renameSync } from "node:fs";
 import {
   mkdir,
   mkdtemp,
@@ -24,6 +24,7 @@ import tools from "../desktop/tools.json" with { type: "json" };
 import { packageApp } from "../scripts/mac-package.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import { refuseNextSwap } from "./support/refused-swap.ts";
+import { crate, metadataOf, writeRustDocs } from "./support/rust-crates.ts";
 import { standIn } from "./support/stand-in.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
@@ -38,8 +39,13 @@ let app: string;
 
 const files = {
   LICENSE: "Copyright (c) 2026 Someone. All rights reserved.\n",
+  ".git": "gitdir: elsewhere",
+  "mentalc/Cargo.toml": "",
+  "ruff/.git/HEAD": "",
   "ruff/LICENSE": "ty's license\n",
   "ruff/crates/ruff_db/Cargo.toml": "",
+  "serde/LICENSE-MIT": "serde's license\n",
+  "home/.cargo/config.toml": "",
   "target/release/mentalc": "an older build",
   "react/LICENSE": "react's license\n",
   "app/package.json": '{ "version": "0.1.0" }',
@@ -64,15 +70,14 @@ beforeEach(async () => {
     await mkdir(join(root, path, ".."), { recursive: true });
     await writeFile(join(root, path), text);
   }
-  const metadata = JSON.stringify({
-    packages: [
-      { name: "serde", manifest_path: "/serde/Cargo.toml" },
-      {
-        name: "ruff_db",
-        manifest_path: join(root, "ruff/crates/ruff_db/Cargo.toml"),
-      },
-    ],
-  });
+  await writeRustDocs(join(root, "rust/share/doc/rust"));
+  const crates = [
+    crate(join(root, "mentalc"), { name: "mental-mentalc", source: null }),
+    crate(join(root, "ruff/crates/ruff_db"), { source: "git+https://ruff" }),
+    crate(join(root, "serde")),
+  ];
+  const metadata = metadataOf(crates, { mentalc: ["ruff_db", "serde"] });
+  await writeFile(join(root, "metadata"), metadata);
   const licenses = JSON.stringify({
     MIT: [{ name: "react", versions: ["19"], paths: [join(root, "react")] }],
   });
@@ -80,15 +85,20 @@ beforeEach(async () => {
   await program("pnpm", `echo '${licenses}'`);
   await program(
     "cargo",
-    `[ "$1" = metadata ] && echo '${metadata}' && exit
+    `[ "$1" = metadata ] && exec /bin/cat metadata
+[ "$1" = check ] && printf -- '--cfg\\037of_the_user' > "$(/usr/bin/dirname "$5")/flags" && exit
+echo "$CARGO_ENCODED_RUSTFLAGS" > flags
 folder=target/aarch64-apple-darwin/release
 /bin/mkdir -p $folder && echo built > $folder/mentalc`,
   );
+  await program("rustc", `echo '${root}/rust'`);
   await program("sips", "");
   await program("iconutil", 'echo icon > "$5"');
   await program("codesign", "");
   await program("plutil", "");
   vi.stubEnv("PATH", join(root, "programs"));
+  vi.stubEnv("HOME", join(root, "home"));
+  vi.stubEnv("CARGO_HOME", "");
   runOn("darwin", "arm64");
   vi.mocked(packager).mockImplementation(packLikeElectronPackager);
   vi.spyOn(console, "log").mockReturnValue();
@@ -162,8 +172,10 @@ test("the package holds the app, its programs and the notices, no more", async (
     "electron.icns",
     "mentalc",
     "notices/chromium.html",
+    "notices/crates.txt",
     "notices/electron.txt",
     "notices/packages.txt",
+    "notices/rust.html",
     "ty",
   ]);
   const notices = await readFile(join(resources, "notices/packages.txt"));
@@ -209,6 +221,79 @@ test("mentalc is built for release, and what is signed is checked", async () => 
     `codesign --verify --deep --strict ${made}`,
   ]);
   expect(console.log).toHaveBeenCalledWith("Packaging commit 1234abcd-dirty");
+});
+
+test("F21 packages for others", async () => {
+  await packageApp(app);
+  const notices = join(packageFolder(), "Contents/Resources/notices");
+  const crates = await readFile(join(notices, "crates.txt"), "utf8");
+  for (const text of [
+    "mental-mentalc 1.0.0: LICENSE of its repository\n\nCopyright (c) 2026",
+    "ruff_db 1.0.0: LICENSE of its repository\n\nty's license\n",
+    "serde 1.0.0: LICENSE-MIT\n\nserde's license\n",
+    "Rust's standard library: MIT, as rust.html says\n\nstandard MIT\n",
+  ]) {
+    expect(crates).toContain(text);
+  }
+  expect(await readFile(join(notices, "rust.html"), "utf8")).toContain(
+    "License: MIT OR Apache-2.0",
+  );
+  const flags = await readFile(join(root, "flags"), "utf8");
+  expect(flags.trim().split("\x1f").slice(0, 2)).toEqual([
+    "--cfg",
+    "of_the_user",
+  ]);
+  for (const [folder, neutral] of [
+    ["home", "/home"],
+    ["home/.cargo", "/cargo"],
+    ["rust", "/rust"],
+    ["", "/mental"],
+  ] as const) {
+    expect(flags).toContain(
+      `--remap-path-prefix=${join(root, folder)}=${neutral}`,
+    );
+  }
+  expect(await ran()).toContain(
+    "cargo metadata --format-version 1 --locked --filter-platform aarch64-apple-darwin\n",
+  );
+});
+
+test.each([
+  ["home", "utf8"],
+  ["home", "utf16le"],
+  ["rust", "utf8"],
+  ["", "utf8"],
+] as const)(
+  "a file of the app that holds a path in /%s in %s is named, and the last package stays",
+  async (folder, encoding) => {
+    await mkdir(packageFolder());
+    const page = join(app, "dist/ui/assets/page.js");
+    await writeFile(page, `at ${join(root, folder)}/x`, encoding);
+    await expect(packageApp(app)).rejects.toThrow(
+      /Can't let others have the app: Error: \S+\/Mental\.app\/Contents\/Resources\/app\/dist\/ui\/assets\/page\.js holds the path \S+\nFind what writes this path into the file, and make it leave the path out, then run `pnpm package` in app\/\./,
+    );
+    expect(await readdir(packageFolder())).toEqual([]);
+    expect(await packagingFolders()).toEqual([]);
+  },
+);
+
+test("a crate without a license text is named before anything is built", async () => {
+  await rm(join(root, "serde/LICENSE-MIT"));
+  await writeFile(join(root, "serde/README.md"), "");
+  await expect(packageApp(app)).rejects.toThrow(
+    `Can't collect the licenses of the crates: Error: serde 1.0.0 has no license text in ${root}/serde`,
+  );
+  expect(await ran()).not.toContain("cargo build");
+});
+
+test("a mentalc without ruff_db has no license for ty", async () => {
+  const alone = metadataOf([
+    crate(join(root, "mentalc"), { name: "mental-mentalc", source: null }),
+  ]);
+  await writeFile(join(root, "metadata"), alone);
+  await expect(packageApp(app)).rejects.toThrow(
+    "mentalc no longer has ruff_db, whose folder has it",
+  );
 });
 
 test("the package asks for nothing the app doesn't use, before it is signed", async () => {
@@ -260,11 +345,18 @@ test("the only package left is kept, by the next run too", async () => {
 test.each([
   ["git", "exit 1", "read the commit"],
   ["pnpm", "echo '{\"MIT\": [{}]}'", "collect the licenses"],
-  ["cargo", "echo '{\"packages\": []}'", "find ty's license"],
-  ["iconutil", "echo no icon >&2; exit 1", "draw the icon"],
+  ["rustc", "echo no toolchain >&2; exit 1", "find Rust"],
+  ["rustc", "echo /no/such/rust", "name the folders of this Mac"],
+  ["cargo", "echo '{\"packages\": []}'", "list the crates in mentalc"],
   [
     "cargo",
     '[ "$1" = metadata ] && exec /bin/cat metadata; exit 101',
+    "read Cargo's flags for Rust",
+  ],
+  ["iconutil", "echo no icon >&2; exit 1", "draw the icon"],
+  [
+    "cargo",
+    '[ "$1" = metadata ] && exec /bin/cat metadata; [ "$1" = check ] && : > "$(/usr/bin/dirname "$5")/flags" && exit; exit 101',
     "build mentalc",
   ],
   [
@@ -278,12 +370,9 @@ test.each([
     '[ "$1" != --verify ] || { echo altered >&2; exit 1; }',
     "check the signature",
   ],
-  ["codesign", '[ "$1" != --verify ] || /bin/rm -r "$4"', "put the app in"],
 ])(
   "when %s fails (%s), the step is named and the last package stays",
   async (name, body, step) => {
-    const metadata = `{"packages": [{"name": "ruff_db", "manifest_path": "${root}/ruff/crates/ruff_db/Cargo.toml"}]}`;
-    await writeFile(join(root, "metadata"), metadata);
     await mkdir(packageFolder());
     await writeFile(join(packageFolder(), "last"), "");
     await program(name, body);
@@ -294,6 +383,19 @@ test.each([
     expect(await packagingFolders()).toEqual([]);
   },
 );
+
+test("a package that can't be replaced stays", async () => {
+  await mkdir(packageFolder());
+  await writeFile(join(packageFolder(), "last"), "");
+  vi.mocked(renameSync).mockImplementationOnce(() => {
+    throw new Error("EPERM");
+  });
+  await expect(packageApp(app)).rejects.toThrow(
+    `Can't put the app in ${packageFolder()}: Error: EPERM\nCheck that this folder can be written, then run \`pnpm package\` in app/.`,
+  );
+  expect(await readdir(packageFolder())).toEqual(["last"]);
+  expect(await packagingFolders()).toEqual([]);
+});
 
 test.each(["main.js", "preload.cjs", "watch-process.js"])(
   "no package is made from a build without %s",

@@ -16,12 +16,20 @@ import checksums from "electron/checksums.json" with { type: "json" };
 import electron from "electron/package.json" with { type: "json" };
 import { z } from "zod";
 import tools from "../desktop/tools.json" with { type: "json" };
+import { type Crate, crateNotices, cratesOf } from "./crate-notices.ts";
 import { drawIcon, NAME, run, swap } from "./electron-bundle.ts";
+import {
+  type BuildFolder,
+  buildFolders,
+  refuseLocalPaths,
+  rustFlagsHiding,
+} from "./local-paths.ts";
 import { bundledPackages, noticesOf } from "./notices.ts";
 import { installTool } from "./tools.ts";
 
 /** Named to Cargo, since the user's settings can name another. */
 const RUST_TARGET = "aarch64-apple-darwin";
+const PROGRAM_CRATE = "mental-mentalc";
 /** What Electron's own app asks of macOS for apps in general. */
 const UNUSED_PERMISSIONS = [
   "NSAppTransportSecurity",
@@ -58,12 +66,29 @@ export async function packageApp(app: string): Promise<string> {
         output(app, "git", ["describe", "--always", "--dirty", "--exclude=*"]),
     );
     console.log(`Packaging commit ${commit.trim()}`);
+    const rust = await step("find Rust", CORRECT_CARGO, () =>
+      output(dirname(app), "rustc", ["--print", "sysroot"]).trim(),
+    );
+    const folders = await step(
+      "name the folders of this Mac",
+      "Correct that",
+      () => buildFolders(dirname(app), rust),
+    );
     const made = await assemble(app, staging, [
-      await collectNotices(app, staging),
-      ...(await makePrograms(app)),
+      await collectNotices(app, staging, join(rust, "share/doc/rust")),
+      ...(await makePrograms(app, staging, folders)),
     ]);
     await removePermissions(made);
     await signWhole(made);
+    await step(
+      "let others have the app",
+      "Find what writes this path into the file, and make it leave the path out",
+      () =>
+        refuseLocalPaths(
+          made,
+          folders.map(({ folder }) => folder),
+        ),
+    );
     await step(
       `put the app in ${packaged}`,
       "Check that this folder can be written",
@@ -103,11 +128,26 @@ function output(cwd: string, program: string, args: string[]): string {
   });
 }
 
-async function collectNotices(app: string, staging: string): Promise<string> {
+async function collectNotices(
+  app: string,
+  staging: string,
+  rustDocs: string,
+): Promise<string> {
   const root = dirname(app);
   const notices = join(staging, "notices");
-  const ruff = await step("find ty's license", CORRECT_CARGO, () =>
-    ruffFolder(root),
+  mkdirSync(notices);
+  const crates = await step("list the crates in mentalc", CORRECT_CARGO, () =>
+    builtCrates(root),
+  );
+  await step(
+    "collect the licenses of the crates",
+    "If files of Rust's own are missing, use a Rust that rustup installed; otherwise correct what this names",
+    () => {
+      const texts = crateNotices(crates, rustDocs);
+      writeFileSync(join(notices, "crates.txt"), texts);
+      const library = join(rustDocs, "COPYRIGHT-library.html");
+      cpSync(library, join(notices, "rust.html"));
+    },
   );
   await step(
     "collect the licenses",
@@ -115,10 +155,9 @@ async function collectNotices(app: string, staging: string): Promise<string> {
     () => {
       const shipped = [
         { name: NAME, version: versionOf(app), folder: root },
-        { name: "ty", version: tools.ty.version, folder: ruff },
+        { name: "ty", version: tools.ty.version, folder: ruffFolder(crates) },
         ...bundledPackages(app),
       ];
-      mkdirSync(notices);
       writeFileSync(join(notices, "packages.txt"), noticesOf(shipped));
       const dist = join(app, "node_modules/electron/dist");
       cpSync(join(dist, "LICENSE"), join(notices, "electron.txt"));
@@ -136,40 +175,45 @@ function versionOf(app: string): string {
   return z.object({ version: z.string() }).parse(JSON.parse(manifest)).version;
 }
 
-const metadataText = z.object({
-  packages: z.array(z.object({ name: z.string(), manifest_path: z.string() })),
-});
+function builtCrates(root: string): Crate[] {
+  const printed = output(root, "cargo", [
+    ...["metadata", "--format-version", "1", "--locked"],
+    ...["--filter-platform", RUST_TARGET],
+  ]);
+  return cratesOf(printed, PROGRAM_CRATE);
+}
 
 /** Ruff's sources, which ty is built from and whose license it has. */
-function ruffFolder(root: string): string {
-  const printed = output(root, "cargo", [
-    "metadata",
-    "--format-version",
-    "1",
-    "--locked",
-  ]);
-  const { packages } = metadataText.parse(JSON.parse(printed));
-  const crate = packages.find(({ name }) => name === "ruff_db");
+function ruffFolder(crates: Crate[]): string {
+  const crate = crates.find(({ name }) => name === "ruff_db");
   if (!crate) {
-    throw new Error("Cargo.toml no longer has ruff_db, whose folder has it");
+    throw new Error("mentalc no longer has ruff_db, whose folder has it");
   }
   return join(dirname(crate.manifest_path), "../..");
 }
 
-async function makePrograms(app: string): Promise<string[]> {
+async function makePrograms(
+  app: string,
+  staging: string,
+  folders: BuildFolder[],
+): Promise<string[]> {
   const root = dirname(app);
   const target = join(root, "target");
   const ty = await step("get ty", "Correct that", () =>
     installTool(join(app, "node_modules/.cache/mental"), "ty", tools.ty),
   );
   const options = [
-    ...["--package", "mental-mentalc"],
+    ...["--package", PROGRAM_CRATE],
     ...["--target", RUST_TARGET],
     ...["--target-dir", target],
   ];
+  const flags = await step("read Cargo's flags for Rust", CORRECT_CARGO, () =>
+    rustFlagsHiding(folders, root, RUST_TARGET, join(staging, "probe")),
+  );
   await step("build mentalc", CORRECT_CARGO, () =>
     execFileSync("cargo", ["build", "--release", "--locked", ...options], {
       cwd: root,
+      env: { ...process.env, CARGO_ENCODED_RUSTFLAGS: flags },
       stdio: "inherit",
       timeout: BUILD_LIMIT_MS,
     }),

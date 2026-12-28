@@ -49,7 +49,7 @@ pnpm start        # build the app and open its window
 pnpm package      # make dist/Mental.app, which runs without the checkout
 ```
 
-`pnpm package` needs macOS with Apple silicon, and Rust to build `mentalc`; the first time takes some minutes. The app is signed for the machine that made it, and isn't notarized. It keeps its workspaces where `pnpm start` does, so only one of the two runs at a time: the second start shows the window of the first.
+`pnpm package` needs macOS with Apple silicon, and Rust to build `mentalc`; the first time takes some minutes. The app is signed for the machine that made it, and isn't notarized; it holds the licenses of what is in it, and no path of the machine. It keeps its workspaces where `pnpm start` does, so only one of the two runs at a time: the second start shows the window of the first.
 
 On macOS, a first `pnpm install` gives this checkout's copy of Electron the app's name and icon. A checkout that was installed before the app had them, or whose `docs/images/icon.svg` changed, needs `pnpm run postinstall` once in `app/`: pnpm skips that step when nothing else is new.
 

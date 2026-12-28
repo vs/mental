@@ -6,7 +6,8 @@ import { z } from "zod";
 const LIMIT_MS = 60 * 1000;
 const LICENSE = /^(licen[cs]e|copying)/i;
 const NOTICE = /notice/i;
-const RULE = `\n${"-".repeat(80)}\n\n`;
+/** What stands between two notices. */
+export const RULE = `\n${"-".repeat(80)}\n\n`;
 
 /** Something that the package ships, and the folder with its license. */
 export interface Shipped {
