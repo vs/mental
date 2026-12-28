@@ -37,6 +37,8 @@ export const MOST_USAGES_AT_ONCE = 500;
 /** What a workspace keeps between starts: of more, the oldest are left out. */
 export const MOST_SAVED_TABS = 200;
 export const MOST_SAVED_PLACES = 200;
+/** In one tree. */
+export const MOST_SAVED_FOLDERS = 5_000;
 
 /** The best results of a search by name: a query with more needs more letters. */
 export const MOST_NAMES = 100;
@@ -167,6 +169,24 @@ const savedPlace = place.extend({
 
 const savedTab = savedPlace.extend({ lasting: z.boolean() });
 
+/** The files or the libraries of a repository in the sidebar. */
+const savedTree = z.strictObject({
+  open: z.boolean(),
+  /** The open folders in it. */
+  folders: z.array(filePath.min(1)).max(MOST_SAVED_FOLDERS),
+});
+
+const savedSidebar = z.strictObject({
+  shown: z.boolean(),
+  /** In pixels. */
+  scrollTop: z.number().min(0),
+  /** By their IDs, those with anything open. */
+  repositories: z.record(
+    z.uuid(),
+    z.strictObject({ files: savedTree, libraries: savedTree }),
+  ),
+});
+
 /** How a workspace is left and found again. It holds no text of a file. */
 export const viewState = z
   .strictObject({
@@ -189,6 +209,11 @@ export const viewState = z
         at: z.int().min(-1),
       })
       .refine(({ places, at }) => at < places.length, "Expected a place there"),
+    sidebar: savedSidebar.default({
+      shown: true,
+      scrollTop: 0,
+      repositories: {},
+    }),
   })
   .refine(({ tabs, active }) => (active ?? -1) < tabs.length, {
     message: "Expected a tab there",
@@ -642,6 +667,7 @@ export type Place = z.infer<typeof place>;
 export type OpenFile = z.infer<typeof openFile>;
 export type SavedPlace = z.infer<typeof savedPlace>;
 export type SavedTab = z.infer<typeof savedTab>;
+export type SavedTree = z.infer<typeof savedTree>;
 export type ViewState = z.infer<typeof viewState>;
 export type Found = z.infer<typeof found>;
 export type Usage = z.infer<typeof usage>;

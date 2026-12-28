@@ -36,7 +36,7 @@ export function useAnswers<T>(same: (one: T, other: T) => boolean) {
     );
   }
 
-  return { answers, ask, keepOnly };
+  return { answers, ask, isAsked: (key: string) => wanted.has(key), keepOnly };
 }
 
 export function brokenOff(error: unknown): { ok: false; error: HostError } {

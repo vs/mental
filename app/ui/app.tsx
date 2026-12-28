@@ -25,6 +25,7 @@ import { ProblemsPanel } from "./problems.tsx";
 import { Servers, useServers } from "./servers.tsx";
 import { Sidebar } from "./sidebar.tsx";
 import type { SidePanelProps } from "./side-panel.tsx";
+import { type SidebarState, useSidebar } from "./sidebar-state.ts";
 import { SidebarToggle } from "./sidebar-toggle.tsx";
 import { SourcePage, SourceTabs } from "./source-tabs.tsx";
 import type { Spot } from "./state/history.ts";
@@ -49,9 +50,8 @@ export function App({ host }: { host: Host }) {
         {workspace && (
           <Activity mode={sidebar.shown ? "visible" : "hidden"}>
             <Sidebar
-              ref={sidebar.whole}
+              sidebar={sidebar}
               shown={workspace}
-              repositoriesRef={sidebar.repositories}
               files={files}
               links={links}
               builds={builds}
@@ -80,9 +80,9 @@ export function App({ host }: { host: Host }) {
 function useApp(host: Host) {
   const known = useToldApart(useWorkspaces(host));
   const { found, open, ask, list } = known;
-  const sidebar = useSidebar();
   const workspace = found.find(({ id }) => id === open);
-  const files = useOpenFiles(host, workspace, list);
+  const sidebar = useSidebar(workspace?.id ?? "");
+  const files = useOpenFiles(host, workspace, list, { sidebar });
   const { selected } = files;
   const links = useLinks(host, workspace);
   const servers = useServers(host, workspace, files.tabs.tabs);
@@ -190,7 +190,7 @@ function historyOf(
 function closingOf(
   { tabs, selected, close }: OpenFiles,
   { source, main }: PageParts,
-  { besidePage }: ReturnType<typeof useSidebar>,
+  { besidePage }: SidebarState,
 ) {
   if (!selected) return undefined;
   return () => {
@@ -200,34 +200,8 @@ function closingOf(
   };
 }
 
-function useSidebar() {
-  const [shown, setShown] = useState(true);
-  const whole = useRef<HTMLElement>(null);
-  const repositories = useRef<HTMLUListElement>(null);
-  const toggleButton = useRef<HTMLButtonElement>(null);
-
-  function toggle() {
-    if (whole.current?.contains(document.activeElement)) {
-      (toggleButton.current as HTMLButtonElement).focus();
-    }
-    setShown(!shown);
-  }
-
-  return {
-    shown,
-    whole,
-    repositories,
-    toggleButton,
-    /** What takes the focus when what had it is gone. */
-    besidePage: [repositories, toggleButton],
-    toggle,
-  };
-}
-
 /** Where the window's own buttons are, in place of a title bar. */
-function WindowCorner(props: {
-  sidebar: ReturnType<typeof useSidebar> | undefined;
-}) {
+function WindowCorner(props: { sidebar: SidebarState | undefined }) {
   const { sidebar } = props;
   return (
     <header className="top-row window-corner">
@@ -242,7 +216,7 @@ function WindowCorner(props: {
 function TabRow(props: {
   files: ReturnType<typeof useOpenFiles>;
   workspace: Workspace | undefined;
-  sidebar: ReturnType<typeof useSidebar>;
+  sidebar: SidebarState;
 }) {
   const { files, workspace, sidebar } = props;
   const hasTabs = files.tabs.tabs.length > 0;

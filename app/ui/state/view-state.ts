@@ -1,7 +1,9 @@
 import {
+  MOST_SAVED_FOLDERS,
   MOST_SAVED_TABS,
   type OpenFile,
   type SavedPlace,
+  type SavedTree,
   type ViewState,
 } from "../../host/contract.ts";
 import { type History, latest, type Spot, visit } from "./history.ts";
@@ -18,9 +20,23 @@ export interface View {
   tabs: TabsState;
   history: History;
   spotOf: (file: OpenFile) => Spot;
+  sidebar: {
+    shown: boolean;
+    scrollTop: () => number;
+    repositories: OpenTrees[];
+  };
 }
 
-export interface Restored extends Omit<View, "spotOf"> {
+/** The open folders of a repository. A tree itself is its folder `""`. */
+interface OpenTrees {
+  id: string;
+  files: ReadonlySet<string>;
+  libraries: ReadonlySet<string>;
+}
+
+export interface Restored
+  extends Pick<View, "tabs" | "history">,
+    Pick<ViewState, "sidebar"> {
   /** Where each tab was left. */
   spots: Spot[];
 }
@@ -30,10 +46,12 @@ export const nothingOpen: ViewState = {
   tabs: [],
   active: null,
   history: { places: [], at: -1 },
+  sidebar: { shown: true, scrollTop: 0, repositories: {} },
 };
 
 /** Of more tabs than a state holds, the oldest are left out, never the open one. */
-export function viewStateOf({ tabs, history, spotOf }: View): ViewState {
+export function viewStateOf(view: View): ViewState {
+  const { tabs, history, spotOf, sidebar } = view;
   const { selected } = tabs;
   const excess = tabs.tabs.length - MOST_SAVED_TABS;
   const oldest = tabs.tabs
@@ -49,7 +67,40 @@ export function viewStateOf({ tabs, history, spotOf }: View): ViewState {
     })),
     active: active === -1 ? null : active,
     history: { places: history.spots.map(savedPlaceOf), at: history.at },
+    sidebar: {
+      shown: sidebar.shown,
+      scrollTop: savedTop(sidebar.scrollTop()),
+      repositories: Object.fromEntries(
+        sidebar.repositories
+          .filter(({ files, libraries }) => files.size + libraries.size > 0)
+          .map(({ id, files, libraries }) => [
+            id,
+            { files: savedTree(files), libraries: savedTree(libraries) },
+          ]),
+      ),
+    },
   };
+}
+
+/** While it bounces at its top, a view on macOS is scrolled above it. */
+const savedTop = (scrollTop: number) => Math.max(scrollTop, 0);
+
+function savedTree(open: ReadonlySet<string>): SavedTree {
+  const folders = [...open].filter((folder) => folder !== "");
+  return { open: open.has(""), folders: folders.slice(-MOST_SAVED_FOLDERS) };
+}
+
+export function openIn({ open, folders }: SavedTree): Set<string> {
+  return new Set([...(open ? [""] : []), ...folders]);
+}
+
+/** Whether the tree itself is open is for `now` to say, if it was touched. */
+export function joinedFolders(
+  before: SavedTree,
+  now: ReadonlySet<string> | undefined,
+): Set<string> {
+  const open = now?.has("") ?? before.open;
+  return new Set([...openIn({ ...before, open }), ...(now ?? [])]);
 }
 
 function savedPlaceOf(spot: Spot): SavedPlace {
@@ -57,8 +108,7 @@ function savedPlaceOf(spot: Spot): SavedPlace {
   return {
     ...place,
     ...(anchor && { anchor }),
-    // While it bounces at its top, a view on macOS is scrolled above it.
-    ...(scrollTop !== undefined && { scrollTop: Math.max(scrollTop, 0) }),
+    ...(scrollTop !== undefined && { scrollTop: savedTop(scrollTop) }),
     ...(installedCopy && { installedCopy }),
   };
 }
@@ -78,6 +128,7 @@ export function restored(state: ViewState): Restored {
     tabs: { tabs, selected: tabs[state.active ?? -1]?.id },
     history: { spots: places.map(spotFrom), at },
     spots: state.tabs.map(({ lasting: _, ...place }) => spotFrom(place)),
+    sidebar: state.sidebar,
   };
 }
 

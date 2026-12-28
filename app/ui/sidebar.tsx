@@ -1,5 +1,5 @@
 import { ChevronRight, TriangleExclamationPoint } from "lucide-react";
-import { type ReactNode, type Ref, type RefObject, useRef } from "react";
+import { type ReactNode, type Ref, useRef } from "react";
 import type { Repository, Workspace } from "../host/contract.ts";
 import { type KnownBuilds, RepositoryBuild } from "./build.tsx";
 import { CommandButton } from "./command-button.tsx";
@@ -13,6 +13,7 @@ import { useRestoreLostFocusAfter } from "./lost-focus.ts";
 import type { OpenFiles } from "./open-files.ts";
 import type { AddLibrary } from "./outside-libraries.tsx";
 import { Problem } from "./problem.tsx";
+import { type SidebarState, useSidebarPlace } from "./sidebar-state.ts";
 import { FileTree } from "./tree.tsx";
 
 interface RepositoryActions {
@@ -24,17 +25,20 @@ interface RepositoryActions {
 }
 
 interface SidebarProps extends RepositoryActions {
-  ref: Ref<HTMLElement>;
+  sidebar: SidebarState;
   shown: Workspace;
-  repositoriesRef: RefObject<HTMLUListElement | null>;
   /** What stands below the repositories. */
   children: ReactNode;
 }
 
 export function Sidebar(props: SidebarProps) {
-  const { ref, shown, repositoriesRef, children, ...actions } = props;
+  const { sidebar, shown, children, ...actions } = props;
   const { files, links } = actions;
-  useRestoreLostFocusAfter(links.answer?.error !== undefined, repositoriesRef);
+  const { whole, repositories } = sidebar;
+  const trees = useRef<HTMLDivElement>(null);
+  const arrived = { lists: files.areListed, links: links.answer !== undefined };
+  useSidebarPlace(trees, sidebar, arrived, files.viewState.changed);
+  useRestoreLostFocusAfter(links.answer?.error !== undefined, repositories);
 
   function toggle(id: string): void {
     if (!files.listings.isOpen(id)) links.find();
@@ -48,10 +52,10 @@ export function Sidebar(props: SidebarProps) {
   }
 
   return (
-    <nav ref={ref} className="sidebar">
-      <div className="sidebar-trees scrolls-rows">
+    <nav ref={whole} className="sidebar">
+      <div ref={trees} className="sidebar-trees scrolls-rows">
         <LinksProblem links={links} />
-        <ul aria-label="Repositories" ref={repositoriesRef} tabIndex={-1}>
+        <ul aria-label="Repositories" ref={repositories} tabIndex={-1}>
           {shown.repositories.map((repository) => (
             <RepositoryRow
               key={repository.id}

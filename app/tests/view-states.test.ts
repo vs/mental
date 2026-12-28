@@ -14,6 +14,7 @@ import { isWriting } from "../desktop/files/atomic.ts";
 import { desktopHandlers, type Windows } from "../desktop/handlers.ts";
 import { WorkspaceStore } from "../desktop/workspaces.ts";
 import {
+  MOST_SAVED_FOLDERS,
   MOST_SAVED_PLACES,
   MOST_SAVED_TABS,
   type Reply,
@@ -23,7 +24,13 @@ import {
 import { makeFixture } from "./support/fixture.ts";
 import { REAL_SYSTEM_MS } from "./support/limits.ts";
 import { standInWindows } from "./support/stand-in-windows.ts";
-import { savedStates, savedTab, stateOf } from "./support/view-state.ts";
+import {
+  closedSidebar,
+  openTree,
+  savedStates,
+  savedTab,
+  stateOf,
+} from "./support/view-state.ts";
 import { systemError } from "./support/work-folder.ts";
 
 vi.setConfig({ testTimeout: REAL_SYSTEM_MS });
@@ -356,7 +363,53 @@ test.each([
   expect(await read()).toEqual(saved(held(most) as ViewState));
 });
 
+test.each(["files", "libraries"])(
+  "as many open folders of the %s are saved as the limit says",
+  async (tree) => {
+    const held = (length: number): ViewState => {
+      const paths = Array.from({ length }, (_, index) => `folder${index}`);
+      const none = { open: false, folders: [] };
+      const trees = {
+        files: none,
+        libraries: none,
+        [tree]: openTree(...paths),
+      };
+      const repositories = { [repository]: trees };
+      return { ...stateOf([]), sidebar: { ...closedSidebar, repositories } };
+    };
+    expect(await save(held(MOST_SAVED_FOLDERS - 1))).toEqual({ ok: true });
+    expect(await save(held(MOST_SAVED_FOLDERS))).toEqual({ ok: true });
+    expect(await save(held(MOST_SAVED_FOLDERS + 1))).toMatchObject({
+      ok: false,
+      error: { category: "validation" },
+    });
+    expect(await read()).toEqual(saved(held(MOST_SAVED_FOLDERS)));
+  },
+);
+
+test("a file from before the sidebar was kept still opens", async () => {
+  const { sidebar: _, ...older } = at(1);
+  await mkdir(join(data, "view-states"));
+  await writeFile(pathOf(), JSON.stringify(older));
+  expect(await read()).toEqual(saved({ ...at(1), sidebar: closedSidebar }));
+});
+
+const sidebarWith = (wrong: object) => ({
+  sidebar: { ...closedSidebar, ...wrong },
+});
+const filesOpen = (repository: string, ...folders: string[]) => ({
+  repositories: {
+    [repository]: { files: openTree(...folders), libraries: openTree() },
+  },
+});
+
 test.each([
+  ["a sidebar above its top", sidebarWith({ scrollTop: -1 })],
+  ["a sidebar scrolled by no number", sidebarWith({ scrollTop: null })],
+  ["a folder without a name", sidebarWith(filesOpen(crypto.randomUUID(), ""))],
+  ["a folder with a zero", sidebarWith(filesOpen(crypto.randomUUID(), "a\0"))],
+  ["a repository without an ID", sidebarWith(filesOpen("shared", "a"))],
+  ["half a sidebar", { sidebar: { shown: false } }],
   ["an active tab that isn't there", { active: 1 }],
   ["a tab twice", { tabs: [0, 1].map(() => savedTab("", "a.py")) }],
   ["a place that isn't there", { history: { places: [], at: 0 } }],

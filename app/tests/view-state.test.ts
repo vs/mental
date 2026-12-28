@@ -1,6 +1,7 @@
 import * as fc from "fast-check";
 import { expect, test } from "vitest";
 import {
+  MOST_SAVED_FOLDERS,
   MOST_SAVED_PLACES,
   MOST_SAVED_TABS,
   viewState,
@@ -14,15 +15,17 @@ import {
   tabId,
 } from "../ui/state/tabs.ts";
 import {
+  joinedFolders,
   joinedHistory,
   joinedTabs,
   nothingOpen,
+  openIn,
   type Restored,
   restored,
   type View,
   viewStateOf,
 } from "../ui/state/view-state.ts";
-import { savedStates } from "./support/view-state.ts";
+import { closedSidebar, openTree, savedStates } from "./support/view-state.ts";
 
 const repository = "6f0f2f0e-55a5-4c0e-9a55-0f7e35a1c001";
 const spot = (path: string, line = 0): Spot => ({
@@ -35,13 +38,24 @@ const viewOf = (tabs: TabsState, more: Partial<View> = {}): View => ({
   tabs,
   history: noHistory,
   spotOf: ({ path }) => spot(path),
+  sidebar: { shown: true, scrollTop: () => 0, repositories: [] },
   ...more,
 });
 const pathsOf = (tabs: { path: string }[]) => tabs.map(({ path }) => path);
 /** The view of a page that has only what was restored. */
-const again = ({ tabs, history, spots }: Restored): View => ({
-  tabs,
-  history,
+const again = ({ spots, sidebar, ...restored }: Restored): View => ({
+  ...restored,
+  sidebar: {
+    shown: sidebar.shown,
+    scrollTop: () => sidebar.scrollTop,
+    repositories: Object.entries(sidebar.repositories).map(
+      ([id, { files, libraries }]) => ({
+        id,
+        files: openIn(files),
+        libraries: openIn(libraries),
+      }),
+    ),
+  },
   spotOf: (file) =>
     spots.find(({ place }) => tabId(place) === tabId(file)) as Spot,
 });
@@ -56,7 +70,12 @@ test("any saved state is the same after it is restored and saved", () => {
 
 test("with nothing open there is nothing to restore", () => {
   const nothing = restored(nothingOpen);
-  expect(nothing).toEqual({ tabs: noTabs, history: noHistory, spots: [] });
+  expect(nothing).toEqual({
+    tabs: noTabs,
+    history: noHistory,
+    spots: [],
+    sidebar: closedSidebar,
+  });
   expect(viewStateOf(again(nothing))).toEqual(nothingOpen);
 });
 
@@ -78,6 +97,7 @@ test("no text of a file is saved, and no scroll above its top", () => {
     viewOf(opened("a.py"), {
       spotOf: () => left,
       history: { spots: [left], at: 0 },
+      sidebar: { shown: false, scrollTop: () => -3, repositories: [] },
     }),
   );
   const place = {
@@ -90,6 +110,7 @@ test("no text of a file is saved, and no scroll above its top", () => {
     tabs: [{ ...place, lasting: true }],
     active: 0,
     history: { places: [place], at: 0 },
+    sidebar: { shown: false, scrollTop: 0, repositories: {} },
   });
   expect(viewState.parse(saved)).toEqual(saved);
 });
@@ -128,6 +149,56 @@ test("a history as long as it gets is saved whole", () => {
   expect(saved.history.places).toHaveLength(MOST_SAVED_PLACES);
   expect(viewState.parse(saved)).toEqual(saved);
 });
+
+const folderNames = (length: number) =>
+  Array.from({ length }, (_, index) => `folder${index}`);
+
+test.each([
+  [MOST_SAVED_FOLDERS - 1, 0],
+  [MOST_SAVED_FOLDERS, 0],
+  [MOST_SAVED_FOLDERS + 1, 1],
+])(
+  "of %i open folders of a tree, the oldest %i are left out",
+  (length, dropped) => {
+    const folders = folderNames(length);
+    const open = new Set(["", ...folders]);
+    const repositories = [
+      { id: repository, files: open, libraries: new Set(folders) },
+    ];
+    const sidebar = { shown: true, scrollTop: () => 0, repositories };
+    const saved = viewStateOf(viewOf(noTabs, { sidebar }));
+    const kept = folders.slice(dropped);
+    expect(saved.sidebar.repositories).toEqual({
+      [repository]: {
+        files: openTree(...kept),
+        libraries: { open: false, folders: kept },
+      },
+    });
+    expect(viewState.parse(saved)).toEqual(saved);
+  },
+);
+
+test("a repository with nothing open isn't saved", () => {
+  const nothing = { id: repository, files: new Set(), libraries: new Set() };
+  const sidebar = {
+    shown: true,
+    scrollTop: () => 0,
+    repositories: [nothing as View["sidebar"]["repositories"][number]],
+  };
+  expect(viewStateOf(viewOf(noTabs, { sidebar }))).toEqual(nothingOpen);
+});
+
+test.each([
+  ["not touched", undefined, ["", "src", "docs"]],
+  ["opened", ["", "lib"], ["", "src", "docs", "lib"]],
+  ["opened and closed", [], ["src", "docs"]],
+])(
+  "folders of a tree that was %s before the state came join its own",
+  (_, now, expected) => {
+    const joined = joinedFolders(openTree("src", "docs"), now && new Set(now));
+    expect([...joined].sort()).toEqual([...expected].sort());
+  },
+);
 
 const before = restored(
   viewStateOf(

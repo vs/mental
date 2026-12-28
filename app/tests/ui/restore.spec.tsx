@@ -38,7 +38,7 @@ import {
   scroller,
   selection,
 } from "../support/source.ts";
-import { stateOf } from "../support/view-state.ts";
+import { closedSidebar, openTree, stateOf } from "../support/view-state.ts";
 import { switchable, workspaceList } from "../support/workspace-list.ts";
 
 const core: Repository = {
@@ -141,7 +141,7 @@ async function switchTo(from: string, to: string) {
 const saveIsOver = () => new Promise((resolve) => setTimeout(resolve, 1_000));
 
 const threeTabs: ViewState = {
-  format: 1,
+  ...stateOf([]),
   tabs: [
     tabAt("c.py", 50),
     {
@@ -760,4 +760,429 @@ test("the keys go back after a restore without a click", async () => {
   (document.activeElement as HTMLElement).blur();
   await userEvent.keyboard(BACK);
   await expect.element(shownTab).toHaveAccessibleName("b.py");
+});
+
+type SavedSidebar = ViewState["sidebar"];
+
+const closedTree = { open: false, folders: [] };
+const sidebarOf = (more: Partial<SavedSidebar>, tabs: SavedTab[] = []) => ({
+  ...stateOf(tabs),
+  sidebar: { ...closedSidebar, ...more },
+});
+const filesOpen = (
+  { id }: Repository,
+  ...folders: string[]
+): SavedSidebar["repositories"] => ({
+  [id]: { files: openTree(...folders), libraries: closedTree },
+});
+const navigation = page.getByRole("navigation");
+const sidebarButton = button("Sidebar");
+const trees = () => document.querySelector(".sidebar-trees") as HTMLElement;
+const nested: Disk = {
+  "docs/guide.md": long,
+  "src/app/main.py": long,
+  "src/lib.py": long,
+  "top.py": long,
+};
+const rowNames = () =>
+  page
+    .getByRole("treeitem")
+    .elements()
+    .map(({ textContent }) => textContent);
+const foldersOf = (state: ViewState | undefined, { id } = shared) =>
+  state?.sidebar.repositories[id]?.files;
+
+test("a hidden sidebar is hidden again, in its own workspace", async () => {
+  const { saved } = restart({
+    states: { [services.id]: sidebarOf({ shown: false }) },
+  });
+  await expect.element(nothingOpen).toBeVisible();
+  await expect.element(navigation).not.toBeInTheDocument();
+  await expect.element(sidebarButton).toHaveAttribute("aria-expanded", "false");
+  await sidebarButton.click();
+  await expect.element(navigation).toBeVisible();
+  await expect
+    .poll(() => saved.at(-1)?.state.sidebar)
+    .toEqual({ ...closedSidebar, shown: true });
+  await sidebarButton.click();
+  await expect.element(navigation).not.toBeInTheDocument();
+  await expect.poll(() => saved.at(-1)?.state.sidebar.shown).toBe(false);
+});
+
+test("a sidebar that is hidden with the focus in it gives it to its button", async () => {
+  restart({ states: { [tools.id]: sidebarOf({ shown: false }) } });
+  await switchTo("Services", "Tools");
+  await expect.element(navigation).not.toBeInTheDocument();
+  await expect.element(sidebarButton).toHaveFocus();
+});
+
+test("restores the open repositories, folders and libraries", async () => {
+  const repositories = {
+    [shared.id]: {
+      files: openTree("src", "src/app"),
+      libraries: openTree("alib 1.2.0"),
+    },
+  };
+  const { host, saved } = restart({
+    files: nested,
+    states: {
+      [services.id]: sidebarOf({ repositories }),
+      [tools.id]: sidebarOf({ repositories: filesOpen(core, "docs") }),
+    },
+  });
+  await expect
+    .poll(rowNames)
+    .toEqual([
+      "docs",
+      "src",
+      "app",
+      "main.py",
+      "lib.py",
+      "top.py",
+      "alib 1.2.0",
+      "alib-1.2.0.dist-info",
+      "alib",
+    ]);
+  expect(host.asked.map(([name]) => name).sort()).toEqual([
+    "files.list",
+    "libraries.list",
+  ]);
+  await saveIsOver();
+  expect(saved).toEqual([]);
+
+  await switchTo("Services", "Tools");
+  await expect.poll(rowNames).toEqual(["docs", "guide.md", "src", "top.py"]);
+  await row("docs").click();
+  await expect
+    .poll(() => foldersOf(saved.at(-1)?.state, core))
+    .toEqual(openTree());
+});
+
+test("the lists are asked for once the open tab is read, or can't be", async () => {
+  const read = Promise.withResolvers<Reply<never>>();
+  const { host } = restart({
+    states: {
+      [services.id]: sidebarOf({ repositories: filesOpen(shared) }, [
+        tabAt("a.py", 1),
+      ]),
+    },
+    answers: { "files.read": () => read.promise },
+  });
+  await expect
+    .poll(() => host.asked.map(([name]) => name))
+    .toEqual(["files.read"]);
+  await seconds(0.5);
+  expect(host.asked).toHaveLength(1);
+  read.resolve(refusal("The folder is silent."));
+  await expect
+    .poll(() => host.asked.map(([name]) => name))
+    .toEqual(["files.read", "files.list"]);
+  await expect.element(row("a.py")).toBeVisible();
+  expect(host.asked).toHaveLength(2);
+});
+
+test("an open folder that is gone, or a file by now, isn't kept", async () => {
+  const { saved } = restart({
+    files: nested,
+    states: {
+      [services.id]: sidebarOf({
+        repositories: {
+          [shared.id]: {
+            files: openTree("gone", "src", "top.py", "src/ap"),
+            libraries: openTree("alib 1.1.0", "alib 1.2.0"),
+          },
+        },
+      }),
+    },
+  });
+  await expect
+    .poll(() => saved.at(-1)?.state.sidebar.repositories)
+    .toEqual({
+      [shared.id]: {
+        files: openTree("src"),
+        libraries: openTree("alib 1.2.0"),
+      },
+    });
+});
+
+test("folders stay open while their repository can't be listed", async () => {
+  let reply: Reply<string[]> = refusal("Git is silent.");
+  const problem = {
+    message: "A lock is held.",
+    command: null,
+    asksTrust: false,
+    cargoMessage: null,
+  };
+  const { host, saved } = restart({
+    states: {
+      [services.id]: sidebarOf({
+        repositories: {
+          [shared.id]: {
+            files: openTree("src"),
+            libraries: openTree("alib 1.2.0"),
+          },
+        },
+      }),
+    },
+    answers: {
+      "files.list": () => reply,
+      "libraries.list": () => ({
+        ok: true,
+        value: { found: [], problems: [problem] },
+      }),
+    },
+  });
+  await expect.element(page.getByText("Git is silent.")).toBeVisible();
+  reply = { ok: true, value: [] };
+  await button("List shared again").click();
+  await expect.element(page.getByText("No files")).toBeVisible();
+  await saveIsOver();
+  expect(saved).toEqual([]);
+  reply = { ok: true, value: Object.keys(nested) };
+  host.tell("files.changed", { repository: shared.id, paths: ["src"] });
+  await expect
+    .poll(rowNames)
+    .toEqual(["docs", "src", "app", "lib.py", "top.py"]);
+});
+
+test("the folders of a missing repository come back with it", async () => {
+  const lost = { ...missingSvcLive };
+  let repository: Repository = lost;
+  const { host, saved } = restart({
+    files: nested,
+    states: {
+      [services.id]: sidebarOf({
+        repositories: filesOpen(lost, "gone", "src"),
+      }),
+    },
+    answers: {
+      "workspace.list": () =>
+        workspaceList([{ ...services, repositories: [shared, repository] }]),
+    },
+  });
+  await expect.element(button("shared")).toBeVisible();
+  await button("shared").click();
+  await expect.poll(() => foldersOf(saved.at(-1)?.state)).toEqual(openTree());
+  expect(foldersOf(saved.at(-1)?.state, lost)).toEqual(openTree("gone", "src"));
+  expect(host.asked).toEqual([["files.list", { repository: shared.id }]]);
+  await button("shared").click();
+  repository = { ...lost, state: "present" };
+  host.tell("workspace.changed", { dropped: [], located: [lost.id] });
+  await expect
+    .poll(rowNames)
+    .toEqual(["docs", "src", "app", "lib.py", "top.py"]);
+  await expect
+    .poll(() => foldersOf(saved.at(-1)?.state, lost))
+    .toEqual(openTree("src"));
+});
+
+test("a repository that is back by itself is listed too", async () => {
+  let repository: Repository = { ...missingSvcLive };
+  const { host } = restart({
+    states: {
+      [services.id]: sidebarOf({ repositories: filesOpen(repository) }),
+    },
+    answers: {
+      "workspace.list": () =>
+        workspaceList([{ ...services, repositories: [repository] }]),
+    },
+  });
+  await expect.element(nothingOpen).toBeVisible();
+  expect(host.asked).toEqual([]);
+  repository = { ...repository, state: "present" };
+  host.tell("workspace.changed", { dropped: [], located: [] });
+  await expect.element(row("a.py")).toBeVisible();
+});
+
+const tall: Disk = Object.fromEntries(
+  Array.from({ length: 200 }, (_, at) => [`${1_000 + at}.py`, long]),
+);
+/** Two repositories, each with more files than the sidebar has room for. */
+const twoTall = (scrollTop: number): Pick<Restart, "files" | "states"> => ({
+  files: tall,
+  states: {
+    [services.id]: sidebarOf({
+      scrollTop,
+      repositories: { ...filesOpen(shared), ...filesOpen(core) },
+    }),
+  },
+});
+const oneWorkspace = switchable([
+  { ...services, repositories: [shared, core] },
+  { ...tools, repositories: [] },
+]);
+/** With the first repository listed, and the other one not until `release`. */
+async function restartHalfListed() {
+  const held = Promise.withResolvers<Reply<string[]>>();
+  const reply: Reply<string[]> = { ok: true, value: Object.keys(tall) };
+  const { saved } = restart({
+    ...twoTall(7_000),
+    answers: {
+      ...oneWorkspace,
+      "files.list": ({ repository }: { repository: string }) =>
+        repository === core.id ? held.promise : reply,
+    },
+  });
+  await expect.element(row("1001.py").first()).toBeVisible();
+  return { saved, release: () => held.resolve(reply) };
+}
+
+test("the sidebar is scrolled to where it was once its lists are there", async () => {
+  const { saved, release } = await restartHalfListed();
+  await seconds(0.3);
+  expect(trees().scrollTop).toBe(0);
+  release();
+  await expect.poll(() => trees().scrollTop).toBe(7_000);
+  await saveIsOver();
+  expect(saved).toEqual([]);
+});
+
+test("links that come above it don't move the place in the sidebar", async () => {
+  const links = Promise.withResolvers<Reply<never>>();
+  restart({
+    ...twoTall(7_000),
+    answers: { ...oneWorkspace, "links.list": () => links.promise },
+  });
+  await expect.poll(() => trees().scrollTop).toBe(7_000);
+  await seconds(0.3);
+  const found = [{ from: shared.id, to: core.id }];
+  links.resolve({ ok: true, value: { found, problems: [] } as never });
+  await expect.element(button("core, linked repository")).toBeInTheDocument();
+  await seconds(0.3);
+  expect(trees().scrollTop).toBe(7_000);
+});
+
+test.each<[string, () => Promise<void> | void, number]>([
+  [
+    "turns the wheel",
+    () => {
+      trees().dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+      trees().scrollTop = 120;
+    },
+    120,
+  ],
+  ["clicks", () => row("1001.py").first().click(), 0],
+  [
+    "presses a key",
+    async () => {
+      button("shared").element().focus();
+      await userEvent.keyboard("{Shift}");
+    },
+    0,
+  ],
+])(
+  "the sidebar stays where it is once the user %s in it",
+  async (_, act, top) => {
+    const { saved, release } = await restartHalfListed();
+    await act();
+    release();
+    await expect.poll(() => page.getByRole("tree").elements()).toHaveLength(2);
+    await seconds(0.3);
+    expect(trees().scrollTop).toBe(top);
+    trees().scrollTop = 200;
+    await expect.poll(() => saved.at(-1)?.state.sidebar.scrollTop).toBe(200);
+  },
+);
+
+test("a silent repository holds the place in the sidebar for five seconds", async () => {
+  const { saved, release } = await restartHalfListed();
+  await seconds(3.5);
+  expect(trees().scrollTop).toBe(0);
+  await expect
+    .poll(() => trees().scrollTop, { timeout: 3_000 })
+    .toBeGreaterThan(4_000);
+  const nearest = trees().scrollTop;
+  release();
+  await seconds(0.5);
+  expect(trees().scrollTop).toBe(nearest);
+  await saveIsOver();
+  expect(saved).toEqual([]);
+});
+
+test("each workspace has its own place in the sidebar", async () => {
+  const { saved } = restart({
+    files: tall,
+    states: {
+      [services.id]: sidebarOf({
+        scrollTop: 900,
+        repositories: filesOpen(shared),
+      }),
+      [tools.id]: sidebarOf({ scrollTop: 400, repositories: filesOpen(core) }),
+    },
+  });
+  await expect.poll(() => trees().scrollTop).toBe(900);
+  await switchTo("Services", "Tools");
+  await expect.poll(() => trees().scrollTop).toBe(400);
+  await seconds(0.3);
+  trees().scrollTop = 500;
+  await seconds(0.3);
+  await switchTo("Tools", "Services");
+  await expect.poll(() => trees().scrollTop).toBe(900);
+  await switchTo("Services", "Tools");
+  await expect.poll(() => trees().scrollTop).toBe(500);
+  const tops = saved.map(({ workspace, state }) => [
+    workspace,
+    state.sidebar.scrollTop,
+  ]);
+  expect(tops).toEqual([[tools.id, 500]]);
+});
+
+test("a hidden sidebar is where it was once it is shown", async () => {
+  const state = twoTall(7_000).states?.[services.id] as ViewState;
+  const hidden = { ...state, sidebar: { ...state.sidebar, shown: false } };
+  const { host } = restart({
+    files: tall,
+    states: { [services.id]: hidden },
+    answers: oneWorkspace,
+  });
+  await expect.poll(() => host.asked).toHaveLength(2);
+  await seconds(0.3);
+  await sidebarButton.click();
+  await expect.poll(() => trees().scrollTop).toBe(7_000);
+});
+
+async function restartLate(state: ViewState, meanwhile: () => Promise<void>) {
+  const late = Promise.withResolvers<Reply<ViewState | null>>();
+  const app = restart({
+    files: { ...tall, "a.py": long },
+    answers: { ...oneWorkspace, "view.read": () => late.promise },
+  });
+  await expect.element(button("core")).toBeVisible();
+  await meanwhile();
+  await expect
+    .poll(said, { timeout: 4_000 })
+    .toContain("which files were open here");
+  late.resolve({ ok: true, value: state });
+  return app;
+}
+
+test("a sidebar that is used stays where it is when its state comes late", async () => {
+  const state = sidebarOf({
+    shown: false,
+    scrollTop: 300,
+    repositories: { ...filesOpen(shared), ...filesOpen(core) },
+  });
+  await restartLate(state, () => button("shared").click());
+  await expect.poll(() => page.getByRole("tree").elements()).toHaveLength(2);
+  await seconds(0.3);
+  await expect.element(navigation).toBeVisible();
+  expect(trees().scrollTop).toBe(0);
+});
+
+test("a sidebar that nobody used is as it was when its state comes late", async () => {
+  const state = sidebarOf({
+    scrollTop: 300,
+    repositories: filesOpen(shared),
+  });
+  await restartLate(state, async () => {});
+  await expect.poll(() => trees().scrollTop).toBe(300);
+});
+
+test("a sidebar that was hidden and shown again stays shown when its state comes late", async () => {
+  await restartLate(sidebarOf({ shown: false }), async () => {
+    await sidebarButton.click();
+    await sidebarButton.click();
+  });
+  await expect.poll(said).toBe("");
+  await expect.element(navigation).toBeVisible();
 });

@@ -9,11 +9,17 @@ import type {
   Payload,
   Reply,
   Repository,
+  SavedTree,
   Workspace,
 } from "../host/contract.ts";
 import { useAnswers } from "./answers.ts";
+import type { SidebarState } from "./sidebar-state.ts";
 import type { Spot } from "./state/history.ts";
-import { changesLanguages, changesLibraries } from "./state/libraries.ts";
+import {
+  changesLanguages,
+  changesLibraries,
+  libraryFiles,
+} from "./state/libraries.ts";
 import {
   closeTab,
   isLibraryFile,
@@ -25,14 +31,23 @@ import {
   type TabsState,
   tabId,
 } from "./state/tabs.ts";
-import { type Row, toggled } from "./state/tree.ts";
-import { joinedTabs, type Restored } from "./state/view-state.ts";
+import { foldersThere, type Row, toggled } from "./state/tree.ts";
+import {
+  joinedFolders,
+  joinedTabs,
+  type Restored,
+} from "./state/view-state.ts";
 import { useViewState } from "./view-state.ts";
 import { useVisits } from "./visits.ts";
 
 type FolderRow = Pick<Row, "path" | "name" | "open">;
 
 const nothingOpen: ReadonlySet<string> = new Set();
+
+/** What is left and found again with the tabs. */
+interface LeftPlace {
+  sidebar: SidebarState;
+}
 
 export type OpenFiles = ReturnType<typeof useOpenFiles>;
 
@@ -41,12 +56,56 @@ export function useOpenFiles(
   host: Host,
   shown: Workspace | undefined,
   listWorkspaces: () => void,
+  place: LeftPlace,
 ) {
-  const { listings, libraries } = useLists(host);
+  const lists = useLists(host);
+  const { listings, libraries } = lists;
   const { readChanged, forgetContents, keepFiles, ...tabs } = useSavedTabs(
     host,
     shown,
+    lists,
+    place,
   );
+  const refresh = useDisk(host, shown, listWorkspaces, {
+    ...lists,
+    readChanged,
+    forgetContents,
+    keepFiles,
+  });
+  const areListed = useRestoredLists(
+    lists,
+    shown?.repositories ?? [],
+    !tabs.selected || tabs.contents.has(tabs.selected.id),
+  );
+
+  return {
+    ...tabs,
+    listings,
+    libraries,
+    areListed,
+    toggleRepository(repository: string): void {
+      if (!listings.isOpen(repository)) {
+        refresh(repository);
+        listWorkspaces();
+      }
+      listings.toggle(repository);
+    },
+    refresh,
+  };
+}
+
+/** Follows what changes on disk. Returns what lists and reads a repository. */
+function useDisk(
+  host: Host,
+  shown: Workspace | undefined,
+  listWorkspaces: () => void,
+  held: Lists &
+    Pick<
+      ReturnType<typeof useSavedTabs>,
+      "readChanged" | "forgetContents" | "keepFiles"
+    >,
+) {
+  const { listings, libraries, readChanged, forgetContents, keepFiles } = held;
 
   function followChange(change: Payload<"files.changed">): void {
     const { repository, paths } = change;
@@ -88,32 +147,49 @@ export function useOpenFiles(
   }
   useHostEvents(host, followChange, showUnwatched, followWorkspaces);
   useTrustGiven(shown?.repositories, relist);
-
-  return {
-    ...tabs,
-    listings,
-    libraries,
-    toggleRepository(repository: string): void {
-      if (!listings.isOpen(repository)) {
-        listAndRead(repository);
-        listWorkspaces();
-      }
-      listings.toggle(repository);
-    },
-    refresh: listAndRead,
-  };
+  return listAndRead;
 }
 
 function useLists(host: Host) {
   const listings = useFolders(
     (repository) => host.request("files.list", { repository }),
     sameList,
+    (paths) => paths,
   );
   const libraries = useFolders(
     (repository) => host.request("libraries.list", { repository }),
     sameLibraries,
+    // With a problem, some can be missing that are there.
+    ({ found, problems }) =>
+      problems.length > 0 ? [] : libraryFiles(found).paths,
   );
   return { listings, libraries };
+}
+
+type Lists = ReturnType<typeof useLists>;
+
+/**
+ * Lists the repositories that were open at the start, once the open tab can be
+ * read. Tells whether all that are open are listed.
+ */
+function useRestoredLists(
+  { listings, libraries }: Lists,
+  repositories: Repository[],
+  isTabRead: boolean,
+): boolean {
+  const open = repositories.filter(
+    ({ id, state }) => state === "present" && listings.isOpen(id),
+  );
+  useEffect(() => {
+    if (!isTabRead) return;
+    for (const { id } of open) {
+      listings.listOnceOpen(id);
+      libraries.listOnceOpen(id);
+    }
+  });
+  return open.every(
+    ({ id }) => listings.isListed(id) && libraries.isListed(id),
+  );
 }
 
 function useHostEvents(
@@ -156,11 +232,58 @@ function useTrustGiven(
 function useFolders<T>(
   request: (repository: string) => Promise<Reply<T>>,
   same: (one: T, other: T) => boolean,
+  /** The files in it, or none if that can't be told. */
+  pathsOf: (value: T) => string[],
 ) {
+  const { answers, ask, isAsked, keepOnly } = useAnswers<T>(same);
+  const { forget, ...folders } = useOpenFolders((repository) => {
+    const { value, error } = answers.get(repository) ?? {};
+    return value && !error ? pathsOf(value) : [];
+  });
+  const { isOpen } = folders;
+
+  function list(repository: string): void {
+    ask(repository, () => request(repository));
+  }
+
+  function dropAnswer(repository: string): void {
+    keepOnly((id) => id !== repository);
+  }
+
+  return {
+    ...folders,
+    answers,
+    list,
+    /** Asked in turn, or a list on its way would hide the error. */
+    showError(repository: string, error: HostError): void {
+      ask(repository, async () => ({ ok: false, error }));
+    },
+    listIfOpen(repository: string): void {
+      if (isOpen(repository)) list(repository);
+    },
+    listOnceOpen(repository: string): void {
+      if (isOpen(repository) && !isAsked(repository)) list(repository);
+    },
+    isListed: (repository: string) =>
+      !isOpen(repository) || answers.has(repository),
+    /** Also when the first answer is still on its way, or it was closed. */
+    wasAsked: (repository: string) =>
+      isOpen(repository) || answers.has(repository),
+    dropAnswer,
+    forget(repository: string): void {
+      dropAnswer(repository);
+      forget(repository);
+    },
+  };
+}
+
+/** `filesOf` tells what a repository has now, and nothing until it is known. */
+function useOpenFolders(filesOf: (repository: string) => string[]) {
   const [foldersOf, setFoldersOf] = useState<
     ReadonlyMap<string, ReadonlySet<string>>
   >(new Map());
-  const { answers, ask, keepOnly } = useAnswers<T>(same);
+  /** Those restored, whose folders can be gone by now. */
+  const unchecked = useRef(new Set<string>());
 
   /** The tree itself is its folder `""`. */
   function openFolders(repository: string): ReadonlySet<string> {
@@ -178,16 +301,17 @@ function useFolders<T>(
     });
   }
 
-  function list(repository: string): void {
-    ask(repository, () => request(repository));
-  }
-
-  function dropAnswer(repository: string): void {
-    keepOnly((id) => id !== repository);
-  }
+  useEffect(() => {
+    for (const repository of unchecked.current) {
+      const paths = filesOf(repository);
+      if (paths.length === 0) continue;
+      unchecked.current.delete(repository);
+      const open = foldersThere(openFolders(repository), paths);
+      setFoldersOf((held) => new Map(held).set(repository, open));
+    }
+  });
 
   return {
-    answers,
     openFolders,
     isOpen,
     toggleFolder,
@@ -195,20 +319,14 @@ function useFolders<T>(
       const open = isOpen(repository);
       toggleFolder(repository, { path: "", name: "", open });
     },
-    list,
-    /** Asked in turn, or a list on its way would hide the error. */
-    showError(repository: string, error: HostError): void {
-      ask(repository, async () => ({ ok: false, error }));
+    restore(repository: string, before: SavedTree): void {
+      unchecked.current.add(repository);
+      setFoldersOf((held) => {
+        const open = joinedFolders(before, held.get(repository));
+        return new Map(held).set(repository, open);
+      });
     },
-    listIfOpen(repository: string): void {
-      if (isOpen(repository)) list(repository);
-    },
-    /** Also when the first answer is still on its way, or it was closed. */
-    wasAsked: (repository: string) =>
-      isOpen(repository) || answers.has(repository),
-    dropAnswer,
     forget(repository: string): void {
-      dropAnswer(repository);
       setFoldersOf(
         (held) => new Map([...held].filter(([id]) => id !== repository)),
       );
@@ -216,22 +334,55 @@ function useFolders<T>(
   };
 }
 
-/** The tabs, as they were left at the start. */
-function useSavedTabs(host: Host, shown: Workspace | undefined) {
+/** The tabs, as they were left at the start with all that is around them. */
+function useSavedTabs(
+  host: Host,
+  shown: Workspace | undefined,
+  { listings, libraries }: Lists,
+  { sidebar }: LeftPlace,
+) {
   const { restore, history, ...tabs } = useTabs(host, shown);
   const { keepFiles, spotOf } = tabs;
-  const { changed, ...viewState } = useViewState(
+  const repositories = (shown?.repositories ?? []).map(({ id }) => ({
+    id,
+    files: listings.openFolders(id),
+    libraries: libraries.openFolders(id),
+  }));
+
+  function restoreAll(id: string, before: Restored): void {
+    restore(id, before);
+    const trees = Object.entries(before.sidebar.repositories);
+    for (const [repository, saved] of trees) {
+      listings.restore(repository, saved.files);
+      libraries.restore(repository, saved.libraries);
+    }
+    sidebar.restore(id, before.sidebar);
+  }
+
+  const viewState = useViewState(
     host,
     shown?.id,
-    { tabs: tabs.tabs, history, spotOf },
-    { restore, keepFiles },
+    {
+      tabs: tabs.tabs,
+      history,
+      spotOf,
+      sidebar: {
+        shown: sidebar.shown,
+        scrollTop: sidebar.place.top,
+        repositories,
+      },
+    },
+    {
+      restore: (id, before) => flushSync(() => restoreAll(id, before)),
+      keepFiles,
+    },
   );
   return {
     ...tabs,
     viewState,
     setSpot(spot: Spot): void {
       tabs.setSpot(spot);
-      changed();
+      viewState.changed();
     },
   };
 }
@@ -276,10 +427,8 @@ function useTabs(host: Host, shown: Workspace | undefined) {
     openLasting: (file: OpenFile) => choose(openLasting(tabs, file), file),
     close: ({ id }: { id: string }) => choose(closeTab(tabs, id)),
     restore(id: string, before: Restored): void {
-      flushSync(() => {
-        held.restore(id, before);
-        restore(id, before);
-      });
+      held.restore(id, before);
+      restore(id, before);
     },
     /** Closes the others in every workspace, and forgets their places. */
     keepFiles(isKept: (file: OpenFile) => boolean): void {

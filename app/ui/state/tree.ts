@@ -22,6 +22,24 @@ interface Range {
 
 type Open = Pick<ReadonlySet<string>, "has">;
 
+/** The open folders that still hold any of the files, and the tree itself. */
+export function foldersThere(
+  open: ReadonlySet<string>,
+  paths: string[],
+): Set<string> {
+  const there = new Set([""]);
+  for (const path of paths) {
+    for (
+      let slash = path.indexOf("/");
+      slash !== -1;
+      slash = path.indexOf("/", slash + 1)
+    ) {
+      there.add(path.slice(0, slash));
+    }
+  }
+  return new Set([...open].filter((folder) => there.has(folder)));
+}
+
 /**
  * The rows of a repository's tree, without what is inside closed folders. It
  * reads the paths only where a folder is open, so a large closed tree is cheap.
