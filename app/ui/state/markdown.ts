@@ -71,14 +71,16 @@ export const isMarkdown = (path: string) => /\.(md|markdown)$/i.test(path);
 
 /** A page of more parts can keep the window from answering for over a second. */
 export const MOST_PARTS = 100_000;
+/** In characters, of the addresses that links and images take from definitions. */
+export const MOST_LED = 2_000_000;
 /** Of colored code. */
 export const CODE_PER_PART = 5;
 /** A longer block of code is plain. */
 export const MOST_COLORED = 100_000;
 
 /**
- * Fails on a text of more parts, and on one nested so deep that its parser runs
- * out of stack.
+ * Fails on a text of more parts or longer addresses, and on one nested so deep
+ * that its parser runs out of stack.
  */
 export function pageOf(source: string): MarkdownPage {
   const whole = source.replace(/\r\n?/g, "\n");
@@ -88,7 +90,7 @@ export function pageOf(source: string): MarkdownPage {
     extensions: [gfm()],
     mdastExtensions: [gfmFromMarkdown()],
   });
-  const file: File = { text, ...gather(root), notes: new Map() };
+  const file: File = { text, ...gather(root), led: 0, notes: new Map() };
   const blocks = blocksOf(file, root.children);
   readNotes(file);
   for (const id of file.noted.keys()) noteOf(file, id);
@@ -113,6 +115,8 @@ interface File {
   text: string;
   /** Where links and images lead that name a definition. */
   addresses: Map<string, string>;
+  /** The length of those that links and images have taken. */
+  led: number;
   noted: Map<string, Noted>;
   /** In the order of their first marks, as far as the file is read. */
   notes: Map<string, Footnote & { number: number }>;
@@ -266,8 +270,15 @@ function inlinesOf(file: File, nodes: Node[], depth = 0): Inline[] {
   return nodes.map((node) => inlineOf(file, node, depth));
 }
 
+/** Each is copied on the way to the window, whose memory a small file could fill. */
+function addressOf(file: File, id: string): string {
+  const address = file.addresses.get(id) as string;
+  file.led += address.length;
+  if (file.led > MOST_LED) throw new RangeError("The addresses are too long.");
+  return address;
+}
+
 function inlineOf(file: File, node: Node, depth: number): Inline {
-  const addressOf = (id: string) => file.addresses.get(id) as string;
   switch (node.type) {
     case "emphasis":
     case "strong":
@@ -285,13 +296,13 @@ function inlineOf(file: File, node: Node, depth: number): Inline {
     case "linkReference": {
       const parts = inlinesOf(file, node.children, depth);
       const address =
-        node.type === "link" ? node.url : addressOf(node.identifier);
+        node.type === "link" ? node.url : addressOf(file, node.identifier);
       return { kind: "link", address, parts };
     }
     case "image":
     case "imageReference": {
       const address =
-        node.type === "image" ? node.url : addressOf(node.identifier);
+        node.type === "image" ? node.url : addressOf(file, node.identifier);
       return { kind: "image", address, text: node.alt as string };
     }
     case "footnoteReference":

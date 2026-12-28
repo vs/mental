@@ -6,6 +6,7 @@ import {
   type Inline,
   isMarkdown,
   MOST_COLORED,
+  MOST_LED,
   MOST_NESTED,
   MOST_PARTS,
   pageOf,
@@ -463,4 +464,18 @@ test("counts colored code by its length, and long code, which is plain, as one",
   expect(() => pageOf(blocks(MOST_COLORED, least))).toThrow("too many parts");
   const page = pageOf(blocks(MOST_COLORED + 1, least));
   expect(page.blocks).toHaveLength(least);
+});
+
+test("repeats the address of a definition up to a length in all", () => {
+  const address = "x".repeat(MOST_LED / 100);
+  const marks = (count: number) => `[a]: ${address}\n\n${"[a] ".repeat(count)}`;
+  for (const count of [99, 100]) {
+    expect(JSON.stringify(blocksOf(marks(count))).split(address)).toHaveLength(
+      count + 1,
+    );
+  }
+  expect(() => pageOf(marks(101))).toThrow("too long");
+  expect(() => pageOf(marks(101).replaceAll("[a] ", "![a] "))).toThrow(
+    "too long",
+  );
 });
