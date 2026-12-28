@@ -24,6 +24,8 @@ export const MOST_PICTURED = 100_000_000;
 /** A small file can say that it has more than the memory holds. */
 export const MOST_PIXELS = 100_000_000;
 const MOST_READ_AT_ONCE = 4;
+/** The width of a page's column, in which an image is shown. */
+const WIDEST_SHOWN = 700;
 /** The browser lays the page out anew each time, which can take 0.2 s. */
 const DRAWN_EVERY_MS = 100;
 
@@ -275,7 +277,7 @@ async function firstLookOf(image: HTMLImageElement): Promise<Blob | null> {
   const canvas = document.createElement("canvas");
   const { naturalWidth: width, naturalHeight: height } = image;
   const scale = Math.min(
-    devicePixelRatio,
+    devicePixelRatio * Math.min(1, WIDEST_SHOWN / width),
     Math.sqrt(MOST_PIXELS / (width * height)),
   );
   canvas.width = Math.ceil(width * scale);

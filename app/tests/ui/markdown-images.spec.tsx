@@ -414,6 +414,18 @@ test("stands still once less motion is asked for, and moves again", async () => 
   await expect.poll(() => typeOf("A")).toBe("image/gif");
 });
 
+test("a still image is drawn no larger than the page shows it", async () => {
+  await reduceMotion();
+  await openPage("![A](a.svg)", () => svg(7000, 3500));
+  await expect.element(picture("A")).toBeVisible();
+  const { src, width } = imageOf("A");
+  const drawn = await createImageBitmap(await (await fetch(src)).blob());
+  expect([drawn.width, drawn.height]).toEqual([
+    width * devicePixelRatio,
+    (width * devicePixelRatio) / 2,
+  ]);
+});
+
 test("an image that the browser can't look into is shown still", async () => {
   await reduceMotion();
   const Unread = class {
