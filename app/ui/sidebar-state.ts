@@ -120,7 +120,9 @@ export function useSidebarPlace(
     const onScroll = () => follow(scrolled);
     const onUse = () => use(scrolled);
     scrolled.addEventListener("scroll", onScroll);
-    for (const each of USES) scrolled.addEventListener(each, onUse);
+    for (const each of USES) {
+      scrolled.addEventListener(each, onUse, { passive: true });
+    }
     return () => {
       scrolled.removeEventListener("scroll", onScroll);
       for (const each of USES) scrolled.removeEventListener(each, onUse);
