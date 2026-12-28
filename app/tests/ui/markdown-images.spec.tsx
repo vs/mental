@@ -395,6 +395,9 @@ test("moves unless less motion is asked for", async () => {
   expect(await typeOf("A")).toBe("image/gif");
 });
 
+/** The browser makes a still picture once it is idle, or a second later. */
+const STILL_WAIT = { timeout: 5_000 };
+
 const typeOf = async (name: string) =>
   (await (await fetch(imageOf(name).src)).blob()).type;
 
@@ -407,7 +410,7 @@ test("shows the first look of what moves, if less motion is asked for", async ()
     if (path === "b.webp") return stillImage();
     return imageIn("image/gif", [MOVING]);
   });
-  await vi.waitFor(() => expect(pictures()).toHaveLength(3));
+  await vi.waitFor(() => expect(pictures()).toHaveLength(3), STILL_WAIT);
   const types = await Promise.all(["A", "B", "C"].map(typeOf));
   expect(types).toEqual(["image/png", "image/webp", "image/png"]);
   expect(imageOf("C").width).toBe(40);
@@ -468,17 +471,17 @@ test("an image that fails for no known reason keeps nothing from the others", as
   const { host } = await openPage(
     Array.from({ length: 5 }, (_, at) => `![A${at}](${at}.svg)`).join(" "),
   );
-  await vi.waitFor(() => expect(pictures()).toHaveLength(1));
+  await vi.waitFor(() => expect(pictures()).toHaveLength(1), STILL_WAIT);
   expect(thrown.map(String)).toEqual(Array(4).fill("TypeError: a mistake"));
   for (const at of [0, 1, 2, 3]) tellChanged(host, `${at}.svg`);
-  await vi.waitFor(() => expect(pictures()).toHaveLength(5));
+  await vi.waitFor(() => expect(pictures()).toHaveLength(5), STILL_WAIT);
 });
 
 test("stands still once less motion is asked for, and moves again", async () => {
   await openPage("![A](a.gif)", () => imageIn("image/gif", [MOVING]));
   await expect.element(picture("A")).toBeVisible();
   await reduceMotion();
-  await expect.poll(() => typeOf("A")).toBe("image/png");
+  await expect.poll(() => typeOf("A"), STILL_WAIT).toBe("image/png");
   await reduceMotion(false);
   await expect.poll(() => typeOf("A")).toBe("image/gif");
 });
@@ -489,7 +492,7 @@ test("what has no room isn't read again for less motion", async () => {
   );
   await expect.element(shownPage).toMatchTextContent("up to 100 MB of images");
   await reduceMotion();
-  await expect.poll(() => typeOf("A")).toBe("image/png");
+  await expect.poll(() => typeOf("A"), STILL_WAIT).toBe("image/png");
   expect(asked().toSorted()).toEqual(["a.svg", "a.svg", "b.svg"]);
 });
 
