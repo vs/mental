@@ -143,6 +143,14 @@ test("a name's menu asks for its usages, wherever the cursor is", async () => {
   await expect.element(list).toBeVisible();
 });
 
+test("the name found in a line stands on a ground with 4 px corners", async () => {
+  const host = await search();
+  tellFound(host, usage(3));
+  await expect.element(list.getByRole("mark")).toBeVisible();
+  const mark = list.getByRole("mark").element();
+  expect(getComputedStyle(mark).borderRadius).toBe("4px");
+});
+
 test("lists usages by repository and file as they come", async () => {
   const host = await search();
   expect(newest(host).place).toEqual({

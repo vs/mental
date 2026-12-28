@@ -213,6 +213,15 @@ test("a folder's path is short to see, and full to point at and to hear", async 
   expect(getSelection()?.toString()).toBe(shownPath);
 });
 
+test("notes and paths are 12 px", async () => {
+  showManage([services]);
+  await expect.element(folders).toBeVisible();
+  for (const selector of ["small", ".folder-path"]) {
+    const element = document.querySelector(selector) as Element;
+    expect.soft(getComputedStyle(element).fontSize, selector).toBe("12px");
+  }
+});
+
 test("the button that removes a folder says that no file is deleted", async () => {
   showManage([services]);
   await expect
