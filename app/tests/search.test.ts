@@ -150,12 +150,13 @@ test("ranks 100,000 files within 200 ms when each of them matches", () => {
     repository: "a",
     path: `services/part-${index % 97}/src/module_${(index * 7919) % 100_003}/client.py`,
   }));
-  const times = Array.from({ length: 7 }, () => {
+  let fastest = Number.POSITIVE_INFINITY;
+  // Other programs can slow a run down, and none speeds one up.
+  for (let run = 0; run < 7 && fastest >= 200; run += 1) {
     const before = process.cpuUsage();
     expect(rankFiles("client", many)).toHaveLength(many.length);
     const { user, system } = process.cpuUsage(before);
-    return (user + system) / 1_000;
-  });
-  // Other programs can slow a run down, and none speeds one up.
-  expect(Math.min(...times)).toBeLessThan(200);
+    fastest = Math.min(fastest, (user + system) / 1_000);
+  }
+  expect(fastest).toBeLessThan(200);
 });

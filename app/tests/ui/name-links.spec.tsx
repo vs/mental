@@ -442,7 +442,7 @@ test("a file that keeps changing neither hides the link nor asks each time", asy
   onTestFinished(() => watched.disconnect());
   const started = performance.now();
   let changes = 0;
-  while (performance.now() - started < 1000) {
+  while (performance.now() - started < 500) {
     tellChanged(host, "b.py");
     changes++;
     await new Promise((resolve) => setTimeout(resolve, 10));

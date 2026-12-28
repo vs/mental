@@ -95,7 +95,10 @@ const pathOf = (id = workspace) => join(data, "view-states", `${id}.json`);
 const onDisk = async (id?: string) =>
   JSON.parse(await readFile(pathOf(id), "utf8").catch(() => "null"));
 const untilOnDisk = (state: ViewState) =>
-  vi.waitFor(async () => expect(await onDisk()).toEqual(state), SYSTEM_WAIT);
+  vi.waitFor(async () => expect(await onDisk()).toEqual(state), {
+    ...SYSTEM_WAIT,
+    interval: 5,
+  });
 const save = (state: ViewState, id = workspace) =>
   ask("view.save", { workspace: id, state });
 const read = (id = workspace) => ask("view.read", { workspace: id });
