@@ -62,23 +62,23 @@ test.each([
   expect(imageType(bytesOf(bytes))).toBeUndefined();
 });
 
-test("bytes of any kind are told, whatever follows the first ones", () => {
+test("bytes of any kind are told, whatever follows the first ones", async () => {
   const signatures = fc.constantFrom(PNG, "GIF89a", "\xff\xd8\xff", SVG);
   const text = fc.array(
     fc.constantFrom("<!--", "-->", "<?", "?>", "<!DOCTYPE", "[", "]", ">", " "),
   );
-  fc.assert(
+  await fc.assert(
     fc.property(fc.uint8Array(), (rest) => {
       expect([undefined, "image/jpeg"]).toContain(imageType(rest));
     }),
   );
-  fc.assert(
+  await fc.assert(
     fc.property(signatures, fc.uint8Array(), (signature, rest) => {
       const first = bytesOf(signature);
       expect(imageType(Buffer.concat([first, rest]))).toBe(imageType(first));
     }),
   );
-  fc.assert(
+  await fc.assert(
     fc.property(text, (parts) => {
       expect(imageType(bytesOf(parts.join("")))).toBeUndefined();
     }),

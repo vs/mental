@@ -157,8 +157,8 @@ const flat = (
     ...flat(children, [...above, name]),
   ]);
 
-test("the names at a symbol find the first symbol with the same names", () => {
-  fc.assert(
+test("the names at a symbol find the first symbol with the same names", async () => {
+  await fc.assert(
     fc.property(trees, (symbols) => {
       const all = flat(symbols);
       for (const { path, at } of all) {

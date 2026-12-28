@@ -62,8 +62,8 @@ const again = ({ spots, sidebar, ...restored }: Restored): View => ({
     spots.find(({ place }) => tabId(place) === tabId(file)) as Spot,
 });
 
-test("any saved state is the same after it is restored and saved", () => {
-  fc.assert(
+test("any saved state is the same after it is restored and saved", async () => {
+  await fc.assert(
     fc.property(savedStates, (state) => {
       expect(viewStateOf(again(restored(state)))).toEqual(state);
     }),
