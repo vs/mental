@@ -90,8 +90,8 @@ interface Settable {
 
 /**
  * Answers every request, and tells the pages what changes: in the workspaces,
- * in a repository from the first time its files are listed, and in those of the
- * workspace whose links were asked for last. `stop` ends the latter two, the
+ * in a repository from the first time its files are listed or one is read, and in
+ * those of the workspace whose links were asked for last. `stop` ends the latter two, the
  * language servers and the builds, and settles once those programs have ended.
  * `showFirst` opens the window the app starts with. The limit on each request is
  * longer than a list's own, which says more.

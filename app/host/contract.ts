@@ -635,8 +635,8 @@ export const events = {
     paths: z.array(z.string()),
   }),
   /**
-   * A repository whose files were listed isn't followed any longer: list them,
-   * or its workspace's links, again.
+   * A repository whose files were listed or read isn't followed any longer: list
+   * them, or its workspace's links, again.
    */
   "files.unwatched": z.strictObject({
     repository: z.uuid(),
