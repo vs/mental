@@ -340,9 +340,9 @@ function drawnCallout({ name, title, blocks, lines }: Callout): ReactNode {
   );
 }
 
-/** The room beside a list for its longest number. */
+/** The room beside a list for its longest number, whose dot and space fit in 1ch. */
 const roomFor = (last: number) => ({
-  paddingLeft: `max(28px, calc(${String(last).length}ch + 10px))`,
+  paddingLeft: `max(28px, calc(${String(last).length + 1}ch + 1px))`,
 });
 
 function drawnList({ start, isLoose, items }: List): ReactNode {
