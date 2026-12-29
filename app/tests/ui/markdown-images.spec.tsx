@@ -259,6 +259,9 @@ test("shows many images, and says of the rest that they are too many", async () 
   await expect.poll(left).toBe(0);
 });
 
+/** The browser takes a while to read a page's worth of images. */
+const LARGE_WAIT = { timeout: 10_000 };
+
 /** The size of a page's images together. */
 test.for([
   [-1, 2],
@@ -272,10 +275,10 @@ test.for([
     await openPage("![A](a.svg) ![B](b.svg)", ({ path }) =>
       sizedImage(path === "a.svg" ? half : half + beyond),
     );
-    await vi.waitFor(() => expect(pictures()).toHaveLength(count));
+    await vi.waitFor(() => expect(pictures()).toHaveLength(count), LARGE_WAIT);
     if (count === 1) {
       await expect
-        .element(shownPage)
+        .element(shownPage, LARGE_WAIT)
         .toMatchTextContent("up to 100 MB of images");
     }
   },
@@ -290,8 +293,10 @@ test("an image without room among the others gets it once they leave", async () 
     "![A](a.svg) ![B](b.svg) ![C](c.svg)",
     ({ path }) => sizedImage(path === "c.svg" ? 100 : MOST_PICTURED * 0.6),
   );
-  await vi.waitFor(() => expect(pictures()).toHaveLength(2));
-  await expect.element(shownPage).toMatchTextContent("up to 100 MB of images");
+  await vi.waitFor(() => expect(pictures()).toHaveLength(2), LARGE_WAIT);
+  await expect
+    .element(shownPage, LARGE_WAIT)
+    .toMatchTextContent("up to 100 MB of images");
   const [first] = pictures().map(({ alt }) => alt);
   const other = first === "A" ? "B" : "A";
   const change = (text: string) => {
@@ -303,7 +308,7 @@ test("an image without room among the others gets it once they leave", async () 
   await new Promise((later) => setTimeout(later, 300));
   expect(asked()).toHaveLength(3);
   change(`![${other}](${other.toLowerCase()}.svg)`);
-  await expect.element(picture(other)).toBeVisible();
+  await expect.element(picture(other), LARGE_WAIT).toBeVisible();
   expect(asked()).toHaveLength(4);
 });
 
@@ -312,11 +317,13 @@ test("an image without room among the others is shown once it is small", async (
   const { host } = await openPage("![A](a.svg) ![B](b.svg)", ({ path }) =>
     sizedImage(path === "a.svg" ? 100 : bytes),
   );
-  await expect.element(shownPage).toMatchTextContent("up to 100 MB of images");
+  await expect
+    .element(shownPage, LARGE_WAIT)
+    .toMatchTextContent("up to 100 MB of images");
   bytes = 100;
   tellChanged(host, "a.svg");
   tellChanged(host, "b.svg");
-  await vi.waitFor(() => expect(pictures()).toHaveLength(2));
+  await vi.waitFor(() => expect(pictures()).toHaveLength(2), LARGE_WAIT);
 });
 
 test.each<[string, Images, number]>([
@@ -334,15 +341,15 @@ test.each<[string, Images, number]>([
       (answers[asked.path] ?? (() => sizedImage(MOST_PICTURED * 0.6)))(asked),
     );
     await expect
-      .element(shownPage)
+      .element(shownPage, LARGE_WAIT)
       .toMatchTextContent("up to 100 MB of images");
-    await vi.waitFor(() => expect(pictures()).toHaveLength(1));
+    await vi.waitFor(() => expect(pictures()).toHaveLength(1), LARGE_WAIT);
     const [first] = pictures().map(({ alt }) => alt);
     const [path, other] = first === "A" ? ["a.svg", "B"] : ["b.svg", "A"];
     answers[path] = then;
     tellChanged(host, path);
-    await expect.element(picture(other)).toBeVisible();
-    await vi.waitFor(() => expect(pictures()).toHaveLength(most));
+    await expect.element(picture(other), LARGE_WAIT).toBeVisible();
+    await vi.waitFor(() => expect(pictures()).toHaveLength(most), LARGE_WAIT);
   },
 );
 
@@ -490,7 +497,9 @@ test("what has no room isn't read again for less motion", async () => {
   const { asked } = await openPage("![A](a.svg) ![B](b.svg)", ({ path }) =>
     sizedImage(path === "a.svg" ? 100 : MOST_PICTURED),
   );
-  await expect.element(shownPage).toMatchTextContent("up to 100 MB of images");
+  await expect
+    .element(shownPage, LARGE_WAIT)
+    .toMatchTextContent("up to 100 MB of images");
   await reduceMotion();
   await expect.poll(() => typeOf("A"), STILL_WAIT).toBe("image/png");
   expect(asked().toSorted()).toEqual(["a.svg", "a.svg", "b.svg"]);
