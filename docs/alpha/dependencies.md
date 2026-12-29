@@ -81,3 +81,38 @@ Log every dependency added, with the reason.
 | proptest | mentaldbg (dev) | The property tests that every journal entry round-trips and that any bytes parse or fail with a line and column, never a panic; already a dev dependency of model, extract, mentalc and mentalvm | 2026-12-13 |
 | tempfile | mentaldbg (dev) | Temporary projects for the CLI tests; already a dependency of mentalc and a dev dependency of mentalvm and extract | 2026-12-13 |
 | toml | mentaldbg (dev) | The crate graph test reads each member's `Cargo.toml` ([G1](../guidelines.md)); already a dependency of extract | 2026-12-13 |
+| typescript | app | Type checking and compilation | 2026-12-24 |
+| vitest | app | Test runner | 2026-12-24 |
+| @vitest/coverage-v8 | app | Coverage of the lines a pull request changes | 2026-12-24 |
+| @biomejs/biome | app | Linting and formatting | 2026-12-24 |
+| @types/node | app | Node.js type definitions | 2026-12-24 |
+| knip | app | Unused files, exports and dependencies | 2026-12-24 |
+| dependency-cruiser | app | Circular and undeclared imports | 2026-12-24 |
+| @swc/core | app | Parses TypeScript sources for dependency-cruiser | 2026-12-24 |
+| zod | app | The schemas both sides of the app's contract check messages against, and the ones stored files are read with; the types are derived from them; version 4.6.7, which has no dependencies | 2026-12-24 |
+| fast-check | app (dev) | The property tests that any workspace is read back equal and that any JSON as a stored file gives a workspace or an error naming the file; version 5.0.1, which pulls in `pure-rand` | 2026-12-24 |
+| react | app | The app's interface; version 19.3.1, without dependencies | 2026-12-24 |
+| react-dom | app | Renders the interface into the page; version 19.3.1, which pulls in `scheduler` | 2026-12-24 |
+| lucide-react | app | The app's line icons as components, each imported by name, so the page holds only those it uses; version 1.96.0, without dependencies or an install script, under the ISC license, with some icons from Feather under MIT | 2026-12-24 |
+| @types/react | app (dev) | React's types; version 19.3.4 | 2026-12-24 |
+| @types/react-dom | app (dev) | React DOM's types; version 19.3.0 | 2026-12-24 |
+| @electron/packager | app (dev) | Makes the macOS app that `pnpm package` leaves: puts the build into the pinned Electron, whose download it checks by its SHA-256 sum, and names the app and its helpers; the Electron project's own tool for this; version 20.3.1 | 2026-12-26 |
+| electron | app (dev) | Runs the app: its window, and the program that answers the page; a development dependency because the packaged app holds Electron itself; version 45.8.2 | 2026-12-24 |
+| vite | app (dev) | Bundles the page, the program and its preload script; version 8.4.5 | 2026-12-24 |
+| @vitejs/plugin-react | app (dev) | React in the interface's tests and the page's build; version 6.4.0 | 2026-12-24 |
+| playwright | app (dev) | Drives the app's window and the interface's headless browser in tests; version 1.66.1 | 2026-12-24 |
+| @vitest/browser-playwright | app (dev) | Runs the interface's tests in that browser; version 5.1.2 | 2026-12-24 |
+| @codemirror/state | app | The text, selection and changes of the source view; version 6.7.6, which pulls in `@marijn/find-cluster-break` | 2026-12-24 |
+| @codemirror/view | app | Shows a file's source with line numbers, drawing only the lines in sight; version 6.44.4, which pulls in `crelt`, `style-mod` and `w3c-keyname` | 2026-12-24 |
+| @codemirror/language | app | Colors the source from its syntax tree; version 6.13.1, which pulls in `@codemirror/streamparser`, `@lezer/common`, `@lezer/lr` and `style-mod` | 2026-12-24 |
+| @codemirror/search | app | Find in the file shown; version 6.7.3, which pulls in `crelt` | 2026-12-24 |
+| @codemirror/lang-python | app | Python's grammar for the source view; version 6.2.1, which pulls in `@codemirror/autocomplete`, `@lezer/common` and `@lezer/python` | 2026-12-24 |
+| @codemirror/lang-rust | app | Rust's grammar for the source view; version 6.0.2, which pulls in `@lezer/rust` | 2026-12-24 |
+| @lezer/highlight | app | Names the parts of a syntax tree that the design language's colors go to; version 1.2.5, which pulls in `@lezer/common` | 2026-12-24 |
+| mdast-util-from-markdown | app | Reads a Markdown file into a tree, which the app draws itself, so that nothing in a file becomes HTML; version 2.1.0, which pulls in `micromark`, `decode-named-character-reference`, `@types/mdast` and other small packages, all under the MIT license | 2026-12-28 |
+| mdast-util-gfm | app | Tables, task lists, footnotes, deleted text and plain addresses in that tree; version 3.1.0, with a package for each | 2026-12-28 |
+| micromark-extension-gfm | app | The syntax of the same, for the parser; version 3.0.0, with a package for each | 2026-12-28 |
+| smol-toml | app | Reads `uv.lock` and `pyproject.toml`, to list a repository's libraries; version 1.9.1, which has no dependencies | 2026-12-24 |
+| vscode-jsonrpc | app | Speaks the language servers' protocol over their input and output: message framing, requests, answers and cancellation; version 10.0.2, under the MIT license, which has no dependencies | 2026-12-25 |
+| ty | app | Python's language server, which the app runs for the files it shows and the package holds; version 0.0.105, the one whose crates `extract` uses, under the MIT license; `app/desktop/tools.json` pins the release's files by size and SHA-256 sum | 2026-12-25 |
+| rust-analyzer | app (dev) | Rust's language server for the tests alone, since a user's own is used in the app; release 2026-12-21, under MIT or Apache-2.0; pinned as `ty` is | 2026-12-25 |

@@ -39,6 +39,20 @@ cargo run -p mental-mentalvm -- search                            # find the rac
 cargo run -p mental-mentaldbg                                     # debug a run
 ```
 
+The desktop app in `app/` is being built; it needs Node and [pnpm](https://pnpm.io/):
+
+```sh
+cd app
+pnpm install      # set up
+pnpm vitest run   # test
+pnpm start        # build the app and open its window
+pnpm package      # make dist/Mental.app, which runs without the checkout
+```
+
+`pnpm package` needs macOS with Apple silicon, and Rust to build `mentalc`; the first time takes some minutes. The app is signed for the machine that made it, and isn't notarized; it holds the licenses of what is in it, except those of the crates inside the `ty` it downloads, and no path of the machine. It keeps its workspaces where `pnpm start` does, so only one of the two runs at a time: the second start shows the window of the first.
+
+On macOS, a first `pnpm install` gives this checkout's copy of Electron the app's name and icon. A checkout that was installed before the app had them, or whose `docs/images/icon.svg` changed, needs `pnpm run postinstall` once in `app/`: pnpm skips that step when nothing else is new.
+
 On [report-jobs](examples/report-jobs/), `mentalvm search` finds the duplicate claim (`DONE -> RUNNING`) and the lost update (`DONE -> PENDING`), among other illegal writes, and writes a witness for each to `.mental/runs/`. `mentalvm replay <run file> --level goal` shows a witness as the client's requests. `mentalvm run` prints one run's trace, and `mentalvm check` checks the levels against every sequential run.
 
 Read [CONTRIBUTING.md](CONTRIBUTING.md) before your first commit.

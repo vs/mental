@@ -110,6 +110,21 @@
         "ml": false,
         "nontrivial_logic": true
       }
+    },
+    {
+      "name": "app",
+      "path": "app",
+      "kind": "frontend",
+      "stack": "typescript",
+      "run": "pnpm start",
+      "traits": {
+        "has_ui": true,
+        "deployed": false,
+        "network_calls": true,
+        "persisted_data": true,
+        "ml": false,
+        "nontrivial_logic": true
+      }
     }
   ],
   "testing": {
@@ -148,6 +163,15 @@
       },
       {
         "name": "mentaldbg",
+        "levels": [
+          "unit",
+          "integration",
+          "end-to-end",
+          "contract"
+        ]
+      },
+      {
+        "name": "app",
         "levels": [
           "unit",
           "integration",
@@ -206,6 +230,11 @@
         "name": "mentaldbg",
         "artifact": "binary",
         "hosting": ""
+      },
+      {
+        "name": "app",
+        "artifact": "binary",
+        "hosting": ""
       }
     ]
   },
@@ -222,7 +251,7 @@
     "scheme": "semver",
     "changelog": "file",
     "scope": "repo",
-    "process": "Tag vX.Y.Z on main after updating CHANGELOG.md; the mentalc binary is built with cargo build --release. Publishing binaries is set up when distribution is decided."
+    "process": "Tag vX.Y.Z on main after updating CHANGELOG.md; the mentalc binary is built with cargo build --release. The desktop app is made with pnpm package in app/, on macOS with Apple silicon: it builds mentalc for release from the checkout and leaves app/dist/Mental.app, signed for this machine only. A run that is killed leaves a folder app/dist/packaging-*, which can be removed by hand once app/dist/Mental.app is there again, since it may hold the only package. Before a release, open that app from the Finder and check by hand that it adds a folder with the system's picker, jumps to a declaration, finds usages and builds a model, in light and in dark, and that no process of it is left after quitting. Publishing binaries is set up when distribution is decided."
   },
   "git": {
     "convention": "conventional",
@@ -236,7 +265,8 @@
       "guidelines",
       "examples",
       "glossary",
-      "report-jobs"
+      "report-jobs",
+      "app"
     ],
     "branching": "feature-branches"
   },
@@ -255,7 +285,7 @@
       {
         "id": "R4",
         "name": "predicted-findings",
-        "text": "Mental compiles a Python repository into a runnable model and predicts its concurrency bugs, without running the code or using an LLM.",
+        "text": "Mental compiles a Python repository into a runnable model and predicts its concurrency bugs, without running the code. Its facts and predictions never depend on an LLM; the first build needs one for names and summaries (R5, checked-answers), and fails with a clear error without it.",
         "acceptance": "Given report-jobs, when it is built, then the model matches the reference and its four known bugs are predicted; given a missing dependency, then the build fails and names the fix.",
         "test": "extract/tests/sites.rs, mentalc/tests/report_jobs.rs"
       },
@@ -293,6 +323,13 @@
         "text": "Everything runs locally with the user's own coding agent, and the same input gives the same model.",
         "acceptance": "Given report-jobs, when it is built twice, then the model files are byte-identical; given no agent or API key, then the error names the fix.",
         "test": "mentalc/tests/cli.rs, mentalc/tests/report_jobs.rs"
+      },
+      {
+        "id": "R10",
+        "name": "source-navigation",
+        "text": "A developer adds repositories to a workspace and follows declarations and usages across them and into their libraries, without running their code or writing to them.",
+        "acceptance": "Given a repository that uses another one of the workspace, when the user jumps from a use and goes back, then the other repository's own file opens at the declaration, and back returns to the use.",
+        "test": "app/tests/electron.test.ts"
       }
     ],
     "domain_jargon": true
@@ -332,6 +369,13 @@
         "calls": [
           "model",
           "mentalvm"
+        ]
+      },
+      {
+        "name": "app",
+        "responsibility": "The desktop app: adds repositories to a workspace, navigates their source and runs mentalc on them.",
+        "calls": [
+          "mentalc"
         ]
       }
     ],
@@ -403,6 +447,10 @@
       {
         "name": "mentaldbg",
         "format": "message-and-exit-code"
+      },
+      {
+        "name": "app",
+        "format": "user-message"
       }
     ],
     "categories": [
@@ -438,6 +486,11 @@
         "use": "code blocks and terminal output"
       },
       {
+        "name": "app-page",
+        "value": "#ffffff",
+        "use": "the page inside the app's tabs, menus and dialogs, in the light theme; the dark theme uses dark-surface"
+      },
+      {
         "name": "text",
         "value": "#121211",
         "use": "titles and body text; the page background of the dark theme"
@@ -445,7 +498,7 @@
       {
         "name": "muted-text",
         "value": "#625f55",
-        "use": "secondary labels, captions, annotations"
+        "use": "secondary labels, captions, annotations and the app's focus ring"
       },
       {
         "name": "line",
@@ -455,12 +508,17 @@
       {
         "name": "accent",
         "value": "#3daf6a",
-        "use": "the green of the logo's yarn: fills of primary actions and of the subject, in both themes, with `text` on top"
+        "use": "the green of the logo's yarn: fills of primary actions, with `text` on top, and of a subject other than a box in a diagram, such as a line in a chart, in both themes"
       },
       {
         "name": "accent-fill",
         "value": "#ddf2e5",
         "use": "the fill behind an accented or selected element"
+      },
+      {
+        "name": "selected-text",
+        "value": "#d8fbe4",
+        "use": "the background of selected code and text in the app"
       },
       {
         "name": "accent-text",
@@ -515,7 +573,7 @@
       {
         "name": "dark-muted-text",
         "value": "#a19f98",
-        "use": "secondary labels, captions, annotations in the dark theme"
+        "use": "secondary labels, captions, annotations and the app's focus ring in the dark theme"
       },
       {
         "name": "dark-line",
@@ -526,6 +584,11 @@
         "name": "dark-accent-fill",
         "value": "#0c3a20",
         "use": "the fill behind an accented or selected element in the dark theme; the gaps between threads in the logo"
+      },
+      {
+        "name": "dark-selected-text",
+        "value": "#0a361d",
+        "use": "the background of selected code and text in the app's dark theme"
       },
       {
         "name": "dark-accent-text",
@@ -558,14 +621,19 @@
         "use": "the threads that form the M in the logo's yarn ball; nowhere else"
       },
       {
+        "name": "icon-thread",
+        "value": "#23804a",
+        "use": "the threads that form the M in the app icon; nowhere else"
+      },
+      {
         "name": "chart-series",
         "value": "oklch(68% .12 230), oklch(68% .12 145), oklch(70% .13 95), oklch(65% .14 45)",
         "use": "chart series 1 to 4, in that order"
       }
     ],
-    "typography": "Archivo Bold for headings and the wordmark, letter-spacing -0.02em; Archivo Regular for prose and interface text; Cascadia Mono Medium for code, IDs, labels and values; fallbacks system-ui for sans and SF Mono, ui-monospace for mono",
-    "shape": "6 px corners on small elements, 9 px on controls, 12 px on cards and panels, 16 px on large frames; hairline low-contrast borders; flat by default, soft layered shadows only on floating panels and popovers; small uppercase labels used sparingly; 150 ms transitions",
-    "imagery": "Remix Icon line icons at 12 to 24 px. The logo is the word Mental in Archivo Bold with a yarn ball as tall as the lowercase letters tucked behind the left stem of the M: [logo.svg](../images/logo.svg) on light backgrounds and [logo-dark.svg](../images/logo-dark.svg) on dark ones, both without a ground of their own. Drawn narrower than 480 px, the logo's thin threads blur, so there the small logo takes its place, the same word and ball with fewer, thicker threads: [logo-small.svg](../images/logo-small.svg) and [logo-small-dark.svg](../images/logo-small-dark.svg). The icon is the M alone over the ball on a dark-background tile, [icon.svg](../images/icon.svg), for a favicon or an app icon. The logo files are used as they are: not redrawn, recolored or set in another font. The only decoration is a field of thin parallel lines at 75 degrees, the angle of the M's diagonals, in accent-fill. A video embedded in a page sits in a 16 px frame with a hairline border, and nothing is laid over it but a play button in accent.",
+    "typography": "Archivo Bold for headings and the wordmark, letter-spacing -0.02em; Archivo Regular for prose and interface text; Cascadia Mono Medium for code, IDs, labels and values; fallbacks system-ui for sans and SF Mono, ui-monospace for mono. In the app, interface text is the system font (`system-ui`), 13 px, or 12 px for small notes and 15 px in the search field of a picker, and code is the system's monospace font (`ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, monospace`), 13 px at weight 400 with line height 1.6, or 12 px with line height 1.45 outside the source itself, as in lists and popups. A formatted page is for reading: its text is 16 px with line height 1.5, in a centered column of at most 700 px with 32 px around it, 16 px between paragraphs and 40 px above a heading; headings are 1.618, 1.462, 1.318, 1.188, 1.076 and 1 times the text, the first at weight 700 and the others at 600; its code keeps the source's size. No font ships with the app: Archivo and Cascadia Mono are for the logo, the website, the docs and diagrams",
+    "shape": "6 px corners on small elements, 9 px on controls, 12 px on cards and panels, 16 px on large frames; hairline low-contrast borders; flat by default, soft layered shadows only on floating panels and popovers; small uppercase labels used sparingly; 150 ms transitions. In the app: 4 px corners on tree rows, 5 or 6 px on buttons, 8 px on the open tab and menus, 12 px on dialogs; tree rows 25 px high, 27 px apart; transitions 120 ms, and none under reduced motion. Tabs and menus are app-page (dark-surface in the dark theme), the sidebar, icon strip and status piece background (dark-raised), the top row surface (dark-background). The line numbers beside the source are softer than other secondary text: muted-text mixed with 14% of app-page (dark-muted-text with 14% of dark-surface). Behind the question that confirms a removal the window is dimmed with black at 40% in both themes; behind a picker it isn't. Selection and hover are a faint overlay of the text color, and the accent is only for primary actions, code, and the links, done tasks and quotes of a formatted page. On such a page, code stands on background (dark-raised) with 6 px corners, a table has hairlines, a quote a 2 px bar in accent, and a done task a filled 16 px box with its check in text, in both themes. A link is underlined, and where it leads stands at the foot of the page, 12 px in the code font on background (dark-raised) with a hairline, while the pointer or the keyboard is on it. An image has no frame, keeps its size and is at most as wide as the column; the text in place of one that isn't shown is italic in muted-text. A callout is a panel with an icon and a title, tinted with 10% of its color: info (dark-info) for a note, accent-text for a tip, warning for a warning, danger for a danger and muted-text for a quote. A name in the source turns into a link while the key that follows it is held: accent-text (dark-accent-text) and underlined. An action's shortcut stands at the right end of its row in a picker or menu, 12 px in muted-text. The focus is quiet: the cursor alone shows that the source has it. A single control, or a text that scrolls, that is reached with the keyboard gets a 2 px ring in muted-text (dark-muted-text), a disabled one in text, always at least 3:1 to what is around it; a list gives that ring to the row that the keyboard is on, a page or a list with nothing in it to its message, and a text field with a border has it in the same color, while the field of a picker keeps its line. Nothing larger is framed: a formatted page has a 2 px line of that color above it instead, and no ring shows after a use of the mouse",
+    "imagery": "Remix Icon line icons at 12 to 24 px; in the app, Lucide line icons, 14 to 18 px, or 12 px for the check of a done task, at stroke 1.75 to 2, and 32 px at 1.25 for an empty page. The logo is the word Mental in Archivo Bold with a yarn ball as tall as the lowercase letters tucked behind the left stem of the M: [logo.svg](../images/logo.svg) on light backgrounds and [logo-dark.svg](../images/logo-dark.svg) on dark ones, both without a ground of their own. Drawn narrower than 480 px, the logo's thin threads blur, so there the small logo takes its place, the same word and ball with fewer, thicker threads: [logo-small.svg](../images/logo-small.svg) and [logo-small-dark.svg](../images/logo-small-dark.svg). The app icon is a square with rounded corners, filled edge to edge with the same yarn: flat threads in accent, a centered M in icon-thread, dark-accent-fill between them, and no ball, shadow or tile of another color, [icon.svg](../images/icon.svg), also for a favicon. The logo files are used as they are: not redrawn, recolored or set in another font. The only decoration is a field of thin parallel lines at 75 degrees, the angle of the M's diagonals, in accent-fill. A video embedded in a page sits in a 16 px frame with a hairline border, and nothing is laid over it but a play button in accent.",
     "diagrams": "SVG source committed in docs/images/, light theme: groups are surface panels, components are raised boxes with a line-colored hairline, flows are muted arrows, the subject has an accent-fill fill and an accent-text outline; status colors only for findings (danger a violation, warning a preemption or assumption, success fixed); a fixed component keeps its hairline and carries a success disc with a check on its top right corner, never a green outline, which belongs to the subject; titles in Archivo, labels in Cascadia Mono; every image has alt text",
     "source": "",
     "palette_check": "advise",
@@ -577,6 +645,16 @@
     "extract/tests/data"
   ],
   "ui": {
-    "components": []
+    "components": [
+      {
+        "name": "app",
+        "library": "none",
+        "tokens": "app/ui/theme.css",
+        "icons": "Lucide",
+        "typography": "The system font for the interface, the system's monospace font for code",
+        "theming": "light-dark",
+        "visual_regression": "none"
+      }
+    ]
   }
 }
