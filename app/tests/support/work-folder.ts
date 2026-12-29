@@ -1,4 +1,5 @@
 import { mkdir } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { expect, onTestFinished, vi } from "vitest";
 import { dispatch } from "../../desktop/dispatch.ts";
@@ -42,6 +43,9 @@ export async function makeWork(): Promise<Work> {
   await mkdir(folder);
   // Neither the user's shell nor their Git settings decide a test.
   vi.stubEnv("SHELL", "/usr/bin/false");
+  // rustup looks for its toolchains in HOME unless it is told where they are.
+  const { RUSTUP_HOME = join(homedir(), ".rustup") } = process.env;
+  vi.stubEnv("RUSTUP_HOME", RUSTUP_HOME);
   vi.stubEnv("HOME", fixture.root);
   vi.stubEnv("XDG_CONFIG_HOME", undefined);
   return {
