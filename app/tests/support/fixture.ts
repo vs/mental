@@ -269,6 +269,7 @@ export async function makeFixture(folder = ""): Promise<Fixture> {
     svcIndex: join(root, "svc-index"),
     base: join(root, "base"),
     tool: join(root, "tool"),
-    remove: () => rm(made, { recursive: true }),
+    // On Linux a helper process of Chromium can write for a moment after the app.
+    remove: () => rm(made, { recursive: true, maxRetries: 5, retryDelay: 100 }),
   };
 }

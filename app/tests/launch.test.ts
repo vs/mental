@@ -101,6 +101,26 @@ test("a crash report outlives the app's data folder", async () => {
   );
 });
 
+test("the test's folder goes while a helper of an ended app still writes in it", async () => {
+  const { root, remove } = await makeFixture();
+  const writing = `const { writeFileSync } = require("node:fs");
+    const end = Date.now() + 500;
+    let count = 0;
+    const write = () => {
+      try {
+        writeFileSync(${JSON.stringify(root)} + "/" + count++, "");
+      } catch {}
+    };
+    write();
+    console.log("ready");
+    while (Date.now() < end) write();`;
+  const helper = spawn(process.execPath, ["-e", writing]);
+  onTestFinished(() => void helper.kill("SIGKILL"));
+  await once(helper.stdout, "data");
+  await remove();
+  expect(existsSync(root)).toBe(false);
+});
+
 test("only the five newest crash reports are kept", async () => {
   for (const name of ["f", "e", "d", "c", "b", "a"]) {
     await leaveReport(`${name}.dmp`, "");
