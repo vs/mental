@@ -215,13 +215,13 @@ test("an image that comes once its page was left is given back", async () => {
     Array.from({ length: 6 }, (_, at) => `![A](${at}.svg)`).join(" "),
     () => slow.promise,
   );
-  await vi.waitFor(() => expect(asked()).toHaveLength(4));
+  await expect.poll(asked).toHaveLength(4);
   await button("Show source").click();
   await expect.element(shownPage).not.toBeInTheDocument();
   slow.resolve(await svg(40, 20));
-  await vi.waitFor(() =>
-    expect(vi.mocked(URL.createObjectURL)).toHaveBeenCalledTimes(4),
-  );
+  await expect
+    .poll(() => vi.mocked(URL.createObjectURL))
+    .toHaveBeenCalledTimes(4);
   await expect.poll(left).toBe(0);
   expect(asked()).toHaveLength(4);
 });
@@ -241,9 +241,7 @@ test("shows many images, and says of the rest that they are too many", async () 
     reading -= 1;
     return image;
   });
-  await vi.waitFor(() => expect(pictures()).toHaveLength(MOST_PICTURES), {
-    timeout: 10_000,
-  });
+  await expect.poll(pictures).toHaveLength(MOST_PICTURES);
   expect(most).toBe(4);
   const reasons = [...shown().querySelectorAll(".picture")];
   expect(reasons.map(({ textContent }) => textContent)).toEqual([
@@ -259,9 +257,6 @@ test("shows many images, and says of the rest that they are too many", async () 
   await expect.poll(left).toBe(0);
 });
 
-/** The browser takes a while to read a page's worth of images. */
-const LARGE_WAIT = { timeout: 10_000 };
-
 /** The size of a page's images together. */
 test.for([
   [-1, 2],
@@ -275,10 +270,10 @@ test.for([
     await openPage("![A](a.svg) ![B](b.svg)", ({ path }) =>
       sizedImage(path === "a.svg" ? half : half + beyond),
     );
-    await vi.waitFor(() => expect(pictures()).toHaveLength(count), LARGE_WAIT);
+    await expect.poll(pictures).toHaveLength(count);
     if (count === 1) {
       await expect
-        .element(shownPage, LARGE_WAIT)
+        .element(shownPage)
         .toMatchTextContent("up to 100 MB of images");
     }
   },
@@ -293,10 +288,8 @@ test("an image without room among the others gets it once they leave", async () 
     "![A](a.svg) ![B](b.svg) ![C](c.svg)",
     ({ path }) => sizedImage(path === "c.svg" ? 100 : MOST_PICTURED * 0.6),
   );
-  await vi.waitFor(() => expect(pictures()).toHaveLength(2), LARGE_WAIT);
-  await expect
-    .element(shownPage, LARGE_WAIT)
-    .toMatchTextContent("up to 100 MB of images");
+  await expect.poll(pictures).toHaveLength(2);
+  await expect.element(shownPage).toMatchTextContent("up to 100 MB of images");
   const [first] = pictures().map(({ alt }) => alt);
   const other = first === "A" ? "B" : "A";
   const change = (text: string) => {
@@ -308,7 +301,7 @@ test("an image without room among the others gets it once they leave", async () 
   await new Promise((later) => setTimeout(later, 300));
   expect(asked()).toHaveLength(3);
   change(`![${other}](${other.toLowerCase()}.svg)`);
-  await expect.element(picture(other), LARGE_WAIT).toBeVisible();
+  await expect.element(picture(other)).toBeVisible();
   expect(asked()).toHaveLength(4);
 });
 
@@ -317,13 +310,11 @@ test("an image without room among the others is shown once it is small", async (
   const { host } = await openPage("![A](a.svg) ![B](b.svg)", ({ path }) =>
     sizedImage(path === "a.svg" ? 100 : bytes),
   );
-  await expect
-    .element(shownPage, LARGE_WAIT)
-    .toMatchTextContent("up to 100 MB of images");
+  await expect.element(shownPage).toMatchTextContent("up to 100 MB of images");
   bytes = 100;
   tellChanged(host, "a.svg");
   tellChanged(host, "b.svg");
-  await vi.waitFor(() => expect(pictures()).toHaveLength(2), LARGE_WAIT);
+  await expect.poll(pictures).toHaveLength(2);
 });
 
 test.each<[string, Images, number]>([
@@ -341,15 +332,15 @@ test.each<[string, Images, number]>([
       (answers[asked.path] ?? (() => sizedImage(MOST_PICTURED * 0.6)))(asked),
     );
     await expect
-      .element(shownPage, LARGE_WAIT)
+      .element(shownPage)
       .toMatchTextContent("up to 100 MB of images");
-    await vi.waitFor(() => expect(pictures()).toHaveLength(1), LARGE_WAIT);
+    await expect.poll(pictures).toHaveLength(1);
     const [first] = pictures().map(({ alt }) => alt);
     const [path, other] = first === "A" ? ["a.svg", "B"] : ["b.svg", "A"];
     answers[path] = then;
     tellChanged(host, path);
-    await expect.element(picture(other), LARGE_WAIT).toBeVisible();
-    await vi.waitFor(() => expect(pictures()).toHaveLength(most), LARGE_WAIT);
+    await expect.element(picture(other)).toBeVisible();
+    await expect.poll(pictures).toHaveLength(most);
   },
 );
 
@@ -402,9 +393,6 @@ test("moves unless less motion is asked for", async () => {
   expect(await typeOf("A")).toBe("image/gif");
 });
 
-/** The browser makes a still picture once it is idle, or a second later. */
-const STILL_WAIT = { timeout: 5_000 };
-
 const typeOf = async (name: string) =>
   (await (await fetch(imageOf(name).src)).blob()).type;
 
@@ -417,7 +405,7 @@ test("shows the first look of what moves, if less motion is asked for", async ()
     if (path === "b.webp") return stillImage();
     return imageIn("image/gif", [MOVING]);
   });
-  await vi.waitFor(() => expect(pictures()).toHaveLength(3), STILL_WAIT);
+  await expect.poll(pictures).toHaveLength(3);
   const types = await Promise.all(["A", "B", "C"].map(typeOf));
   expect(types).toEqual(["image/png", "image/webp", "image/png"]);
   expect(imageOf("C").width).toBe(40);
@@ -478,17 +466,17 @@ test("an image that fails for no known reason keeps nothing from the others", as
   const { host } = await openPage(
     Array.from({ length: 5 }, (_, at) => `![A${at}](${at}.svg)`).join(" "),
   );
-  await vi.waitFor(() => expect(pictures()).toHaveLength(1), STILL_WAIT);
+  await expect.poll(pictures).toHaveLength(1);
   expect(thrown.map(String)).toEqual(Array(4).fill("TypeError: a mistake"));
   for (const at of [0, 1, 2, 3]) tellChanged(host, `${at}.svg`);
-  await vi.waitFor(() => expect(pictures()).toHaveLength(5), STILL_WAIT);
+  await expect.poll(pictures).toHaveLength(5);
 });
 
 test("stands still once less motion is asked for, and moves again", async () => {
   await openPage("![A](a.gif)", () => imageIn("image/gif", [MOVING]));
   await expect.element(picture("A")).toBeVisible();
   await reduceMotion();
-  await expect.poll(() => typeOf("A"), STILL_WAIT).toBe("image/png");
+  await expect.poll(() => typeOf("A")).toBe("image/png");
   await reduceMotion(false);
   await expect.poll(() => typeOf("A")).toBe("image/gif");
 });
@@ -497,11 +485,9 @@ test("what has no room isn't read again for less motion", async () => {
   const { asked } = await openPage("![A](a.svg) ![B](b.svg)", ({ path }) =>
     sizedImage(path === "a.svg" ? 100 : MOST_PICTURED),
   );
-  await expect
-    .element(shownPage, LARGE_WAIT)
-    .toMatchTextContent("up to 100 MB of images");
+  await expect.element(shownPage).toMatchTextContent("up to 100 MB of images");
   await reduceMotion();
-  await expect.poll(() => typeOf("A"), STILL_WAIT).toBe("image/png");
+  await expect.poll(() => typeOf("A")).toBe("image/png");
   expect(asked().toSorted()).toEqual(["a.svg", "a.svg", "b.svg"]);
 });
 
@@ -544,7 +530,7 @@ test("images that come late move neither the place nor the text", async () => {
   await expect.poll(() => Math.abs(depthOf(heading))).toBeLessThan(2);
   slow[0]?.resolve(await svg(400, 300));
   await expect.element(picture("A")).toBeInTheDocument();
-  await vi.waitFor(() => expect(Math.abs(depthOf(heading))).toBeLessThan(2));
+  await expect.poll(() => Math.abs(depthOf(heading))).toBeLessThan(2);
 
   shown().scrollTop -= 100;
   await new Promise(requestAnimationFrame);
@@ -560,7 +546,7 @@ test("a wide image fits the column, and scrolls nothing", async () => {
     "![A](a.svg)\n\n- > - ![B](a.svg)\n\n| ![C](a.svg) |\n|---|\n| 1 |",
     () => svg(4000, 1000),
   );
-  await vi.waitFor(() => expect(pictures()).toHaveLength(3));
+  await expect.poll(pictures).toHaveLength(3);
   const { width, height } = imageOf("A").getBoundingClientRect();
   expect([width, height]).toEqual([700, 175]);
   expect(imageOf("C").getBoundingClientRect().width).toBeGreaterThan(300);

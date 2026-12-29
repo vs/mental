@@ -1,4 +1,4 @@
-import { expect, test, vi } from "vitest";
+import { expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import type {
   FileContent,
@@ -665,12 +665,10 @@ test("in a file that is shorter now, the cursor is at the nearest place", async 
     files: { ...disk, "a.py": fileOf(lines(1, 40)), "b.py": "" },
   });
   await expect.element(lineOf(40)).toBeInViewport();
-  await vi.waitFor(() =>
-    expect(selection()).toEqual({ text: "", endsAtStart: false }),
-  );
+  await expect.poll(selection).toEqual({ text: "", endsAtStart: false });
   await button("Back").click();
   await expect.element(shownTab).toHaveAccessibleName("b.py");
-  await vi.waitFor(() => expect(selection().text).toBe(""));
+  await expect.poll(() => selection().text).toBe("");
   await button("Forward").click();
   await expect.element(lineOf(40)).toBeInViewport();
 });

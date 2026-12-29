@@ -8,3 +8,6 @@ export const REAL_SYSTEM_MS = 60_000;
 
 /** How long a wait inside such a test may take. */
 export const SYSTEM_WAIT = { timeout: 20_000 };
+
+/** How long a test of the UI waits for the page to change. */
+export const PAGE_WAIT = { timeout: 10_000 };

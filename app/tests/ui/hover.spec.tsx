@@ -3,6 +3,7 @@ import { cdp, page, userEvent } from "vitest/browser";
 import type { Found, Reply, ServerStatus } from "../../host/contract.ts";
 import { showIn, textsInSight } from "../support/contrast.ts";
 import { direct, found } from "../support/declared.ts";
+import { PAGE_WAIT } from "../support/limits.ts";
 import {
   type LiveAnswers,
   type RecordedHost,
@@ -386,7 +387,7 @@ async function expectTipInSource() {
     expect(box.top).toBeGreaterThanOrEqual(around.top);
     expect(box.right).toBeLessThanOrEqual(around.right);
     expect(box.bottom).toBeLessThanOrEqual(around.bottom);
-  });
+  }, PAGE_WAIT);
 }
 
 test.each([

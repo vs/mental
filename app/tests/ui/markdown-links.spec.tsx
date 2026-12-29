@@ -1,4 +1,4 @@
-import { expect, test, vi } from "vitest";
+import { expect, test } from "vitest";
 import { cdp, page, userEvent } from "vitest/browser";
 import type { FileContent, Reply } from "../../host/contract.ts";
 import type { LiveAnswers } from "../support/recorded-host.ts";
@@ -298,7 +298,7 @@ test("a link that is slow to open is given up once the user moves on", async () 
     },
   );
   await link("other").click();
-  await vi.waitFor(() => expect(reads).toBe(1));
+  await expect.poll(() => reads).toBe(1);
   await row("a.py").click();
   await expect.element(textbox).toMatchTextContent("one");
   slow.resolve(text("# Other"));

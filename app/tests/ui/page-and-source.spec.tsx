@@ -1,4 +1,4 @@
-import { expect, test, vi } from "vitest";
+import { expect, test } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import type { FileContent, ViewState } from "../../host/contract.ts";
 import { direct, found, held } from "../support/declared.ts";
@@ -330,7 +330,7 @@ test("a change while the page shows is where it was in the source too", async ()
   await scrollPageTo("word 40");
   disk["README.md"] = `new\n\nlines\n\n${LONG}`;
   tellChanged(host, "README.md");
-  await vi.waitFor(() => expect(shown().textContent).toContain("lines"));
+  await expect.poll(() => shown().textContent).toContain("lines");
   expect(Math.abs(depthOf(partOf("word 40")))).toBeLessThan(2);
   await switcher.click();
   await expect.element(source).toBeVisible();

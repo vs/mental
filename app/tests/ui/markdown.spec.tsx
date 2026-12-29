@@ -319,9 +319,7 @@ test.for(["py", "python"])("colors code in %s as the source", async (name) => {
   expect(Object.keys(inPage)).toEqual(["if", "True", "return", '"a"', "# b"]);
   await row("a.py").click();
   await expect.poll(() => textbox.element().textContent).toContain("return");
-  await vi.waitFor(() =>
-    expect(colorsIn(textbox.element())).toMatchObject(inPage),
-  );
+  await expect.poll(() => colorsIn(textbox.element())).toMatchObject(inPage);
 });
 
 test("colors Rust, and leaves other languages plain", async () => {
@@ -459,7 +457,7 @@ test("shows a changed file anew, without a jump", async () => {
   const kept = shown();
   disk["README.md"] = `new ${text}`;
   tellChanged(host, "README.md");
-  await vi.waitFor(() => expect(shown().textContent).toContain("new words"));
+  await expect.poll(() => shown().textContent).toContain("new words");
   expect(shown()).toBe(kept);
   expect(shown().scrollTop).toBe(500);
 });
@@ -484,7 +482,7 @@ test.for([
   const before = depthOf(word(first));
   disk["README.md"] = change(disk["README.md"]);
   tellChanged(host, "README.md");
-  await vi.waitFor(() => expect(shown().textContent).toContain("new"));
+  await expect.poll(() => shown().textContent).toContain("new");
   await new Promise(requestAnimationFrame);
   expect(Math.abs(depthOf(word(first)) - before)).toBeLessThan(2);
 });

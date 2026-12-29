@@ -2,7 +2,7 @@ import react from "@vitejs/plugin-react";
 import { playwright } from "@vitest/browser-playwright";
 import { defaultClientConditions } from "vite";
 import { defineConfig } from "vitest/config";
-import { REAL_SYSTEM_MS } from "./tests/support/limits.ts";
+import { PAGE_WAIT, REAL_SYSTEM_MS } from "./tests/support/limits.ts";
 
 export default defineConfig({
   test: {
@@ -42,6 +42,7 @@ export default defineConfig({
           name: "ui",
           include: ["tests/ui/**/*.spec.{ts,tsx}"],
           setupFiles: "tests/support/named-controls.ts",
+          expect: { poll: PAGE_WAIT },
           browser: {
             enabled: true,
             headless: true,
