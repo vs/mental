@@ -218,15 +218,23 @@ test("a repository that can't be listed says why until it can", async () => {
   await expect.element(page.getByText(refused.message)).not.toBeInTheDocument();
 });
 
-test("a repository no longer followed is listed and read again", async () => {
+/** Opens `main.py`; the result changes that file once it is no longer followed. */
+async function showMainFile() {
   const disk = smallDisk();
   const host = await showFiles(disk);
   await row("src/app").click();
   await row("main.py").click();
+  return async () => {
+    host.tell("files.unwatched", { repository: shared.id, error: refused });
+    await expect.element(page.getByText(refused.message)).toBeVisible();
+    disk["src/app/main.py"] = "# newer";
+  };
+}
+
+test("a repository no longer followed is listed and read again", async () => {
+  const changeUnwatched = await showMainFile();
   await button("shared").click();
-  host.tell("files.unwatched", { repository: shared.id, error: refused });
-  await expect.element(page.getByText(refused.message)).toBeVisible();
-  disk["src/app/main.py"] = "# newer";
+  await changeUnwatched();
   await button("List shared again").click();
   await expect.element(page.getByText("# newer")).toBeVisible();
   await expect.element(page.getByText(refused.message)).not.toBeInTheDocument();
@@ -297,14 +305,9 @@ test("a list that breaks off says so, and can be asked for again", async () => {
 });
 
 test("a repository opened again after it was no longer followed is read again", async () => {
-  const disk = smallDisk();
-  const host = await showFiles(disk);
-  await row("src/app").click();
-  await row("main.py").click();
+  const changeUnwatched = await showMainFile();
   await expect.element(page.getByText("# main")).toBeVisible();
-  host.tell("files.unwatched", { repository: shared.id, error: refused });
-  await expect.element(page.getByText(refused.message)).toBeVisible();
-  disk["src/app/main.py"] = "# newer";
+  await changeUnwatched();
   await button("shared").click();
   await button("shared").click();
   await expect.element(page.getByText(refused.message)).not.toBeInTheDocument();

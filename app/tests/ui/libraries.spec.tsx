@@ -288,13 +288,27 @@ function heldAnswers() {
   return { asked, list };
 }
 
-test("an answer that comes after its repository was removed is left", async () => {
+/** Shows a workspace whose first request for libraries is still unanswered. */
+async function showHeldLibraries() {
   const found = [services];
   const { asked, list } = heldAnswers();
   const host = await showLibraries(list, {
     "workspace.list": () => workspaceList(found),
   });
   await expect.poll(() => asked.length).toBe(1);
+  /** Answers the first request late, and then the one that replaced it. */
+  const answerBoth = async () => {
+    asked[0]?.resolve(listed(library("old")));
+    await expect.poll(() => asked.length).toBe(2);
+    await expect.element(waiting).toBeVisible();
+    asked[1]?.resolve(listed(library("new")));
+    await expect.element(row("new 1.0.0")).toBeVisible();
+  };
+  return { found, host, answerBoth };
+}
+
+test("an answer that comes after its repository was removed is left", async () => {
+  const { found, host, answerBoth } = await showHeldLibraries();
   found[0] = { ...services, repositories: [] };
   host.tell("workspace.changed", { dropped: [shared.id], located: [] });
   await expect.element(section).not.toBeInTheDocument();
@@ -303,32 +317,19 @@ test("an answer that comes after its repository was removed is left", async () =
   await button("shared").click();
   await expect.element(section).toHaveAttribute("aria-expanded", "false");
   await section.click();
-  asked[0]?.resolve(listed(library("old")));
-  await expect.poll(() => asked.length).toBe(2);
-  await expect.element(waiting).toBeVisible();
-  asked[1]?.resolve(listed(library("new")));
-  await expect.element(row("new 1.0.0")).toBeVisible();
+  await answerBoth();
   await expect.element(row("old 1.0.0")).not.toBeInTheDocument();
 });
 
 test("an answer that comes after its repository was located is left", async () => {
-  const found = [services];
-  const { asked, list } = heldAnswers();
-  const host = await showLibraries(list, {
-    "workspace.list": () => workspaceList(found),
-  });
-  await expect.poll(() => asked.length).toBe(1);
+  const { found, host, answerBoth } = await showHeldLibraries();
   found[0] = { ...services, repositories: [missingShared] };
   host.tell("workspace.changed", { dropped: [], located: [] });
   await expect.element(section).not.toBeInTheDocument();
   found[0] = services;
   host.tell("workspace.changed", { dropped: [], located: [shared.id] });
   await expect.element(section).toHaveAttribute("aria-expanded", "true");
-  asked[0]?.resolve(listed(library("old")));
-  await expect.poll(() => asked.length).toBe(2);
-  await expect.element(waiting).toBeVisible();
-  asked[1]?.resolve(listed(library("new")));
-  await expect.element(row("new 1.0.0")).toBeVisible();
+  await answerBoth();
 });
 
 const environmentChanges = [

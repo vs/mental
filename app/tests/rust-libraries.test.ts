@@ -835,11 +835,17 @@ const outside = {
   },
 };
 
-test("only files in the libraries' own folders open", async () => {
+/** Puts the crate `one` with a link to a file outside it, and names that file. */
+async function putCrateWithLink(): Promise<string> {
   const secret = join(fixture.root, "secret");
   await put(secret, "secret");
   await put(join(registry("one"), "Cargo.toml"));
   await symlink(secret, join(registry("one"), "link"));
+  return secret;
+}
+
+test("only files in the libraries' own folders open", async () => {
+  const secret = await putCrateWithLink();
   await cargoLists(toolCrate("one"), { id: "one", at: registry("one") });
   const { ask, read } = await trusted();
   expect(await read(secret)).toMatchObject(outside);
@@ -957,12 +963,16 @@ test.each(["", "users/me", "/no/such/home", tmpdir()])(
   },
 );
 
+/** Lists the libraries of a trusted workspace whose crate `one` is at `root`. */
+async function trustedCrateAt(root: string) {
+  await cargoLists(toolCrate("one"), { id: "one", at: root });
+  const { ask, read } = await trusted();
+  return { listed: await ask("libraries.list"), read };
+}
+
 test("a folder whose links can't be followed isn't a library", async () => {
-  const secret = join(fixture.root, "secret");
-  await put(secret, "secret");
+  await putCrateWithLink();
   const root = registry("one");
-  await put(join(root, "Cargo.toml"));
-  await symlink(secret, join(root, "link"));
   // So it is on macOS for a folder's path by its number, below `/.vol`.
   const { realpath: actual } =
     await vi.importActual<typeof fsPromises>("node:fs/promises");
@@ -974,9 +984,8 @@ test("a folder whose links can't be followed isn't a library", async () => {
     throw Object.assign(new Error("no such file"), { code: "ENOENT" });
   }) as typeof realpath);
   onTestFinished(() => void vi.mocked(realpath).mockReset());
-  await cargoLists(toolCrate("one"), { id: "one", at: root });
-  const { ask, read } = await trusted();
-  expect(await ask("libraries.list")).toMatchObject({
+  const { listed, read } = await trustedCrateAt(root);
+  expect(listed).toMatchObject({
     value: {
       found: [{ name: "Rust" }],
       problems: [
@@ -992,15 +1001,11 @@ test("a folder whose links can't be followed isn't a library", async () => {
 test.runIf(process.platform === "darwin")(
   "a library named by its folder's number opens no file",
   async () => {
-    const secret = join(fixture.root, "secret");
-    await put(secret, "secret");
-    await put(join(registry("one"), "Cargo.toml"));
-    await symlink(secret, join(registry("one"), "link"));
+    await putCrateWithLink();
     const { dev, ino } = await stat(registry("one"), { bigint: true });
     const root = `/.vol/${dev}/${ino}`;
-    await cargoLists(toolCrate("one"), { id: "one", at: root });
-    const { ask, read } = await trusted();
-    expect(await ask("libraries.list")).toMatchObject({
+    const { listed, read } = await trustedCrateAt(root);
+    expect(listed).toMatchObject({
       value: { found: [{ name: "Rust" }] },
     });
     expect(await read(join(root, "link"))).not.toMatchObject({ ok: true });

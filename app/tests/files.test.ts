@@ -711,18 +711,25 @@ test("the limit is one for all repositories in a list", async () => {
   });
 });
 
+/** Answers with what was found once a limit of 0.3 s is over. */
+const comesLate = (found: unknown) =>
+  (async () => {
+    await pause(350);
+    return found;
+  }) as never;
+
+const expectLimitReached = () =>
+  expect(listFiles(repositoryAt(folder), 300)).rejects.toMatchObject({
+    category: "unavailable",
+    message: expect.stringContaining("0.3 s"),
+  });
+
 test("the limit also ends a walk", async () => {
   await put("part/a.py");
   const found = await readBuffers();
   await withGit("echo 'fatal: not a git repository (or any parent)' >&2");
-  vi.mocked(readdir).mockImplementationOnce((async () => {
-    await pause(350);
-    return found;
-  }) as never);
-  await expect(listFiles(repositoryAt(folder), 300)).rejects.toMatchObject({
-    category: "unavailable",
-    message: expect.stringContaining("0.3 s"),
-  });
+  vi.mocked(readdir).mockImplementationOnce(comesLate(found));
+  await expectLimitReached();
 });
 
 test("a list goes no further once what asked for it has ended", async () => {
@@ -742,14 +749,8 @@ test("the limit also ends the looks at what Git printed", async () => {
   await put("a.py");
   const found = await lstat(join(folder, "a.py"));
   await withGit("printf 'a.py\\0'");
-  vi.mocked(lstat).mockImplementationOnce((async () => {
-    await pause(350);
-    return found;
-  }) as never);
-  await expect(listFiles(repositoryAt(folder), 300)).rejects.toMatchObject({
-    category: "unavailable",
-    message: expect.stringContaining("0.3 s"),
-  });
+  vi.mocked(lstat).mockImplementationOnce(comesLate(found));
+  await expectLimitReached();
 });
 
 test.each([

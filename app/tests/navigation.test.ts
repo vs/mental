@@ -1714,23 +1714,26 @@ test("the repository of an installed copy is only the one that the installer nam
   ]);
 });
 
-test("the repository of an installed copy is found through a symbolic link that the installer names", async () => {
-  const { root, shared, svcCopy } = fixture;
-  await symlink(shared, join(root, "linked"));
-  await installedFrom(join(root, "linked"));
+/** Expects the installed copy of `shared` to lead to its repository. */
+async function expectSharedOpens(): Promise<void> {
+  const { shared, svcCopy } = fixture;
   const app = await openApp([shared, svcCopy]);
   expect(await opened(app)).toEqual([
     [app.idOf(shared), "src/shared/client.py", copyIn(svcCopy)],
   ]);
+}
+
+test("the repository of an installed copy is found through a symbolic link that the installer names", async () => {
+  const { root, shared } = fixture;
+  await symlink(shared, join(root, "linked"));
+  await installedFrom(join(root, "linked"));
+  await expectSharedOpens();
 });
 
 test("the repository of an installed copy is the one the lock file has by path if the installer names none", async () => {
-  const { shared, svcCopy } = fixture;
+  const { svcCopy } = fixture;
   await rm(join(svcCopy, PACKAGES, "shared-1.0.0.dist-info/direct_url.json"));
-  const app = await openApp([shared, svcCopy]);
-  expect(await opened(app)).toEqual([
-    [app.idOf(shared), "src/shared/client.py", copyIn(svcCopy)],
-  ]);
+  await expectSharedOpens();
 });
 
 test.each([
