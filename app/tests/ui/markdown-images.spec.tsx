@@ -241,9 +241,7 @@ test("shows many images, and says of the rest that they are too many", async () 
     reading -= 1;
     return image;
   });
-  await expect
-    .poll(pictures, { timeout: 20_000 })
-    .toHaveLength(MOST_PICTURES);
+  await expect.poll(pictures, { timeout: 20_000 }).toHaveLength(MOST_PICTURES);
   expect(most).toBe(4);
   const reasons = [...shown().querySelectorAll(".picture")];
   expect(reasons.map(({ textContent }) => textContent)).toEqual([
