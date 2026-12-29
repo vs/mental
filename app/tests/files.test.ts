@@ -295,7 +295,8 @@ type Volume = readonly [platform: string, type: number, code: string];
 
 /** Answers for every name that isn't UTF-8 as a disk without it does. */
 function onVolume(...[platform, type, code]: Volume): void {
-  vi.spyOn(process, "platform", "get").mockReturnValue(platform as "darwin");
+  const system = vi.spyOn(process, "platform", "get");
+  system.mockReturnValue(platform as "darwin");
   vi.mocked(statfs).mockImplementation((async (path: string) => ({
     type: path === "/" ? 26 : type,
   })) as never);
@@ -307,6 +308,7 @@ function onVolume(...[platform, type, code]: Volume): void {
   vi.mocked(lstat).mockImplementation(answers(fs.lstatSync));
   vi.mocked(realpath).mockImplementation(answers(fs.realpathSync));
   onTestFinished(() => {
+    system.mockRestore();
     for (const each of [statfs, lstat, realpath]) vi.mocked(each).mockReset();
   });
 }

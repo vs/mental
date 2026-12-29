@@ -209,10 +209,11 @@ test("the names of files are kept only once the watch is at work", async () => {
 
 test("why macOS ends the watch of a folder reaches the page, and a list starts it again", async () => {
   const real = new Following({
-    script: await programWatchingWith(`(...given) => {
-      const watcher = watch(...given);
+    script: await programWatchingWith(`(path, options, ...rest) => {
+      const watcher = watch(path, options, ...rest);
       const failure = new Error("EMFILE: injected");
-      if (given[0] !== "/") {
+      // On Linux, Node watches each folder inside on its own.
+      if (options?.recursive) {
         process.once("SIGUSR2", () => watcher.emit("error", failure));
       }
       return watcher;

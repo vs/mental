@@ -267,12 +267,14 @@ test("an app that doesn't start says why", async () => {
 test("an app that opens no window says what it wrote", async () => {
   const { program } = await started(`
     process.on("SIGUSR2", () => process.exit(0));
-    setTimeout(() => console.error("a reason"), 50)`);
+    process.on("SIGHUP", () => console.error("a reason"))`);
   const app = {
     process: () => program,
     close: async () => void program.kill("SIGUSR2"),
     async firstWindow() {
-      await once(program.stderr as Readable, "data");
+      const written = once(program.stderr as Readable, "data");
+      program.kill("SIGHUP");
+      await written;
       throw new Error("no window");
     },
   };

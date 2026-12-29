@@ -589,10 +589,11 @@ test("the real process says when it is done with each of many slow folders", asy
   const fixture = await makeFixture();
   onTestFinished(() => fixture.remove());
   const app = realProcesses({
-    script: await programWatchingWith(`(path, ...rest) => {
+    script: await programWatchingWith(`(path, options, ...rest) => {
       const thread = new Int32Array(new SharedArrayBuffer(4));
-      if (path !== "/") Atomics.wait(thread, 0, 0, 1_800);
-      return watch(path, ...rest);
+      // On Linux, Node watches each folder inside on its own.
+      if (options?.recursive) Atomics.wait(thread, 0, 0, 1_800);
+      return watch(path, options, ...rest);
     }`),
     answerLimitMs: 4_000,
   });
