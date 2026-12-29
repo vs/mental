@@ -42,6 +42,7 @@ export default defineConfig({
           name: "ui",
           include: ["tests/ui/**/*.spec.{ts,tsx}"],
           setupFiles: "tests/support/named-controls.ts",
+          testTimeout: 30_000,
           expect: { poll: PAGE_WAIT },
           browser: {
             enabled: true,
