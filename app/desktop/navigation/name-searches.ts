@@ -94,7 +94,7 @@ export class NameSearches {
       rankFiles(
         query,
         files.map(({ place }) => place),
-      ).map(asFile);
+      ).best.map(asFile);
     const found = new FoundNames(search, rank, this.#tell, signal);
     this.#found = found;
     const { diskMs = DISK_MS } = this.#app;
@@ -114,11 +114,12 @@ export class NameSearches {
         repository: repository.id,
         path,
       }));
-      const ranked = rankFiles(query, files);
-      const best = ranked
-        .slice(0, MOST_NAMES)
-        .map((file) => asFile({ ...file, line: 0, column: 0 }));
-      return { best, count: ranked.length, isCut: false };
+      const { best, count } = rankFiles(query, files);
+      return {
+        best: best.map((file) => asFile({ ...file, line: 0, column: 0 })),
+        count,
+        isCut: false,
+      };
     };
     found.waitFor(around);
     found.tell();

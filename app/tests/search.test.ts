@@ -5,11 +5,12 @@ import {
   rankFiles,
   rankSymbols,
 } from "../desktop/navigation/search.ts";
+import { MOST_NAMES } from "../host/contract.ts";
 
 const named = (...paths: string[]): FileName[] =>
   paths.map((path) => ({ repository: "a", path }));
 const pathsFor = (query: string, ...paths: string[]) =>
-  rankFiles(query, named(...paths)).map(({ path }) => path);
+  rankFiles(query, named(...paths)).best.map(({ path }) => path);
 
 describe("ranks files", () => {
   test("that have the letters in order, ignoring case", () => {
@@ -38,8 +39,8 @@ describe("ranks files", () => {
       { repository: "1", path: "a.py" },
       { repository: "2", path: "a.py" },
     ];
-    expect(rankFiles("a", [other, one])).toEqual([one, other]);
-    expect(rankFiles("a", [one, other])).toEqual([one, other]);
+    expect(rankFiles("a", [other, one]).best).toEqual([one, other]);
+    expect(rankFiles("a", [one, other]).best).toEqual([one, other]);
   });
 
   test("by a part of their path, and with spaces in the query or the name", () => {
@@ -71,6 +72,40 @@ describe("ranks files", () => {
   });
 });
 
+describe("gives no more files than are shown", () => {
+  const path = (index: number) => `${1_000 + index}.py`;
+
+  test.each([
+    MOST_NAMES - 1,
+    MOST_NAMES,
+    MOST_NAMES + 1,
+    2 * MOST_NAMES - 1,
+    2 * MOST_NAMES,
+    2 * MOST_NAMES + 1,
+    5 * MOST_NAMES,
+  ])("the first of %s, whatever order they are given in", async (count) => {
+    const sorted = named(...Array.from({ length: count }, (_, at) => path(at)));
+    const first = { best: sorted.slice(0, MOST_NAMES), count };
+    expect(rankFiles("py", sorted)).toEqual(first);
+    expect(rankFiles("py", sorted.toReversed())).toEqual(first);
+    await fc.assert(
+      fc.property(
+        fc.shuffledSubarray(sorted, { minLength: count }),
+        (given) => {
+          expect(rankFiles("py", given)).toEqual(first);
+        },
+      ),
+    );
+  });
+
+  test("and counts both those found by name and those by folder", () => {
+    const names = Array.from({ length: MOST_NAMES }, (_, at) => path(at));
+    const { best, count } = rankFiles("py", named("py/a", ...names));
+    expect(best.map((file) => file.path)).toEqual(names);
+    expect(count).toBe(MOST_NAMES + 1);
+  });
+});
+
 describe("ranks any files", () => {
   const letters = fc.constantFrom(..."aAbB/. é😀");
   const files = fc.array(
@@ -94,7 +129,7 @@ describe("ranks any files", () => {
         (typed, [given, shuffled]) => {
           const ranked = rankFiles(typed, given);
           expect(rankFiles(typed, shuffled)).toEqual(ranked);
-          expect(rankFiles(typed, ranked)).toEqual(ranked);
+          expect(rankFiles(typed, ranked.best)).toEqual(ranked);
         },
       ),
     );
@@ -109,10 +144,11 @@ describe("ranks any files", () => {
           .join(".*");
         const isMatch = ({ path }: FileName) =>
           new RegExp(pattern, "u").test(path.toUpperCase());
-        const ranked = rankFiles(typed, given);
-        expect(ranked).toHaveLength(given.filter(isMatch).length);
+        const { best, count } = rankFiles(typed, given);
+        expect(best).toHaveLength(given.filter(isMatch).length);
+        expect(count).toBe(best.length);
         expect(
-          ranked.every((each) => given.includes(each) && isMatch(each)),
+          best.every((each) => given.includes(each) && isMatch(each)),
         ).toBe(true);
       }),
     );
@@ -154,7 +190,7 @@ test("ranks 100,000 files within 200 ms when each of them matches", () => {
   // Other programs can slow a run down, and none speeds one up.
   for (let run = 0; run < 7 && fastest >= 200; run += 1) {
     const before = process.cpuUsage();
-    expect(rankFiles("client", many)).toHaveLength(many.length);
+    expect(rankFiles("client", many).count).toBe(many.length);
     const { user, system } = process.cpuUsage(before);
     fastest = Math.min(fastest, (user + system) / 1_000);
   }

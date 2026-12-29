@@ -1,15 +1,22 @@
-import type { NamedPlace, Place } from "../../host/contract.ts";
+import {
+  MOST_NAMES,
+  type NamedPlace,
+  type Place,
+} from "../../host/contract.ts";
 import { shownName } from "../../host/raw-name.ts";
 
 export type FileName = Pick<Place, "repository" | "path">;
 export type NamedSymbol = NamedPlace & { symbol: object };
 
 /**
- * The files whose path as shown has the letters of the query in this order, whatever
- * their case. Those with all of them in the file's name are first, then the
- * shorter path, then by path.
+ * The best of the files whose path as shown has the letters of the query in this
+ * order, whatever their case, and how many files have them. Those with all of
+ * them in the file's name are first, then the shorter path, then by path.
  */
-export function rankFiles<T extends FileName>(query: string, files: T[]): T[] {
+export function rankFiles<T extends FileName>(
+  query: string,
+  files: T[],
+): { best: T[]; count: number } {
   const letters = [...folded(query).replaceAll(/\s/gu, "")];
   const byName: T[] = [];
   const byFolder: T[] = [];
@@ -18,7 +25,24 @@ export function rankFiles<T extends FileName>(query: string, files: T[]): T[] {
     if (hasLetters(path, letters, path.lastIndexOf("/") + 1)) byName.push(file);
     else if (hasLetters(path, letters, 0)) byFolder.push(file);
   }
-  return [byName, byFolder].flatMap((each) => each.sort(comparePaths));
+  return {
+    best: [byName, byFolder].flatMap(firstByPath).slice(0, MOST_NAMES),
+    count: byName.length + byFolder.length,
+  };
+}
+
+/** Sorting all files of a large repository would take most of a search's time. */
+function firstByPath<T extends FileName>(files: T[]): T[] {
+  let first: T[] = [];
+  let last: T | undefined;
+  for (const file of files) {
+    if (last && comparePaths(file, last) >= 0) continue;
+    first.push(file);
+    if (first.length < 2 * MOST_NAMES) continue;
+    first = first.sort(comparePaths).slice(0, MOST_NAMES);
+    last = first.at(-1);
+  }
+  return first.sort(comparePaths);
 }
 
 /** The closest name first: any that was found has all letters of the query. */
